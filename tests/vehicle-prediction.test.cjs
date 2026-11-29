@@ -262,36 +262,61 @@ test('une cadence observée de 30 ou 60 secondes conserve une progression entre 
     }
 });
 
-test('le rendu avance sur un virage jusqu’au prochain calcul puis absorbe un recalage', () => {
+test('une trajectoire avance sur un virage même sans recalcul pendant plusieurs secondes', () => {
     const shape = Prediction.buildShape(points([[0, 0], [70, 0], [70, 700]]));
     const { engine, update } = fixture({ shape });
     update(record(60, 0));
-    const first = engine.forecast('bus', origin + 0.5);
-    const plan = Prediction.planMotion(first, first.current, null, 0);
+    const first = engine.visualModel('bus', origin + 0.5);
+    const plan = Prediction.planMotion(first, null, null, 0);
     const start = Prediction.motionAt(plan, 0);
     const end = Prediction.motionAt(plan, 1000);
     near(start.progress, 65);
     near(end.progress, 75);
     near(end.longitude / degree, 70);
     near(end.latitude / degree, 5);
-    const corrected = { ...first, current: { ...first.current, progress: 79 }, following: { ...first.following, progress: 91.5 } };
-    const replacement = Prediction.planMotion(corrected, end, plan, 1000);
-    near(Prediction.motionAt(replacement, 1000).progress, end.progress);
-    near(Prediction.motionAt(replacement, 2000).progress, 89);
-    const rapid = Prediction.planMotion(corrected, end, plan, 1000, true);
-    near(Prediction.motionAt(rapid, 1000).progress, 79);
+    near(Prediction.motionAt(plan, 4500).progress, 110);
+    assert.equal(Prediction.motionAt(plan, 90000).active, false);
 });
 
-test('un ajustement en cours ne redémarre pas à chaque recalcul', () => {
-    const endpoint = progress => ({ ...Prediction.pointAt(straight, progress), shape: straight, progress, speed: 10 });
-    const first = { current: endpoint(110), following: endpoint(122.5), interval: 1.25 };
-    const plan = Prediction.planMotion(first, endpoint(90), null, 0);
-    const second = { current: endpoint(114), following: endpoint(126.5), interval: 1.25 };
-    const pose = Prediction.motionAt(plan, 400);
-    const retargeted = Prediction.planMotion(second, pose, plan, 400);
-    assert.equal(retargeted.correction, plan.correction);
-    near(Prediction.motionAt(retargeted, 400).progress, pose.progress);
-    near(Prediction.motionAt(retargeted, 900).progress, 119);
+test('une correction en cours continue pendant les recalculs sans changement de données', () => {
+    const { engine, update, at } = fixture();
+    update(record(110, 0));
+    const first = engine.visualModel('bus', origin);
+    const pose = { ...Prediction.pointAt(straight, 90), shape: straight, progress: 90, speed: 10 };
+    const plan = Prediction.planMotion(first, pose, null, 0);
+    near(Prediction.motionAt(plan, 0).progress, 90);
+    assert.ok(Prediction.motionAt(plan, 400).progress > 90);
+    at(1);
+    near(Prediction.motionAt(plan, 1000).progress, 120);
+    near(Prediction.motionAt(plan, 3000).progress, 140);
+});
+
+test('le premier marqueur peut compenser trente secondes à partir d’un seul GPS', () => {
+    const shape = Prediction.buildShape(points([[0, 0], [2000, 0]]));
+    const { engine, update, at } = fixture({ shape });
+    const raw = record(130, 0, { receivedAt: origin + 30 });
+    assert.equal(Prediction.canBootstrap(raw, origin + 30), true);
+    update(raw);
+    assert.equal(engine.get('bus').prior, null);
+    const start = engine.initialPosition('bus', origin + 30);
+    assert.equal(start.mode, 'estimated');
+    near(start.progress, 430);
+    const plan = Prediction.planMotion(engine.visualModel('bus', origin + 30, start), start, null, 0);
+    near(Prediction.motionAt(plan, 0).progress, 430);
+    near(Prediction.motionAt(plan, 1000).progress, 440);
+    assert.equal(at(30).measuredAt, origin);
+});
+
+test('le premier calcul conserve le GPS si la mesure est trop vieille ou le véhicule arrêté', () => {
+    const { engine, update, at } = fixture();
+    update(record(120, 0));
+    const old = engine.initialPosition('bus', origin + 80);
+    assert.equal(old.mode, 'gps');
+    assert.equal(at(81).mode, 'gps');
+    const stopped = record(125, 82, { status: 'STOPPED_AT' });
+    assert.equal(Prediction.canBootstrap(stopped, origin + 84), false);
+    update(stopped);
+    assert.equal(engine.initialPosition('bus', origin + 84).reason, 'immobilisation mesurée');
 });
 
 test('le cap traverse le nord en suivant le plus court angle', () => {
@@ -313,10 +338,13 @@ test('un léger bruit au même timestamp et le retour d’un ancien point conser
 });
 
 test('le rendu conserve la vitesse visuelle au raccord puis rejoint la nouvelle vitesse', () => {
-    const endpoint = (p, speed) => ({ ...Prediction.pointAt(straight, p), shape: straight, progress: p, speed });
-    const old = Prediction.planMotion({ current: endpoint(100, 8), following: endpoint(110, 8), interval: 1.25 }, null, null, 0);
+    const slow = fixture(), fast = fixture();
+    slow.update(record(100, 0, { speed: 8 }));
+    fast.update(record(108, 0, { speed: 14 }));
+    const old = Prediction.planMotion(slow.engine.visualModel('bus', origin), null, null, 0);
     const pose = Prediction.motionAt(old, 1000);
-    const next = Prediction.planMotion({ current: endpoint(108, 14), following: endpoint(125.5, 14), interval: 1.25 }, pose, old, 1000);
+    const next = Prediction.planMotion(fast.engine.visualModel('bus', origin), pose, old, 1000);
+    near(Prediction.motionAt(next, 1000).progress, pose.progress);
     near((Prediction.motionAt(next, 1001).progress - pose.progress) * 1000, 8, 0.07);
     near((Prediction.motionAt(next, 2001).progress - Prediction.motionAt(next, 2000).progress) * 1000, 14, 0.07);
 });
@@ -333,4 +361,19 @@ test('l’expiration progressive d’un Trip Update conserve la progression déj
         assert.ok(current >= previous - 0.0001, `progression ${second}: ${current} >= ${previous}`);
         previous = current;
     }
+});
+
+test('une petite correction vers l’arrière réduit l’avance sans inverser le marqueur', () => {
+    const { engine, update } = fixture();
+    update(record(120, 0, { speed: 8 }));
+    const pose = { ...Prediction.pointAt(straight, 132), shape: straight, progress: 132, speed: 8 };
+    const plan = Prediction.planMotion(engine.visualModel('bus', origin), pose, null, 0);
+    near(Prediction.motionAt(plan, 0).progress, 132);
+    let previous = 132;
+    for (let t = 20; t <= 3000; t += 20) {
+        const frame = Prediction.motionAt(plan, t);
+        assert.ok(frame.progress >= previous && frame.speed >= 0);
+        previous = frame.progress;
+    }
+    near(previous, 144);
 });

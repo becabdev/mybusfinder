@@ -1894,6 +1894,12 @@ let VehicleMapMarker;
 function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
+            setLatLng(position) {
+                if (vehiclePrediction?.metrics && this._predictionStats && !this._predictionStats.writing) {
+                    this._predictionStats.source = 'écriture externe';
+                }
+                return L.Marker.prototype.setLatLng.call(this, position);
+            },
             update() {
                 if (!vehiclePrediction || !this._icon || !this._map || this._map._animatingZoom) {
                     return L.Marker.prototype.update.call(this);
@@ -3103,9 +3109,7 @@ async function initializeGTFS() {
         
         console.log(`GTFS chargé en ${loadTime}s`);
         
-        if (window.location.search.includes('debug')) {
-            await getServerCacheInfo();
-        }
+        if (window.location.search.includes('debug')) void getServerCacheInfo();
         
         return data;
         
@@ -3592,6 +3596,7 @@ const AnimationManager = {
     },
     
     animateMarker(marker, newPosition, duration = 1000) {
+        if (vehiclePrediction) return;
         const markerId = marker.id;
         
         // Annuler l'animation existante
@@ -3609,6 +3614,7 @@ const AnimationManager = {
         const startTime = performance.now();
         
         const animate = (time) => {
+            if (vehiclePrediction || !this.activeAnimations.has(markerId)) return;
             const elapsed = time - startTime;
             const progress = Math.min(elapsed / duration, 1);
             const easedProgress = this.easeInOutQuad(progress);
@@ -8063,25 +8069,25 @@ function applyVehiclePredictionPreference() {
         vehiclePrediction = {
             metrics: debug.has('debug') ? { ticks: 0, showRaw: debug.has('gps') } : null,
             engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
-            animations: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
+            animations: new Map(), pending: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
         };
-        scheduleTransportRender();
     } else {
         clearVehiclePrediction();
     }
     for (const marker of markerPool.active.values()) {
         const record = marker._positionRecord;
         AnimationManager.cancelAnimation(marker.id);
-        marker.setLatLng([record.latitude, record.longitude]);
+        if (!enabled) marker.setLatLng([record.latitude, record.longitude]);
         delete marker._predictionDisplay;
         delete marker._predictionState;
         delete marker._predictionMeasurement;
         delete marker._predictionBearingAt;
-        delete marker._predictionCalculatedAt;
-        delete marker._predictionLastWrite;
-        delete marker._predictionWriteInterval;
+        delete marker._predictionVisible;
+        delete marker._predictionStats;
+        if (vehiclePrediction?.metrics) marker._predictionStats = { writes: [], initialization: 'activation sur la carte' };
         updateVehicleBearing(marker);
     }
+    scheduleTransportRender();
     if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker);
 }
 
@@ -8125,6 +8131,7 @@ function loadPredictionShapes(prediction, needed) {
         if (vehiclePrediction !== prediction || epoch !== networkEpoch || controller.signal.aborted) return;
         if (result.revision !== revision) {
             prediction.retryAt = Date.now() + 30000;
+            scheduleTransportRender();
             return;
         }
         for (const id of ids) {
@@ -8139,14 +8146,24 @@ function loadPredictionShapes(prediction, needed) {
         if (controller.signal.aborted || vehiclePrediction !== prediction) return;
         prediction.retryAt = Date.now() + 30000;
         console.warn('Tracés de prédiction indisponibles', error);
+        scheduleTransportRender();
     }).finally(() => {
         if (prediction.request === controller) prediction.request = null;
     });
 }
 
-function observeVehicleForPrediction(prediction, marker, journey, staticJourney, now) {
+function predictionShapeStatus(prediction, journey, cached, tripId) {
     const shapeId = journey.shapeId;
-    const shape = prediction.shapes.get(shapeId)?.shape;
+    if (!transitCore && tripId) return staticTransportFailed ? 'GTFS statique indisponible' : 'chargement du GTFS statique';
+    if (transitCore && !transitCore.revision) return 'GTFS statique indisponible';
+    if (tripId && !cached) return journeyRetryAt > Date.now() ? 'horaires indisponibles' : 'chargement des horaires';
+    if (shapeId == null) return 'aucun tracé de course';
+    if (prediction.shapes.has(shapeId)) return prediction.shapes.get(shapeId) ? null : 'tracé indisponible';
+    return prediction.retryAt > Date.now() ? 'tracé indisponible' : 'chargement du tracé';
+}
+
+function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, now) {
+    const shape = prediction.shapes.get(journey.shapeId)?.shape;
     let route;
     if (shape && staticJourney) {
         route = prediction.routes.get(staticJourney);
@@ -8155,28 +8172,29 @@ function observeVehicleForPrediction(prediction, marker, journey, staticJourney,
             prediction.routes.set(staticJourney, route);
         }
     }
-    const record = marker._positionRecord;
     const trip = record.vehicle.trip;
     const instance = JSON.stringify([trip?.tripId, trip?.routeId, trip?.directionId, trip?.startDate, trip?.startTime]);
-    const shapeStatus = shapeId == null ? 'aucun tracé de course' : prediction.shapes.has(shapeId)
-        ? 'tracé indisponible' : prediction.retryAt > Date.now() ? 'nouvelle tentative de chargement en attente' : 'chargement du tracé';
-    prediction.engine.update(marker.id, {
+    return prediction.engine.update(id, {
         record, instance, shape, shapeStatus, route, stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
     }, now);
 }
 
-function paintPredictionPose(marker, pose, time, bearing, metrics) {
+function paintPredictionPose(marker, pose, time, bearing, source) {
     const previous = marker._predictionDisplay;
+    const stats = marker._predictionStats;
     if (!previous || previous.latitude !== pose.latitude || previous.longitude !== pose.longitude) {
-        const current = previous ?? marker.getLatLng();
-        if ((current.latitude ?? current.lat) !== pose.latitude || (current.longitude ?? current.lng) !== pose.longitude) {
-            marker.setLatLng([pose.latitude, pose.longitude]);
-            if (metrics) {
-                const last = marker._predictionLastWrite;
-                const interval = last == null ? 0 : time - last;
-                if (interval > 0) marker._predictionWriteInterval = interval > 250 ? null
-                    : (marker._predictionWriteInterval ?? interval) * 0.78 + interval * 0.22;
-                marker._predictionLastWrite = time;
+        const current = marker.getLatLng();
+        if (current.lat !== pose.latitude || current.lng !== pose.longitude) {
+            if (stats) stats.writing = true;
+            try {
+                marker.setLatLng([pose.latitude, pose.longitude]);
+            } finally {
+                if (stats) stats.writing = false;
+            }
+            if (stats) {
+                stats.source = source;
+                stats.writes.push(time);
+                while (stats.writes[0] < time - 1000) stats.writes.shift();
             }
         }
     }
@@ -8188,12 +8206,19 @@ function paintPredictionPose(marker, pose, time, bearing, metrics) {
     if (heading !== marker._displayBearing) updateVehicleBearing(marker, heading);
 }
 
-function drawPredictedPositions(now, clock = true) {
+function paintPredictionFrame(marker, plan, time, source) {
+    const frame = VehiclePrediction.motionAt(plan, time);
+    const bearing = frame.shape && Math.abs(frame.speed) > 0.2 ? VehiclePrediction.bearingAt(frame.shape, frame.progress) : null;
+    paintPredictionPose(marker, frame, time, bearing, source);
+    return frame.active;
+}
+
+function drawPredictedPositions(now, source = 'horloge') {
     const prediction = vehiclePrediction;
     if (!prediction || document.hidden) return;
     const time = performance.now();
     const { metrics } = prediction;
-    if (metrics && clock) {
+    if (metrics && source === 'horloge') {
         const gap = time - (metrics.lastTick ?? time);
         if (gap > 0 && gap < 1750) metrics.tickInterval = (metrics.tickInterval ?? gap) * 0.8 + gap * 0.2;
         metrics.lastTick = time;
@@ -8202,36 +8227,43 @@ function drawPredictedPositions(now, clock = true) {
     const bounds = map.getBounds().pad(0.12);
     for (const [id, marker] of markerPool.active) {
         const state = prediction.engine.get(id);
-        if (!state || (!clock && !state.dirty && marker._predictionDisplay)) continue;
+        const changed = state?.dirty;
+        if (!state || (source === 'données' && !changed && marker._predictionDisplay)) continue;
+        const current = prediction.engine.at(id, now);
+        if (marker._predictionStats) marker._predictionStats.calculatedAt = time;
+        if (map._animatingZoom) continue;
         state.dirty = false;
-        const sample = prediction.engine.forecast(id, now);
-        if (metrics) marker._predictionCalculatedAt = time;
-        const { current } = sample;
-        const currentPosition = marker.getLatLng();
-        const visible = map.hasLayer(marker) && bounds.contains(currentPosition);
+        const actual = marker.getLatLng();
+        const display = marker._predictionDisplay;
+        const pose = display?.latitude === actual.lat && display.longitude === actual.lng
+            ? display : { latitude: actual.lat, longitude: actual.lng };
+        const visible = map.hasLayer(marker) && (bounds.contains(actual) || bounds.contains([current.latitude, current.longitude]));
         const previous = prediction.animations.get(id)?.plan;
-        const pose = marker._predictionDisplay ?? { latitude: currentPosition.lat, longitude: currentPosition.lng };
         const changedMeasurement = marker._predictionMeasurement !== current.measuredAt;
         const sameShape = current.shape && current.shape === pose.shape;
         const rapid = prediction.resuming || (marker._predictionState && marker._predictionState !== state) ||
             (!sameShape && changedMeasurement && state.error > 65 && VehiclePrediction.distance(pose, current) > 25);
+        const mustRetarget = changed || marker._predictionState !== state || !marker._predictionVisible || prediction.resuming;
         marker._predictionState = state;
         marker._predictionMeasurement = current.measuredAt;
+        marker._predictionVisible = visible;
         if (!visible) {
             prediction.animations.delete(id);
             if (current.mode === 'gps' || VehiclePrediction.distance(pose, current) >= 3) {
-                paintPredictionPose(marker, current, time, null, metrics);
+                paintPredictionPose(marker, { ...current, speed: 0 }, time, null, 'hors champ');
             }
             continue;
         }
-        const plan = VehiclePrediction.planMotion(sample, pose, previous, time, rapid);
-        const frame = VehiclePrediction.motionAt(plan, time);
-        const bearing = frame.shape && current.speed > 0.2 ? VehiclePrediction.bearingAt(frame.shape, frame.progress) : null;
-        paintPredictionPose(marker, frame, time, bearing, metrics);
-        if (frame.active) prediction.animations.set(id, { marker, plan });
-        else prediction.animations.delete(id);
+        // The clock refreshes the estimate and visibility. An unchanged trajectory keeps its clock and correction.
+        if (!mustRetarget) continue;
+        const plan = VehiclePrediction.planMotion(prediction.engine.visualModel(id, now, current), pose, previous, time, rapid);
+        if (paintPredictionFrame(marker, plan, time, rapid ? 'recalage' : 'raccord de trajectoire')) {
+            prediction.animations.set(id, { marker, plan });
+        } else {
+            prediction.animations.delete(id);
+        }
     }
-    prediction.resuming = false;
+    if (!map._animatingZoom) prediction.resuming = false;
     if (prediction.animations.size && prediction.frame == null) {
         prediction.frame = requestAnimationFrame(time => animatePredictedPositions(prediction, time));
     }
@@ -8242,8 +8274,9 @@ function pauseVehiclePredictionAnimation(prediction) {
     prediction.frame = null;
     prediction.animations.clear();
     prediction.resuming = true;
+    prediction.lastFrame = null;
     if (prediction.metrics) {
-        prediction.metrics.tickInterval = prediction.metrics.lastTick = null;
+        prediction.metrics.tickInterval = prediction.metrics.lastTick = prediction.metrics.frameInterval = null;
     }
 }
 
@@ -8253,46 +8286,58 @@ function animatePredictedPositions(prediction, time) {
         pauseVehiclePredictionAnimation(prediction);
         return;
     }
-    const step = prediction.animations.size > 160 ? 31 : 15;
-    if (time - (prediction.lastFrame ?? -Infinity) >= step) {
+    const elapsed = time - (prediction.lastFrame ?? -Infinity);
+    // Leaflet owns the CSS transform during an animated zoom. The trajectory clock keeps running.
+    if (!map._animatingZoom && (prediction.animations.size <= 160 || elapsed >= 31)) {
+        if (prediction.metrics && Number.isFinite(elapsed) && elapsed > 0 && elapsed < 250) {
+            const metrics = prediction.metrics;
+            metrics.frameInterval = (metrics.frameInterval ?? elapsed) * 0.8 + elapsed * 0.2;
+        }
         prediction.lastFrame = time;
         for (const [id, { marker, plan }] of prediction.animations) {
             if (!map.hasLayer(marker)) {
                 prediction.animations.delete(id);
-                continue;
+                marker._predictionVisible = false;
+            } else if (!paintPredictionFrame(marker, plan, time, 'image Leaflet')) {
+                prediction.animations.delete(id);
             }
-            const frame = VehiclePrediction.motionAt(plan, time);
-            const bearing = frame.shape && plan.current.speed > 0.2 ? VehiclePrediction.bearingAt(frame.shape, frame.progress) : null;
-            paintPredictionPose(marker, frame, time, bearing, prediction.metrics);
-            if (!frame.active) prediction.animations.delete(id);
         }
     }
     if (prediction.animations.size) prediction.frame = requestAnimationFrame(next => animatePredictedPositions(prediction, next));
 }
 
-function vehiclePredictionDetails(marker, now = Date.now() / 1000) {
+function vehiclePredictionDetails(vehicle, now = Date.now() / 1000) {
     const prediction = vehiclePrediction;
-    const state = prediction?.engine.get(marker.id);
+    const marker = typeof vehicle === 'string' ? markerPool.get(vehicle) : vehicle;
+    const id = marker?.id ?? vehicle;
+    const state = prediction?.engine.get(id);
+    if (!marker) return { enabled: Boolean(prediction), initialization: prediction?.pending.get(id), raw: state?.record };
+    const stats = marker._predictionStats;
     const result = state?.result;
-    const expected = prediction?.engine.inspect(marker.id, now);
+    const expected = prediction?.engine.inspect(id, now);
+    const target = prediction?.animations.get(id)?.plan.current ?? result;
     const raw = marker._positionRecord;
     const latLng = marker.getLatLng();
     const display = { latitude: latLng.lat, longitude: latLng.lng };
     const time = performance.now();
-    const graphicInterval = time - (marker._predictionLastWrite ?? -Infinity) < 300 ? marker._predictionWriteInterval : null;
-    const tickInterval = time - (prediction?.metrics?.lastTick ?? -Infinity) < 1750 ? prediction?.metrics?.tickInterval : null;
+    const tickInterval = time - (prediction?.metrics?.lastTick ?? -Infinity) < 1750 ? prediction.metrics.tickInterval : null;
+    const frameInterval = time - (prediction?.lastFrame ?? -Infinity) < 250 ? prediction.metrics?.frameInterval : null;
+    const writes = stats?.writes.filter(stamp => stamp >= time - 1000) ?? [];
     return {
         enabled: Boolean(prediction), raw, measuredAt: raw?.measuredAt,
         age: raw?.measuredAt != null ? now - raw.measuredAt : null,
         projected: state?.match && state.context.shape ? VehiclePrediction.pointAt(state.context.shape, state.match.progress) : null,
-        result, display, gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed), speed: result?.speed, confidence: result?.confidence,
-        gpsDistance: result && raw ? VehiclePrediction.distance(raw, result) : null,
+        result: expected, target, display, gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed),
+        speed: expected?.speed, graphicSpeed: marker._predictionDisplay?.speed, confidence: expected?.confidence,
+        gpsDistance: expected && raw ? VehiclePrediction.distance(raw, expected) : null,
         graphicDistance: expected ? VehiclePrediction.distance(display, expected) : null,
+        initialDistance: stats?.initialDistance, initialization: stats?.initialization, lastWrite: stats?.source,
         calculationHz: tickInterval ? 1000 / tickInterval : 0,
-        graphicHz: graphicInterval ? 1000 / graphicInterval : 0,
-        sinceCalculation: marker._predictionCalculatedAt == null ? null : (time - marker._predictionCalculatedAt) / 1000,
-        animating: prediction?.animations.has(marker.id) ?? false, error: state?.error,
-        method: result?.method ?? 'GPS', reason: result?.reason || (prediction && !result ? 'en attente du premier calcul' : '')
+        graphicHz: writes.length > 1 ? (writes.length - 1) * 1000 / (writes[writes.length - 1] - writes[0]) : 0,
+        frameHz: frameInterval ? 1000 / frameInterval : 0, writes: writes.length,
+        sinceCalculation: stats?.calculatedAt == null ? null : (time - stats.calculatedAt) / 1000,
+        animating: prediction?.animations.has(id) ?? false, animations: prediction?.animations.size ?? 0, error: state?.error,
+        method: expected?.method ?? 'GPS', reason: expected?.reason || (prediction && !result ? 'en attente du premier calcul' : '')
     };
 }
 
@@ -8309,11 +8354,13 @@ function paintPredictionDebug(marker, now) {
         `${detail.method} · ${detail.result?.mode ?? 'attente'}${detail.reason ? ' · ' + detail.reason : ''}`,
         `GPS ${coords(detail.raw)} · t=${detail.measuredAt ?? '—'} · ${fixed(detail.age)} s`,
         `Projeté ${coords(detail.projected)}`,
-        `Estimé ${coords(detail.result)} · ${fixed(detail.gpsDistance)} m du GPS`,
+        `Estimé ${coords(detail.result)} · cible ${coords(detail.target)} · ${fixed(detail.gpsDistance)} m du GPS`,
         `Carte ${coords(detail.display)} · ${fixed(detail.graphicDistance)} m de l’estimation à cet instant`,
-        `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · confiance ${fixed(100 * detail.confidence, 0)} %`,
-        `Calcul ${fixed(detail.calculationHz, 2)} Hz · dernier ${fixed(detail.sinceCalculation, 2)} s · carte ${fixed(detail.graphicHz)} Hz`,
-        `Animation ${detail.animating ? 'active' : 'au repos'} · écart au nouveau GPS ${fixed(detail.error)} m`
+        `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · affiché ${fixed(detail.graphicSpeed)} m/s`,
+        `Confiance ${fixed(100 * detail.confidence, 0)} % · écart au nouveau GPS ${fixed(detail.error)} m`,
+        `Calcul ${fixed(detail.calculationHz, 2)} Hz · dernier ${fixed(detail.sinceCalculation, 2)} s · rendu ${fixed(detail.frameHz)} Hz`,
+        `Écritures ${detail.writes}/s · animations ${detail.animations} · dernière écriture ${detail.lastWrite ?? '—'}`,
+        `Initialisation ${detail.initialization ?? '—'} · compensation initiale ${fixed(detail.initialDistance)} m`
     ].join('\n');
     if (prediction.metrics.showRaw && detail.raw) {
         const position = [detail.raw.latitude, detail.raw.longitude];
@@ -8340,6 +8387,13 @@ function paintVehiclePredictionNotice(marker, now = Date.now() / 1000) {
         label = t(key);
         label += ' · ' + (time != null && time <= now
             ? t('vehicle_position_age', { seconds: Math.floor(now - time) }) : t('vehicle_position_unknown_age'));
+        if (estimate?.mode === 'gps') {
+            const reason = estimate.reason;
+            const fallbackReasons = { 'immobilisation mesurée': 'stopped', 'mesure trop ancienne au démarrage': 'stale_start' };
+            const suffix = fallbackReasons[reason] ?? (reason.includes('heure GPS') ? 'unknown_age'
+                : /tracé|raccordement|horaires|GTFS/.test(reason) ? 'route_unavailable' : 'insufficient');
+            if (suffix !== 'unknown_age' || (time != null && time <= now)) label += ' · ' + t('vehicle_position_' + suffix);
+        }
     }
     node.hidden = !label;
     if (node.textContent !== label) node.textContent = label;
@@ -8470,7 +8524,11 @@ const mapEventHandlers = {
     attach(mapInstance) {
         if (this._attached) return;
         const onZoom = debounce(() => updateMinimalPopupsGlobal(), 10);
-        const onMove = debounce(() => updateMinimalPopupsGlobal(), 30);
+        const onMove = debounce(() => {
+            if (map !== mapInstance) return;
+            if (vehiclePrediction) drawPredictedPositions(Date.now() / 1000, 'carte');
+            updateMinimalPopupsGlobal();
+        }, 30);
         mapInstance.on('zoomend', onZoom);
         mapInstance.on('moveend', onMove);
         this._handlers.push(
@@ -8731,6 +8789,7 @@ let vehicleRequest;
 let positionSnapshot;
 let journeyRequest;
 let journeyRetryAt = 0;
+let staticTransportFailed = false;
 let transportRenderFrame;
 
 function fetchVehiclePositions() {
@@ -8803,6 +8862,8 @@ async function loadCurrentVehicleJourneys() {
         if (epoch !== networkEpoch || (revision && revision !== transitCore?.revision)) return;
         if (result.revision && revision && result.revision !== revision) {
             staticJourneys.clear();
+            journeyRetryAt = Date.now() + 30000;
+            scheduleTransportRender();
             return;
         }
         const until = Date.now() + 300000;
@@ -8818,6 +8879,7 @@ async function loadCurrentVehicleJourneys() {
         if (epoch !== networkEpoch) return;
         journeyRetryAt = Date.now() + 30000;
         console.warn('Horaires des véhicules indisponibles', error);
+        scheduleTransportRender();
     }).finally(() => {
         if (epoch === networkEpoch) journeyRequest = null;
     });
@@ -9192,11 +9254,30 @@ function renderVehiclePositions() {
         if (!Transit.isFresh(timestamp, now)) return;
         const vehicle = { ...position, vehicle: { ...position.vehicle }, position: { ...position.position } };
         const tripId = vehicle.trip?.tripId;
-        const cached = staticJourneys.get(templateTripId(tripId, updates));
+        const templateId = templateTripId(tripId, updates);
+        const cached = staticJourneys.get(templateId);
         const journey = Transit.vehicleJourney(core, cached?.data, vehicle.trip, updates, now,
             { vehicleId: vehicle.vehicle.id || null, positionTime: timestamp });
         if (journey.canceled) return;
         activeVehicleIds.add(id);
+        let old = markerPool.get(id);
+        if (old && old._positionRecord?.identity !== record.identity) {
+            markerPool.release(id);
+            old = null;
+        }
+        let initial;
+        if (prediction) {
+            if (journey.shapeId) neededShapes.add(journey.shapeId);
+            const status = predictionShapeStatus(prediction, journey, cached, templateId);
+            observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, now);
+            if (!old && status?.startsWith('chargement') && VehiclePrediction.canBootstrap(record, now) &&
+                [undefined, null, 0, 6, 'SCHEDULED', 'DUPLICATED'].includes(vehicle.trip?.scheduleRelationship)) {
+                prediction.pending.set(id, status);
+                return;
+            }
+            prediction.pending.delete(id);
+            if (!old) initial = prediction.engine.initialPosition(id, Date.now() / 1000);
+        }
         const vehicleOptionsBadges = getVehicleOptionsBadges(vehicle.vehicle.label || id);
         const vehicleBrandHtml = getVehicleBrandHtml(vehicle.vehicle.label || id);
         const line = journey.routeId || vehicle.trip?.routeId || 'Inconnu';
@@ -9208,11 +9289,6 @@ function renderVehiclePositions() {
         const date = journey.date || vehicle.trip?.startDate;
         const startTime = journey.startTime ?? Transit.timeSeconds(vehicle.trip?.startTime);
         const instance = JSON.stringify([tripId, line, directionId, date, startTime]);
-        let old = markerPool.get(id);
-        if (old && old._positionRecord?.identity !== record.identity) {
-            markerPool.release(id);
-            old = null;
-        }
         const matches = journey.stops.filter(stop => stop.stopId === vehicle.stopId);
         const observed = vehicle.currentStopSequence ?? (matches.length === 1 ? matches[0].sequence : null);
         const priorSequence = old?._journeyInstance === instance ? old._minimumSequence : null;
@@ -9225,7 +9301,14 @@ function renderVehiclePositions() {
         const backgroundColor = lineColors[line] || '#000000';
         const textColor = TextColorUtils.getOptimal(backgroundColor);
 
-        const marker = old || markerPool.acquire(id, latitude, longitude);
+        const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
+        if (initial) {
+            marker._predictionDisplay = initial;
+            if (prediction.metrics) marker._predictionStats = {
+                writes: [], source: 'création du marqueur', initialization: initial.mode === 'gps' ? 'GPS' : 'estimation',
+                initialDistance: VehiclePrediction.distance(record, initial)
+            };
+        }
         const lineChanged = marker.line !== line;
         const iconChanged = marker._lineColor !== backgroundColor;
         const appearance = JSON.stringify([
@@ -9254,10 +9337,7 @@ function renderVehiclePositions() {
 
         if (iconChanged) marker.setIcon(createVehicleIcon(backgroundColor, marker));
         if (!prediction || iconChanged) updateVehicleBearing(marker);
-        if (prediction) {
-            if (journey.shapeId) neededShapes.add(journey.shapeId);
-            observeVehicleForPrediction(prediction, marker, journey, cached?.data, now);
-        } else if (moved) {
+        if (!prediction && moved) {
             animateMarker(marker, [latitude, longitude]);
         }
         if (!old) {
@@ -9281,9 +9361,13 @@ function renderVehiclePositions() {
         }
     }
     if (prediction) {
+        for (const id of prediction.pending.keys()) {
+            if (activeVehicleIds.has(id)) continue;
+            prediction.pending.delete(id);
+            prediction.engine.remove(id);
+        }
+        if (prediction.pending.size) void loadCurrentVehicleJourneys();
         loadPredictionShapes(prediction, neededShapes);
-        drawPredictedPositions(now, false);
-        if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker, now);
     }
     if (!activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
         window.noVehiclesPopupShown = true;
@@ -9296,6 +9380,10 @@ function renderVehiclePositions() {
         window.noVehiclesPopupShown = false;
     }
     updateLinesDisplay();
+    if (prediction) {
+        drawPredictedPositions(Date.now() / 1000, 'données');
+        if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker);
+    }
     updateMenu();
     updateMinimalPopupsGlobal();
     openRequestedVehicle();
@@ -10692,6 +10780,7 @@ async function refreshStaticTransport() {
     try {
         const core = await currentTransitSource().core();
         if (epoch !== networkEpoch) return false;
+        staticTransportFailed = false;
         if (!transitCore || (core.revision && transitCore.revision !== core.revision)) {
             staticJourneys.clear();
             journeyRetryAt = 0;
@@ -10706,7 +10795,11 @@ async function refreshStaticTransport() {
         if (gtfsInitialized && !window._stopMarkersLoaded) void loadBusStopMarkers();
         return true;
     } catch (error) {
-        if (epoch === networkEpoch) console.warn('GTFS statique indisponible', error);
+        if (epoch === networkEpoch) {
+            staticTransportFailed = true;
+            console.warn('GTFS statique indisponible', error);
+            scheduleTransportRender();
+        }
         return false;
     }
 }
@@ -11082,6 +11175,7 @@ function _resetNetworkScopedState() {
     transitSource = null;
     staticJourneys = new Map();
     journeyRetryAt = 0;
+    staticTransportFailed = false;
     tripRequest = null;
     vehicleRequest = null;
     window._stopClusters = [];

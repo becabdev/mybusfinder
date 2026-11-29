@@ -1,4 +1,8 @@
 {
+  "vehicle_position_stale_start": "قراءة GPS أقدم من أن تُستخدم للتقدير الأولي",
+  "vehicle_position_route_unavailable": "لا يتوفر تقدير لهذا المسار",
+  "vehicle_position_insufficient": "بيانات الحركة غير كافية",
+  "vehicle_position_stopped": "المركبة متوقفة",
   "vehicle_position_setting": "تحسين الموقع في الوقت الفعلي",
   "vehicle_position_description": "يقدّر موقع المركبات كل ثانية بين قراءات GPS استنادًا إلى مسارها وسرعتها ومواعيدها. ميزة تجريبية.",
   "vehicle_position_estimate": "الموقع التقديري",

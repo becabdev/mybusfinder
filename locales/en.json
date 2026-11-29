@@ -1,4 +1,8 @@
 {
+    "vehicle_position_stale_start": "GPS reading too old for an initial estimate",
+    "vehicle_position_route_unavailable": "Estimate unavailable for this route",
+    "vehicle_position_insufficient": "Insufficient movement data",
+    "vehicle_position_stopped": "Vehicle stopped",
     "vehicle_position_setting": "Enhanced real-time position",
     "vehicle_position_description": "Estimates vehicle locations every second between GPS readings using their route, speed and schedule. Experimental feature.",
     "vehicle_position_estimate": "Estimated position",

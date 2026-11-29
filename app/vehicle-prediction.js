@@ -5,7 +5,6 @@
     const CELL = 150;
     const MATCH_RADIUS = 65;
     const MAX_SPEED = 45;
-    const LOOK_AHEAD = 1.25;
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const longitudeDelta = (lon, origin) => ((lon - origin + 180) % 360 + 360) % 360 - 180;
     const angleError = (a, b) => Math.abs(longitudeDelta(a, b));
@@ -229,6 +228,11 @@
             status, sequence: stopSequence(vehicle, route) };
     }
 
+    function canBootstrap(record, now) {
+        const sample = sampleOf(record, null, now);
+        return sample !== null && sample.reportedSpeed >= 0.65 && sample.status !== 1;
+    }
+
     function movement(state, profile) {
         const { sample, match, prior, priorMatch } = state;
         const dt = prior ? sample.time - prior.time : 0;
@@ -286,81 +290,105 @@
             measuredAt: record.measuredAt, speed: 0, displacement: 0 };
     }
 
-    function realtimeAdvice(time, begins, cruiseUntil, horizon) {
-        const weightAt = t => t < begins ? 0 : clamp((begins + 75 - t) / 15, 0, 1);
-        const start = clamp(begins, 0, time);
-        const end = clamp(begins + 75, start, time);
-        if (start === end) return { seconds: 0, weight: weightAt(time) };
-        const factorAt = t => weightAt(t) * (1 - Math.max(0, t - cruiseUntil) / (horizon - cruiseUntil));
-        let seconds = 0;
-        let a = start;
-        // Between breakpoints both factors are affine, so Simpson integration is exact.
-        for (const b of [cruiseUntil, begins + 60, end].sort((a, b) => a - b)) {
-            if (b <= a || b > end) continue;
-            seconds += (b - a) * (factorAt(a) + 4 * factorAt((a + b) / 2) + factorAt(b)) / 6;
-            a = b;
+    function compileAdvice(begins, cruiseUntil, horizon) {
+        const start = Math.max(0, begins);
+        const end = Math.min(horizon, begins + 75);
+        if (end <= start) return null;
+        const factor = t => clamp((begins + 75 - t) / 15, 0, 1) *
+            (1 - Math.max(0, t - cruiseUntil) / (horizon - cruiseUntil));
+        let from = start, integral = 0;
+        const pieces = [];
+        // On each interval the two linear weights have a quadratic product.
+        for (const to of [cruiseUntil, begins + 60, end].sort((a, b) => a - b)) {
+            if (to <= from || to > end) continue;
+            const length = to - from;
+            const initial = factor(from), middle = factor((from + to) / 2), last = factor(to);
+            const quadratic = 2 * (initial + last - 2 * middle) / length ** 2;
+            const linear = (last - initial) / length - quadratic * length;
+            pieces.push({ from, to, initial, linear, quadratic, integral });
+            integral += length * (initial + length * (linear / 2 + length * quadratic / 3));
+            from = to;
         }
-        return { seconds, weight: weightAt(time) };
+        return { start, end, pieces, integral };
+    }
+
+    function compileTrajectory(state) {
+        const { match, sample, context, constraint, cruiseUntil, horizon, trend } = state;
+        if (!match || !constraint || state.blocked || state.stationary || state.quality < 0.43 || state.speed < 0.65) return null;
+        const { limit, arrival, realtime, updateTimestamp, reason } = constraint;
+        const remaining = Math.max(0, limit - match.progress);
+        if (remaining <= 0.25) return null;
+        const braking = Math.min(remaining, clamp(state.speed ** 2 / 2.6, 7, 85));
+        let speed = state.speed;
+        let method = state.method;
+        let advice = null, adjustment = 0;
+        const timeToStop = arrival - sample.time;
+        if (timeToStop >= 6 && timeToStop <= 300) {
+            const etaSpeed = remaining / timeToStop;
+            if (etaSpeed >= speed * 0.45 && etaSpeed <= speed * 1.75) {
+                if (!realtime) {
+                    speed += 0.12 * (etaSpeed - speed);
+                    method += ' + GTFS';
+                } else if (Number.isFinite(updateTimestamp)) {
+                    advice = compileAdvice(updateTimestamp - sample.time, cruiseUntil, horizon);
+                    adjustment = 0.26 * (etaSpeed - speed);
+                }
+            }
+        }
+        return { shape: context.shape, origin: match.progress, braking, approach: remaining - braking,
+            cruiseUntil, horizon, fadeLength: horizon - cruiseUntil, speed, trend, advice, adjustment, reason, method };
+    }
+
+    function trajectoryAt(curve, age) {
+        const time = clamp(age, 0, curve.horizon);
+        const fadeTime = Math.max(0, time - curve.cruiseUntil);
+        const fade = 1 - fadeTime / curve.fadeLength;
+        const trendTime = Math.min(time, 6);
+        const trendDistance = curve.trend * trendTime ** 2 * (0.5 - trendTime / 18);
+        let travel = curve.speed * (time - fadeTime ** 2 / (2 * curve.fadeLength)) + trendDistance;
+        let speed = curve.speed * fade + curve.trend * trendTime * (1 - trendTime / 6);
+        let usingAdvice = false;
+        const { advice } = curve;
+        if (advice && time >= advice.start) {
+            if (time < advice.end) {
+                const piece = advice.pieces.find(piece => time <= piece.to);
+                const dt = time - piece.from;
+                travel += curve.adjustment * (piece.integral + dt * (piece.initial + dt * (piece.linear / 2 + dt * piece.quadratic / 3)));
+                speed += curve.adjustment * (piece.initial + dt * (piece.linear + dt * piece.quadratic));
+                usingAdvice = true;
+            } else {
+                travel += curve.adjustment * advice.integral;
+            }
+        }
+        const fraction = clamp((travel - curve.approach) / (2 * curve.braking), 0, 1);
+        const displacement = fraction ? curve.approach + curve.braking * (2 * fraction - fraction ** 2) : travel;
+        return { progress: curve.origin + displacement, speed: age >= curve.horizon ? 0 : speed * (1 - fraction),
+            stopped: fraction === 1, usingAdvice };
     }
 
     function estimate(state, now) {
-        const { sample, match, context } = state;
+        const { sample, match, context, trajectory } = state;
         if (state.blocked) return gps(state, state.blocked);
         if (!sample || now < sample.time) return gps(state, 'heure GPS indisponible');
-        if (!context.shape) return gps(state, context.shapeStatus ?? 'tracé indisponible');
+        if (!context.shape) return gps(state, sample.status === 1 ? 'immobilisation mesurée' : context.shapeStatus ?? 'tracé indisponible');
         if (!match) return gps(state, 'raccordement ambigu ou hors tracé');
         if (!state.speedEvidence) return gps(state, 'vitesse inexploitable');
+        if (sample === state.startupFallback) return gps(state, 'mesure trop ancienne au démarrage');
         const age = now - sample.time;
         const { quality, horizon, cruiseUntil } = state;
         const time = Math.min(age, horizon);
-        const fadeTime = Math.max(0, time - cruiseUntil);
-        const fadeLength = horizon - cruiseUntil;
-        const fade = 1 - fadeTime / fadeLength;
+        const fade = 1 - Math.max(0, time - cruiseUntil) / (horizon - cruiseUntil);
         const confidence = age >= horizon ? 0 : quality * (1 - 0.24 * time / horizon) * fade;
         if (state.stationary) return gps(state, 'immobilisation mesurée', confidence);
         if (quality < 0.43) return gps(state, 'confiance insuffisante', confidence);
         if (state.speed < 0.65) return gps(state, 'vitesse trop faible', confidence);
-        const { limit, arrival, realtime, updateTimestamp, reason } = state.constraint;
-        const remaining = Math.max(0, limit - match.progress);
-        if (remaining <= 0.25) return gps(state, reason, confidence);
-        const sampledSpeed = state.speed;
-        const effectiveTime = time - fadeTime ** 2 / (2 * fadeLength);
-        let speed = sampledSpeed;
-        let scheduleDistance = 0;
-        const timeToStop = arrival - sample.time;
-        let method = state.method;
-        if (timeToStop >= 6 && timeToStop <= 300) {
-            const etaSpeed = remaining / timeToStop;
-            if (etaSpeed >= sampledSpeed * 0.45 && etaSpeed <= sampledSpeed * 1.75) {
-                if (!realtime) {
-                    const adjustment = 0.12 * (etaSpeed - sampledSpeed);
-                    speed += adjustment;
-                    scheduleDistance = effectiveTime * adjustment;
-                    method += ' + GTFS';
-                } else if (Number.isFinite(updateTimestamp) && updateTimestamp <= now) {
-                    const { seconds, weight } = realtimeAdvice(time, updateTimestamp - sample.time, cruiseUntil, horizon);
-                    const adjustment = 0.26 * (etaSpeed - sampledSpeed);
-                    speed += weight * adjustment;
-                    scheduleDistance = seconds * adjustment;
-                    if (weight > 0) method += ' + GTFS-RT';
-                }
-            }
-        }
-        const trendTime = Math.min(time, 6);
-        // A short-lived velocity trend returns smoothly to the observed velocity.
-        const trendDistance = state.trend * (trendTime ** 3 / -18 + trendTime ** 2 / 2);
-        const travel = sampledSpeed * effectiveTime + trendDistance + scheduleDistance;
-        const braking = Math.min(remaining, clamp(sampledSpeed ** 2 / 2.6, 7, 85));
-        const approach = remaining - braking;
-        const fraction = braking ? clamp((travel - approach) / (2 * braking), 0, 1) : 1;
-        const displacement = travel <= approach ? travel : approach + braking * (2 * fraction - fraction ** 2);
-        const progress = match.progress + displacement;
+        if (!trajectory) return gps(state, state.constraint.reason, confidence);
+        const { progress, speed, stopped, usingAdvice } = trajectoryAt(trajectory, age);
         const limited = age >= horizon;
-        const stopped = fraction === 1;
-        return { ...pointAt(context.shape, progress), shape: context.shape, progress, displacement, confidence,
-            speed: (speed * fade + state.trend * trendTime * (1 - trendTime / 6)) * (1 - fraction), measuredAt: sample.time,
-            mode: stopped ? 'stop' : limited ? 'limited' : 'estimated',
-            reason: stopped ? reason : limited ? 'horizon épuisé' : '', method };
+        return { ...pointAt(context.shape, progress), shape: context.shape, progress, displacement: progress - match.progress, confidence,
+            speed, measuredAt: sample.time, mode: stopped ? 'stop' : limited ? 'limited' : 'estimated',
+            reason: stopped ? trajectory.reason : limited ? 'horizon épuisé' : '',
+            method: trajectory.method + (usingAdvice ? ' + GTFS-RT' : '') };
     }
 
     function createEngine() {
@@ -440,10 +468,15 @@
             if (state.match && shape) state.constraint = nextConstraint(state, context);
             else state.constraint = null;
             const next = state.constraint;
-            state.dirty ||= fresh || geometryChanged || previousBlock !== state.blocked || previousStatus !== context.shapeStatus ||
-                previousRecord.latitude !== record.latitude || previousRecord.longitude !== record.longitude ||
+            const changed = fresh || geometryChanged || previousBlock !== state.blocked || previousStatus !== context.shapeStatus ||
+                (!state.trajectory && (previousRecord.latitude !== record.latitude || previousRecord.longitude !== record.longitude)) ||
                 next?.limit !== previousConstraint?.limit || next?.arrival !== previousConstraint?.arrival ||
-                next?.updateTimestamp !== previousConstraint?.updateTimestamp || next?.realtime !== previousConstraint?.realtime;
+                next?.updateTimestamp !== previousConstraint?.updateTimestamp || next?.realtime !== previousConstraint?.realtime ||
+                next?.reason !== previousConstraint?.reason;
+            if (changed) {
+                state.trajectory = compileTrajectory(state);
+                state.dirty = true;
+            }
             return state;
         }
         function at(id, now) {
@@ -452,97 +485,96 @@
             state.result = estimate(state, now);
             return state.result;
         }
-        function forecast(id, now) {
+        function initialPosition(id, now) {
+            const state = states.get(id);
             const current = at(id, now);
-            if (!current) return null;
-            const following = current.shape && current.speed > 0 ? estimate(states.get(id), now + LOOK_AHEAD) : current;
-            return { current, following, interval: LOOK_AHEAD };
+            if (current?.shape && current.confidence < 0.43) {
+                state.startupFallback = state.sample;
+                return at(id, now);
+            }
+            return current;
         }
-        return { update, at, forecast, inspect: (id, now) => states.has(id) ? estimate(states.get(id), now) : null,
+        function visualModel(id, now, current = at(id, now)) {
+            if (!current) return null;
+            const state = states.get(id);
+            return { current, trajectory: current.shape ? state.trajectory : null, age: now - (state.sample?.time ?? now) };
+        }
+        return { update, at, initialPosition, visualModel, inspect: (id, now) => states.has(id) ? estimate(states.get(id), now) : null,
             get: id => states.get(id), remove: id => states.delete(id), profile };
     }
 
-    function correctionAt(correction, time) {
-        if (!correction) return 0;
-        const t = clamp((time - correction.start) / correction.duration, 0, 1);
-        return 1 - t * t * (3 - 2 * t);
+    function correctionTime(correction, time) {
+        return correction ? clamp((time - correction.start) / correction.duration, 0, 1) : 1;
     }
 
-    function progressCorrection(correction, time) {
-        if (correction?.progress === undefined) return 0;
-        const t = clamp((time - correction.start) / correction.duration, 0, 1);
-        return correction.progress * (1 - t) ** 2 * (1 + 2 * t) + correction.rate * correction.duration / 1000 * t * (1 - t) ** 2;
-    }
-
-    function motionSpeed(plan, time) {
-        const t = clamp((time - plan.start) / plan.interval, 0, 1);
-        let velocity = t >= 1 ? 0 : 1000 / plan.interval * (plan.delta * 6 * t * (1 - t) +
-            plan.firstSpeed * (3 * t ** 2 - 4 * t + 1) + plan.lastSpeed * (3 * t ** 2 - 2 * t));
-        const adjustment = plan.correction;
-        if (adjustment?.progress !== undefined) {
-            const u = clamp((time - adjustment.start) / adjustment.duration, 0, 1);
-            velocity -= 6000 / adjustment.duration * adjustment.progress * u * (1 - u);
-            velocity += adjustment.rate * (1 - u) * (1 - 3 * u);
-        }
-        return velocity;
-    }
-
-    function planMotion({ current, following, interval }, pose, previous, time, rapid = false) {
-        const shape = current.shape;
-        const end = shape && following.shape === shape ? following.progress : current.progress;
-        const delta = end - current.progress;
-        const slope = delta > 0 ? delta : 0;
-        // Limit endpoint slopes so a frame stays within the predicted interval on the shape.
-        const firstSpeed = clamp(current.speed * interval, 0, 2 * slope);
-        const lastSpeed = clamp(following.speed * interval, 0, 2 * slope);
+    function planMotion({ current, trajectory, age }, pose, previous, time, rapid = false) {
         let correction;
         if (pose && !rapid) {
-            if (shape && shape === pose.shape) {
+            if (trajectory && trajectory.shape === pose.shape) {
                 const offset = pose.progress - current.progress;
-                const prior = previous?.correction;
-                const weight = correctionAt(prior, time);
-                const oldSpeed = previous?.shape === shape ? motionSpeed(previous, time) : pose.active === false ? 0 : firstSpeed / interval;
-                const rate = clamp(oldSpeed - firstSpeed / interval, -12, 12);
-                if (weight && prior.progress !== undefined && Math.abs(offset - progressCorrection(prior, time)) < 0.55 &&
-                    Math.abs(firstSpeed - previous.firstSpeed) / interval < 0.75) {
-                    correction = prior;
-                } else if ((Math.abs(offset) > 0.55 || Math.abs(rate) > 0.75) && Math.abs(offset) <= 65) {
-                    correction = { progress: offset, rate, start: time, duration: Math.min(1300, 630 + Math.abs(offset) * 13) };
+                const priorSpeed = previous?.trajectory?.shape === trajectory.shape ? motionAt(previous, time).speed : pose.speed;
+                const rate = clamp((priorSpeed ?? current.speed) - current.speed, -12, 12);
+                if ((Math.abs(offset) > 0.01 || Math.abs(rate) > 0.08) && Math.abs(offset) <= 65) {
+                    let duration = 0.6 + Math.abs(offset) * 0.013;
+                    if (offset > 0 && current.speed > 2) duration = Math.max(duration, 1.65 * offset / current.speed);
+                    correction = { progress: offset, rate, start: time, duration: 1000 * Math.min(duration, 2.2) };
+                    if (offset > 0.5 && offset <= 18 && current.speed >= 4 && Math.abs(rate) <= 0.75 &&
+                        trajectoryAt(trajectory, trajectory.horizon).progress - current.progress >= 2 * offset) {
+                        // A small backward correction consumes a little forward progress instead of reversing the icon.
+                        correction.catchUp = 2 * offset;
+                    }
+                    // Keep any lateral offset from the previous transition until it has decayed.
+                    const projected = pointAt(trajectory.shape, pose.progress);
+                    correction.lat = pose.latitude - projected.latitude;
+                    correction.lon = longitudeDelta(pose.longitude, projected.longitude);
                 }
             } else {
                 const gap = distance(pose, current);
-                if (gap > 0.1 && gap <= 30) {
+                if (gap > 0.01 && gap <= 30) {
                     correction = { lat: pose.latitude - current.latitude, lon: longitudeDelta(pose.longitude, current.longitude),
-                        start: time, duration: 380 + gap * 12 };
+                        distance: gap, start: time, duration: 380 + gap * 12 };
                 }
             }
         }
-        return { current, shape, delta: slope, firstSpeed, lastSpeed, correction, start: time, interval: interval * 1000 };
+        return { current, trajectory, age, correction, start: time };
     }
 
     function motionAt(plan, time) {
-        const { current, shape, delta, firstSpeed, lastSpeed, correction } = plan;
-        if (!delta && !correction) return { latitude: current.latitude, longitude: current.longitude,
-            shape, progress: current.progress, active: false };
-        const t = clamp((time - plan.start) / plan.interval, 0, 1);
-        const weight = correctionAt(correction, time);
-        let progress, coordinates = current;
-        if (shape) {
-            const squared = t * t, cubed = squared * t;
-            const advance = delta * (3 * squared - 2 * cubed) + firstSpeed * (cubed - 2 * squared + t) + lastSpeed * (cubed - squared);
-            progress = clamp(current.progress + advance + progressCorrection(correction, time), 0, shape.length);
-            coordinates = pointAt(shape, progress);
+        const { current, trajectory, correction } = plan;
+        const path = trajectory && trajectoryAt(trajectory, plan.age + Math.max(0, time - plan.start) / 1000);
+        const catchUp = correction?.catchUp;
+        const t = catchUp ? clamp((path.progress - current.progress) / catchUp, 0, 1) : correctionTime(correction, time);
+        const remaining = 1 - t;
+        const weight = remaining ** 2 * (1 + 2 * t);
+        let progress, speed = 0, moving = false, coordinates = current;
+        if (path) {
+            progress = path.progress;
+            speed = path.speed;
+            moving = path.speed > 0.01;
+            if (t < 1 && correction.progress !== undefined) {
+                progress += correction.progress * weight;
+                if (catchUp) {
+                    speed *= 1 - 6 * correction.progress / catchUp * t * remaining;
+                } else {
+                    progress += correction.rate * correction.duration / 1000 * t * remaining ** 2;
+                    speed += correction.rate * remaining * (1 - 3 * t) - 6000 / correction.duration * correction.progress * t * remaining;
+                }
+            }
+            progress = clamp(progress, 0, trajectory.shape.length);
+            coordinates = pointAt(trajectory.shape, progress);
+        } else if (t < 1) {
+            speed = 6000 / correction.duration * correction.distance * t * remaining;
         }
         return { latitude: coordinates.latitude + (correction?.lat ?? 0) * weight,
-            longitude: coordinates.longitude + (correction?.lon ?? 0) * weight, shape, progress,
-            active: (delta > 0.01 && t < 1) || weight > 0 };
+            longitude: coordinates.longitude + (correction?.lon ?? 0) * weight, shape: trajectory?.shape, progress,
+            speed, active: moving || t < 1 };
     }
 
     function turnTowards(previous, target, fraction = 1) {
         return Number.isFinite(previous) ? previous + longitudeDelta(target, previous) * fraction : target;
     }
 
-    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, planMotion, motionAt, turnTowards };
+    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, canBootstrap, planMotion, motionAt, turnTowards };
     if (typeof module !== 'undefined' && module.exports) module.exports = VehiclePrediction;
     else scope.VehiclePrediction = VehiclePrediction;
 })(globalThis);
