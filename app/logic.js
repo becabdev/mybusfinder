@@ -58,6 +58,7 @@
         window.MBF_Auth = {
             get currentUid() { return currentUid; },
             get isLoggedIn() { return !!currentUid; },
+            get initialSettingsPending() { return !!currentUid && !authReady; },
             get currentUser() {
                 return (window.firebase && firebase.apps.length && firebase.auth().currentUser) || null;
             }
@@ -1895,10 +1896,14 @@ function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
             setLatLng(position) {
-                if (vehiclePrediction?.metrics && this._predictionStats && !this._predictionStats.writing) {
-                    this._predictionStats.source = 'écriture externe';
-                }
-                return L.Marker.prototype.setLatLng.call(this, position);
+                const stats = this._predictionStats;
+                if (!vehiclePrediction?.metrics || !stats) return L.Marker.prototype.setLatLng.call(this, position);
+                const before = this.getLatLng();
+                const source = stats.writing ?? 'écriture externe';
+                stats.source = source;
+                L.Marker.prototype.setLatLng.call(this, position);
+                recordVehiclePositionTrace(this, 'setLatLng', before, source);
+                return this;
             },
             update() {
                 if (!vehiclePrediction || !this._icon || !this._map || this._map._animatingZoom) {
@@ -1932,6 +1937,7 @@ const markerPool = {
         const marker = this.active.get(id);
         if (!marker) return;
         this.active.delete(id);
+        recordVehiclePositionTrace(marker, 'destruction');
         vehiclePrediction?.engine.remove(id);
         vehiclePrediction?.animations.delete(id);
         AnimationManager.cancelAnimation(id);
@@ -3503,7 +3509,8 @@ function updateMenuBtmColor(color) {
 function bindVehiclePopup(marker) {
     marker.bindPopup(L.popup());
     marker.on({
-        add() { updateVehicleBearing(marker); },
+        add() { updateVehicleBearing(marker); recordVehiclePositionTrace(marker, 'ajout à la carte'); },
+        remove() { recordVehiclePositionTrace(marker, 'retrait de la carte'); },
         move() { marker.minimalPopup?.setLatLng(marker.getLatLng()); },
         popupopen(event) {
             openVehicleMarker = marker;
@@ -8067,7 +8074,7 @@ function applyVehiclePredictionPreference() {
     if (enabled) {
         const debug = new URLSearchParams(location.search);
         vehiclePrediction = {
-            metrics: debug.has('debug') ? { ticks: 0, showRaw: debug.has('gps') } : null,
+            metrics: debug.has('debug') ? { ticks: 0, showRaw: debug.has('gps'), traceId: debug.get('trace'), trace: [] } : null,
             engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
             animations: new Map(), pending: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
         };
@@ -8084,6 +8091,7 @@ function applyVehiclePredictionPreference() {
         delete marker._predictionBearingAt;
         delete marker._predictionVisible;
         delete marker._predictionStats;
+        marker._predictionStarting = enabled;
         if (vehiclePrediction?.metrics) marker._predictionStats = { writes: [], initialization: 'activation sur la carte' };
         updateVehicleBearing(marker);
     }
@@ -8162,7 +8170,20 @@ function predictionShapeStatus(prediction, journey, cached, tripId) {
     return prediction.retryAt > Date.now() ? 'tracé indisponible' : 'chargement du tracé';
 }
 
-function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, now) {
+function predictionJourney(prediction, id, record) {
+    const trip = record.vehicle.trip;
+    const prior = prediction.engine.get(id);
+    const previous = prior?.record.identity === record.identity ? prior.context.trip : null;
+    const compatible = VehiclePrediction.sameJourney(previous, trip);
+    const descriptor = compatible ? { ...trip,
+        routeId: trip.routeId || previous.routeId, directionId: trip.directionId ?? previous.directionId,
+        startDate: trip.startDate || previous.startDate, startTime: trip.startTime || previous.startTime
+    } : trip;
+    const instance = compatible ? prior.instance : JSON.stringify([trip?.tripId, trip?.routeId, trip?.directionId, trip?.startDate, trip?.startTime]);
+    return { descriptor, instance };
+}
+
+function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, identity, now) {
     const shape = prediction.shapes.get(journey.shapeId)?.shape;
     let route;
     if (shape && staticJourney) {
@@ -8172,10 +8193,14 @@ function observeVehicleForPrediction(prediction, id, record, journey, staticJour
             prediction.routes.set(staticJourney, route);
         }
     }
-    const trip = record.vehicle.trip;
-    const instance = JSON.stringify([trip?.tripId, trip?.routeId, trip?.directionId, trip?.startDate, trip?.startTime]);
+    const existing = prediction.engine.get(id);
+    if (!shape && shapeStatus?.startsWith('chargement') && existing?.context.shape && existing.record.identity === record.identity) {
+        existing.observation = shapeStatus;
+        return existing;
+    }
     return prediction.engine.update(id, {
-        record, instance, shape, shapeStatus, route, stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
+        record, instance: identity.instance, trip: identity.descriptor, shape, shapeId: journey.shapeId, shapeStatus, route,
+        stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
     }, now);
 }
 
@@ -8185,11 +8210,11 @@ function paintPredictionPose(marker, pose, time, bearing, source) {
     if (!previous || previous.latitude !== pose.latitude || previous.longitude !== pose.longitude) {
         const current = marker.getLatLng();
         if (current.lat !== pose.latitude || current.lng !== pose.longitude) {
-            if (stats) stats.writing = true;
+            if (stats) stats.writing = source;
             try {
                 marker.setLatLng([pose.latitude, pose.longitude]);
             } finally {
-                if (stats) stats.writing = false;
+                if (stats) stats.writing = null;
             }
             if (stats) {
                 stats.source = source;
@@ -8237,12 +8262,17 @@ function drawPredictedPositions(now, source = 'horloge') {
         const display = marker._predictionDisplay;
         const pose = display?.latitude === actual.lat && display.longitude === actual.lng
             ? display : { latitude: actual.lat, longitude: actual.lng };
-        const visible = map.hasLayer(marker) && (bounds.contains(actual) || bounds.contains([current.latitude, current.longitude]));
+        const visible = map.hasLayer(marker) && (marker === openVehicleMarker || bounds.contains(actual) ||
+            bounds.contains([current.latitude, current.longitude]));
         const previous = prediction.animations.get(id)?.plan;
         const changedMeasurement = marker._predictionMeasurement !== current.measuredAt;
-        const sameShape = current.shape && current.shape === pose.shape;
-        const rapid = prediction.resuming || (marker._predictionState && marker._predictionState !== state) ||
-            (!sameShape && changedMeasurement && state.error > 65 && VehiclePrediction.distance(pose, current) > 25);
+        const significantError = changedMeasurement && state.reconciliation?.measuredAt === state.sample?.time &&
+            state.error > 65 && VehiclePrediction.distance(pose, current) > 65;
+        const firstEstimate = marker._predictionStarting && Boolean(current.shape);
+        if (firstEstimate) marker._predictionStarting = false;
+        const rebase = marker._predictionState && marker._predictionState !== state ? 'changement de course'
+            : significantError ? 'écart confirmé à l’heure GPS' : prediction.resuming ? 'retour au premier plan'
+            : firstEstimate && VehiclePrediction.distance(pose, current) > 65 ? 'activation de l’estimation' : null;
         const mustRetarget = changed || marker._predictionState !== state || !marker._predictionVisible || prediction.resuming;
         marker._predictionState = state;
         marker._predictionMeasurement = current.measuredAt;
@@ -8256,8 +8286,9 @@ function drawPredictedPositions(now, source = 'horloge') {
         }
         // The clock refreshes the estimate and visibility. An unchanged trajectory keeps its clock and correction.
         if (!mustRetarget) continue;
-        const plan = VehiclePrediction.planMotion(prediction.engine.visualModel(id, now, current), pose, previous, time, rapid);
-        if (paintPredictionFrame(marker, plan, time, rapid ? 'recalage' : 'raccord de trajectoire')) {
+        const plan = VehiclePrediction.planMotion(prediction.engine.visualModel(id, now, current), pose, previous, time, Boolean(rebase));
+        // Receipt prepares a trajectory; only a confirmed discontinuity may be painted before the next frame.
+        if (!rebase || paintPredictionFrame(marker, plan, time, `recalage · ${rebase}`)) {
             prediction.animations.set(id, { marker, plan });
         } else {
             prediction.animations.delete(id);
@@ -8306,6 +8337,38 @@ function animatePredictedPositions(prediction, time) {
     if (prediction.animations.size) prediction.frame = requestAnimationFrame(next => animatePredictedPositions(prediction, next));
 }
 
+function recordVehiclePositionTrace(marker, operation, previous = marker.getLatLng(), source = operation) {
+    const prediction = vehiclePrediction;
+    const metrics = prediction?.metrics;
+    if (!metrics || (metrics.traceId ? metrics.traceId !== marker.id : openVehicleMarker !== marker)) return;
+    const state = prediction.engine.get(marker.id);
+    const current = marker.getLatLng();
+    const now = Date.now();
+    const expected = prediction.engine.inspect(marker.id, now / 1000);
+    const raw = marker._positionRecord ?? state?.lastReceived;
+    const metres = previous.distanceTo(current);
+    const entry = {
+        id: marker.id, at: new Date(now).toISOString(), operation, source,
+        previous: [previous.lat, previous.lng], position: [current.lat, current.lng], metres,
+        gps: raw ? [raw.latitude, raw.longitude] : null, measuredAt: raw?.measuredAt ?? null,
+        acceptedAt: state?.sample?.time ?? null, observation: state?.observation ?? null,
+        predicted: expected ? [expected.latitude, expected.longitude] : null,
+        mode: expected?.mode ?? null, confidence: expected?.confidence ?? null,
+        moving: prediction.animations.has(marker.id), reason: expected?.reason ?? null,
+        historicalError: state?.reconciliation?.error ?? null,
+        predictedAtMeasurement: state?.reconciliation ? [state.reconciliation.expected.latitude, state.reconciliation.expected.longitude] : null,
+        transform: marker.getElement()?.style.transform ?? null
+    };
+    if (metres >= 2 || source === 'écriture externe') entry.stack = new Error().stack;
+    metrics.trace.push(entry);
+    if (metrics.trace.length > 240) metrics.trace.shift();
+}
+
+function vehiclePredictionTrace(id) {
+    const metrics = vehiclePrediction?.metrics;
+    return metrics ? metrics.trace.filter(entry => entry.id === (id ?? metrics.traceId ?? openVehicleMarker?.id)) : [];
+}
+
 function vehiclePredictionDetails(vehicle, now = Date.now() / 1000) {
     const prediction = vehiclePrediction;
     const marker = typeof vehicle === 'string' ? markerPool.get(vehicle) : vehicle;
@@ -8337,6 +8400,7 @@ function vehiclePredictionDetails(vehicle, now = Date.now() / 1000) {
         frameHz: frameInterval ? 1000 / frameInterval : 0, writes: writes.length,
         sinceCalculation: stats?.calculatedAt == null ? null : (time - stats.calculatedAt) / 1000,
         animating: prediction?.animations.has(id) ?? false, animations: prediction?.animations.size ?? 0, error: state?.error,
+        observation: state?.observation, reconciliation: state?.reconciliation,
         method: expected?.method ?? 'GPS', reason: expected?.reason || (prediction && !result ? 'en attente du premier calcul' : '')
     };
 }
@@ -8357,7 +8421,8 @@ function paintPredictionDebug(marker, now) {
         `Estimé ${coords(detail.result)} · cible ${coords(detail.target)} · ${fixed(detail.gpsDistance)} m du GPS`,
         `Carte ${coords(detail.display)} · ${fixed(detail.graphicDistance)} m de l’estimation à cet instant`,
         `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · affiché ${fixed(detail.graphicSpeed)} m/s`,
-        `Confiance ${fixed(100 * detail.confidence, 0)} % · écart au nouveau GPS ${fixed(detail.error)} m`,
+        `Confiance ${fixed(100 * detail.confidence, 0)} % · écart au timestamp GPS ${fixed(detail.error)} m`,
+        `Observation ${detail.observation ?? '—'} · trace disponible dans vehiclePredictionTrace()`,
         `Calcul ${fixed(detail.calculationHz, 2)} Hz · dernier ${fixed(detail.sinceCalculation, 2)} s · rendu ${fixed(detail.frameHz)} Hz`,
         `Écritures ${detail.writes}/s · animations ${detail.animations} · dernière écriture ${detail.lastWrite ?? '—'}`,
         `Initialisation ${detail.initialization ?? '—'} · compensation initiale ${fixed(detail.initialDistance)} m`
@@ -8868,7 +8933,9 @@ async function loadCurrentVehicleJourneys() {
         }
         const until = Date.now() + 300000;
         for (const id of batch) {
-            staticJourneys.set(id, { data: Object.hasOwn(result.data, id) ? result.data[id] : null, until });
+            const data = Object.hasOwn(result.data, id) ? result.data[id] : null;
+            const previous = result.revision && result.revision === revision ? staticJourneys.get(id)?.data : null;
+            staticJourneys.set(id, { data: data && (previous || data), until });
         }
         for (const id of staticJourneys.keys()) {
             if (staticJourneys.size <= Math.max(1200, positionSnapshot?.vehicles.size || 0)) break;
@@ -9240,7 +9307,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
 
 
 function renderVehiclePositions() {
-    if (!positionSnapshot) return;
+    if (!positionSnapshot || (localStorage.getItem(predictionPreference) === null && window.MBF_Auth.initialSettingsPending)) return;
     const now = Date.now() / 1000;
     const updates = vehicleTripUpdates(now);
     const core = transitCore || { stops: {}, timezone: Transit.timezone(null, window.ACTIVE_NETWORK) };
@@ -9248,15 +9315,17 @@ function renderVehiclePositions() {
     const prediction = vehiclePrediction;
     const neededShapes = prediction ? new Set() : null;
     if (prediction) resetPredictionGeometry(prediction, core.revision);
+    let awaitingJourneys = false;
     let vehicleAssociationsChanged = false;
     positionSnapshot.vehicles.forEach((record, id) => {
         const { vehicle: position, latitude, longitude, timestamp } = record;
         if (!Transit.isFresh(timestamp, now)) return;
         const vehicle = { ...position, vehicle: { ...position.vehicle }, position: { ...position.position } };
         const tripId = vehicle.trip?.tripId;
+        const identity = prediction ? predictionJourney(prediction, id, record) : null;
         const templateId = templateTripId(tripId, updates);
         const cached = staticJourneys.get(templateId);
-        const journey = Transit.vehicleJourney(core, cached?.data, vehicle.trip, updates, now,
+        const journey = Transit.vehicleJourney(core, cached?.data, identity?.descriptor ?? vehicle.trip, updates, now,
             { vehicleId: vehicle.vehicle.id || null, positionTime: timestamp });
         if (journey.canceled) return;
         activeVehicleIds.add(id);
@@ -9269,7 +9338,9 @@ function renderVehiclePositions() {
         if (prediction) {
             if (journey.shapeId) neededShapes.add(journey.shapeId);
             const status = predictionShapeStatus(prediction, journey, cached, templateId);
-            observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, now);
+            if (status === 'chargement des horaires') awaitingJourneys = true;
+            const state = observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, identity, now);
+            if (state.context.shape && state.context.shapeId) neededShapes.add(state.context.shapeId);
             if (!old && status?.startsWith('chargement') && VehiclePrediction.canBootstrap(record, now) &&
                 [undefined, null, 0, 6, 'SCHEDULED', 'DUPLICATED'].includes(vehicle.trip?.scheduleRelationship)) {
                 prediction.pending.set(id, status);
@@ -9335,7 +9406,11 @@ function renderVehiclePositions() {
                 vehicleOptionsBadges, vehicleBrandHtml, header, backgroundColor, textColor, id);
         };
 
-        if (iconChanged) marker.setIcon(createVehicleIcon(backgroundColor, marker));
+        if (initial) recordVehiclePositionTrace(marker, 'création');
+        if (iconChanged) {
+            marker.setIcon(createVehicleIcon(backgroundColor, marker));
+            recordVehiclePositionTrace(marker, 'setIcon');
+        }
         if (!prediction || iconChanged) updateVehicleBearing(marker);
         if (!prediction && moved) {
             animateMarker(marker, [latitude, longitude]);
@@ -9366,7 +9441,7 @@ function renderVehiclePositions() {
             prediction.pending.delete(id);
             prediction.engine.remove(id);
         }
-        if (prediction.pending.size) void loadCurrentVehicleJourneys();
+        if (awaitingJourneys) void loadCurrentVehicleJourneys();
         loadPredictionShapes(prediction, neededShapes);
     }
     if (!activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
@@ -10979,7 +11054,9 @@ function main() {
     void loadGeoJsonLines();
     const epoch = networkEpoch;
     void window.SettingsSyncReady.then(() => {
-        if (epoch === networkEpoch && window.firebase) startReportsListener();
+        if (epoch !== networkEpoch) return;
+        scheduleTransportRender();
+        if (window.firebase) startReportsListener();
     });
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
     startFetchUpdates();

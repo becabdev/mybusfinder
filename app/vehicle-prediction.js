@@ -213,6 +213,14 @@
         return prior === null ? value : prior + (value - prior) * weight;
     }
 
+    function sameJourney(a, b) {
+        if (!a?.tripId || a.tripId !== b?.tripId) return false;
+        const agrees = (x, y) => x == null || x === '' || y == null || y === '' || String(x) === String(y);
+        const clock = value => typeof value === 'string' ? value.replace(/^0+(?=\d+:)/, '') : value;
+        return agrees(a.routeId, b.routeId) && agrees(a.directionId, b.directionId) &&
+            agrees(a.startDate, b.startDate) && agrees(clock(a.startTime), clock(b.startTime));
+    }
+
     function sampleOf(record, route, now) {
         const t = record.measuredAt;
         const receipt = record.receivedAt ?? now;
@@ -241,13 +249,22 @@
             ? clamp(displacement / dt, 0, MAX_SPEED) : null;
         const stationary = dt >= 2 && displacement !== null && Math.abs(displacement) <= Math.max(4, dt * 0.28) && distance(sample, prior) <= 8;
         let reported = sample.reportedSpeed;
+        let agreement = 1;
         if (measured !== null && reported !== null) {
-            const consistent = Math.abs(reported - measured) <= Math.max(3, measured * 0.45);
+            const difference = Math.abs(reported - measured);
+            const tolerance = Math.max(3, measured * 0.45);
+            const consistent = difference <= tolerance;
             profile.speedTrust = ema(profile.speedTrust, Number(consistent), 0.05);
-            if (!consistent && (reported === 0 || stationary || Math.abs(reported - measured) > 9)) reported = null;
+            if (!consistent) {
+                if (reported === 0 || stationary || difference > 9) reported = null;
+                // A late instantaneous speed should not override a trajectory confirmed by its dated position.
+                else if (state.error <= 22 && state.error !== null && (state.record.receivedAt - sample.time) >= 10) {
+                    agreement = (tolerance / difference) ** 2;
+                }
+            }
         }
         const smoothed = measured === null ? null : ema(state.observedSpeed, measured, 0.65);
-        const weight = 0.25 + 0.4 * profile.speedTrust + (dt > 25 ? 0.14 : 0);
+        const weight = (0.25 + 0.4 * profile.speedTrust + (dt > 25 ? 0.14 : 0)) * agreement;
         const fused = reported === null ? smoothed : smoothed === null ? reported : weight * reported + (1 - weight) * smoothed;
         const accelerating = dt >= 3 && dt <= 18 && measured !== null && reported !== null && state.speed > 0.65 && !stationary;
         state.trend = accelerating ? clamp((fused - state.speed) / dt, -0.28, 0.22) : 0;
@@ -396,7 +413,8 @@
         const profile = { cadence: null, jitter: null, latency: null, speedTrust: 0.65, error: null };
         function update(id, context, now) {
             let state = states.get(id);
-            const { record, instance, shape, route } = context;
+            const { record: received, instance, shape, route } = context;
+            let record = received;
             if (!state || state.record.identity !== record.identity || state.instance !== instance) {
                 state = { instance, record, context, sample: null, prior: null, match: null, priorMatch: null, observedSpeed: null,
                     speed: 0, speedEvidence: 0, cadence: null, latency: null, jitter: null, error: null, errorMean: null, result: null };
@@ -407,11 +425,25 @@
             const previousBlock = state.blocked;
             const previousStatus = state.context.shapeStatus;
             const previousConstraint = state.constraint;
-            const sample = sampleOf(record, route, now);
-            if (sample && state.sample && sample.time < state.sample.time) return state;
+            let sample = sampleOf(record, route, now);
+            if (received !== state.lastReceived) {
+                state.lastReceived = received;
+                state.observation = !sample ? (received.measuredAt == null ? 'heure GPS manquante' : 'heure GPS incohérente')
+                    : sample.time < state.sample?.time ? 'mesure hors ordre'
+                    : sample.time === state.sample?.time ? (distance(sample, state.sample) > 3
+                        ? 'coordonnées contradictoires au même timestamp' : 'mesure répétée') : 'nouvelle mesure';
+            }
+            if (state.sample && (sample ? sample.time <= state.sample.time : now - state.sample.time <= 90)) {
+                // A packet cannot replace an observed position or velocity without a newer valid GPS time.
+                record = state.record;
+                sample = state.sample;
+            } else if (state.sample && !sample) {
+                state.sample = state.prior = state.match = state.priorMatch = state.observedSpeed = null;
+            }
             const fresh = sample && (!state.sample || sample.time > state.sample.time);
             if (fresh) {
                 state.error = null;
+                state.reconciliation = null;
                 const previous = state.sample;
                 if (previous && sample.time - previous.time <= 90) {
                     const interval = sample.time - previous.time;
@@ -422,8 +454,9 @@
                         profile.cadence = ema(profile.cadence, interval, 0.06);
                     }
                     const predicted = estimate(state, sample.time);
-                    if (!geometryChanged && predicted.mode !== 'gps') {
+                    if (shape === state.context.shape && predicted.mode !== 'gps') {
                         state.error = distance(predicted, sample);
+                        state.reconciliation = { measuredAt: sample.time, expected: predicted, error: state.error };
                         if (predicted.mode === 'estimated') {
                             state.errorMean = ema(state.errorMean, Math.min(180, state.error), 0.22);
                             profile.error = ema(profile.error, Math.min(180, state.error), 0.04);
@@ -444,8 +477,7 @@
                 state.priorMatch = shape && state.prior ? matchPosition(shape, route, state.prior, null, null, 0) : null;
                 state.observedSpeed = null;
             }
-            state.blocked = !sample ? (record.measuredAt == null ? 'heure GPS manquante' : 'heure GPS incohérente')
-                : !fresh && distance(record, state.sample) > 3 ? 'GPS déplacé à timestamp identique' : null;
+            state.blocked = sample ? null : state.observation;
             state.record = record;
             state.context = context;
             if ((fresh || geometryChanged) && state.sample) {
@@ -514,13 +546,14 @@
                 const offset = pose.progress - current.progress;
                 const priorSpeed = previous?.trajectory?.shape === trajectory.shape ? motionAt(previous, time).speed : pose.speed;
                 const rate = clamp((priorSpeed ?? current.speed) - current.speed, -12, 12);
-                if ((Math.abs(offset) > 0.01 || Math.abs(rate) > 0.08) && Math.abs(offset) <= 65) {
+                if (Math.abs(offset) > 0.01 || Math.abs(rate) > 0.08) {
                     let duration = 0.6 + Math.abs(offset) * 0.013;
                     if (offset > 0 && current.speed > 2) duration = Math.max(duration, 1.65 * offset / current.speed);
-                    correction = { progress: offset, rate, start: time, duration: 1000 * Math.min(duration, 2.2) };
-                    if (offset > 0.5 && offset <= 18 && current.speed >= 4 && Math.abs(rate) <= 0.75 &&
+                    if (offset < 0) duration = Math.max(duration, 1.5 * -offset / Math.max(10, current.speed));
+                    correction = { progress: offset, rate, start: time, duration: 1000 * Math.min(duration, 8) };
+                    if (offset > 0.5 && current.speed >= 4 && Math.abs(rate) <= 0.75 &&
                         trajectoryAt(trajectory, trajectory.horizon).progress - current.progress >= 2 * offset) {
-                        // A small backward correction consumes a little forward progress instead of reversing the icon.
+                        // A backward correction can consume forward progress instead of reversing the icon.
                         correction.catchUp = 2 * offset;
                     }
                     // Keep any lateral offset from the previous transition until it has decayed.
@@ -530,9 +563,9 @@
                 }
             } else {
                 const gap = distance(pose, current);
-                if (gap > 0.01 && gap <= 30) {
+                if (gap > 0.01) {
                     correction = { lat: pose.latitude - current.latitude, lon: longitudeDelta(pose.longitude, current.longitude),
-                        distance: gap, start: time, duration: 380 + gap * 12 };
+                        distance: gap, start: time, duration: Math.min(8000, Math.max(380 + gap * 12, gap * 100)) };
                 }
             }
         }
@@ -574,7 +607,8 @@
         return Number.isFinite(previous) ? previous + longitudeDelta(target, previous) * fraction : target;
     }
 
-    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, canBootstrap, planMotion, motionAt, turnTowards };
+    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, sameJourney, canBootstrap,
+        planMotion, motionAt, turnTowards };
     if (typeof module !== 'undefined' && module.exports) module.exports = VehiclePrediction;
     else scope.VehiclePrediction = VehiclePrediction;
 })(globalThis);

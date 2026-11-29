@@ -287,7 +287,8 @@ test('une correction en cours continue pendant les recalculs sans changement de 
     near(Prediction.motionAt(plan, 0).progress, 90);
     assert.ok(Prediction.motionAt(plan, 400).progress > 90);
     at(1);
-    near(Prediction.motionAt(plan, 1000).progress, 120);
+    const intermediate = Prediction.motionAt(plan, 1000).progress;
+    assert.ok(intermediate > 100 && intermediate < 120);
     near(Prediction.motionAt(plan, 3000).progress, 140);
 });
 
@@ -334,7 +335,9 @@ test('un léger bruit au même timestamp et le retour d’un ancien point conser
     near(progress(at(10)), 220);
     assert.equal(engine.profile.cadence, null);
     update(record(135, 10, { measuredAt: origin }));
-    assert.equal(at(11).reason, 'GPS déplacé à timestamp identique');
+    near(progress(at(11)), 230);
+    assert.equal(engine.get('bus').observation, 'coordonnées contradictoires au même timestamp');
+    assert.equal(engine.get('bus').record.measuredAt, origin);
 });
 
 test('le rendu conserve la vitesse visuelle au raccord puis rejoint la nouvelle vitesse', () => {
@@ -376,4 +379,57 @@ test('une petite correction vers l’arrière réduit l’avance sans inverser l
         previous = frame.progress;
     }
     near(previous, 144);
+});
+
+test('la réconciliation d’un relevé retardé compare les positions au même instant', () => {
+    const { engine, update, at } = fixture();
+    update(record(160, 0, { speed: 8 }));
+    const oldPresent = at(40);
+    update(record(320, 20, { speed: 16.5, receivedAt: origin + 40 }));
+    const state = engine.get('bus');
+    assert.equal(state.reconciliation.measuredAt, origin + 20);
+    near(state.reconciliation.expected.progress, 320);
+    near(state.reconciliation.error, 0);
+    assert.ok(at(40).progress > 480 && at(40).progress - oldPresent.progress < 25);
+    assert.ok(state.speed > 8 && state.speed < 9);
+});
+
+test('un horodatage incohérent après un relevé valide conserve la mesure et la trajectoire acceptées', () => {
+    const { update, at, engine } = fixture();
+    const good = record(150, 0, { speed: 8 });
+    update(good);
+    const curve = engine.get('bus').trajectory;
+    update(record(240, 10, { measuredAt: null }));
+    assert.equal(engine.get('bus').record, good);
+    assert.equal(engine.get('bus').trajectory, curve);
+    assert.equal(engine.get('bus').observation, 'heure GPS manquante');
+    near(at(10).progress, 230);
+});
+
+test('une grande différence de cible sur le tracé ne déplace pas le marqueur à l’instant de la reconnexion', () => {
+    const { engine, update } = fixture();
+    update(record(300, 0));
+    const pose = { ...Prediction.pointAt(straight, 210), shape: straight, progress: 210, speed: 10 };
+    const model = engine.visualModel('bus', origin);
+    const plan = Prediction.planMotion(model, pose, null, 0);
+    near(Prediction.motionAt(plan, 0).progress, 210);
+    near(Prediction.motionAt(plan, 0).speed, 10);
+    near(Prediction.motionAt(Prediction.planMotion(model, pose, null, 0, true), 0).progress, 300);
+});
+
+test('les champs facultatifs du descripteur peuvent évoluer sans changer de course', () => {
+    const full = { tripId: 'train', routeId: 'line', directionId: '0', startDate: '20271129', startTime: '06:30:00' };
+    assert.ok(Prediction.sameJourney(full, { tripId: 'train', directionId: 0, startTime: '6:30:00' }));
+    assert.ok(!Prediction.sameJourney(full, { ...full, startDate: '20271130' }));
+    assert.ok(!Prediction.sameJourney(full, { ...full, tripId: 'another' }));
+});
+
+test('une mesure utilisable n’empêche pas le repli GPS après son expiration', () => {
+    const { update, at, engine } = fixture();
+    update(record(150, 0, { speed: 8 }));
+    const latest = record(280, 95, { measuredAt: null });
+    update(latest);
+    assert.equal(engine.get('bus').record, latest);
+    assert.equal(at(98).mode, 'gps');
+    near(progress(at(98)), 280);
 });
