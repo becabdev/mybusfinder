@@ -100,6 +100,9 @@
         -webkit-backdrop-filter: blur(8px);
         overflow-y: hidden;
     }
+    .update-popup.is-open {
+        display: flex;
+    }
     .popup-content {
         width: 100%;
         height: 100%;
@@ -195,12 +198,6 @@
     .popup-zoom-out {
         transform: scale(0.9) translateY(20px);
         opacity: 0;
-    }
-    #menubtm {
-        transition: transform 0.7s cubic-bezier(0.25, 1.5, 0.5, 1), opacity 0.3s ease-out, filter 0.3s ease-out, background-color 0.5s;
-    }
-    #menubtm img {
-        transition: transform 0.7s cubic-bezier(0.25, 1.5, 0.5, 1), opacity 0.3s ease-out, filter 0.3s ease-out, background-color 0.5s;
     }
     @keyframes fadeInPopupSvc {
         from {
@@ -742,76 +739,6 @@
         }
     }
 
-    .menubottom-ul {
-        display: flex;
-        position: fixed;
-        bottom: 10px;
-        left: 50%;
-        transform: translateX(-50%);
-        border: 1px solid rgba(255, 255, 255, 0.3);
-        list-style: none;
-        margin: 0;
-        z-index: 10000;
-        padding: 0 20px;
-        background-color: #0f056b9c;
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        border-radius: 40px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-    }
-    .menubottom ul li {
-        margin: auto;
-    }
-    .menubottom ul li a {
-        color: #fff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-        font-size: 20px;
-        font-family: League Spartan;
-        text-decoration: none;
-        height: 64px;
-        width: 62px;
-        position: relative;
-        transition: transform 0.3s cubic-bezier(0.25, 1.5, 0.5, 1), opacity 0.3s ease-out, filter 0.3s ease-out, color 0.5s ease;
-    }
-    .menubottom ul li a .icon {
-        position: relative;
-        font-size: 20px;
-        transition: 0.3s;
-        width: 50px;
-        height: 50px;
-        border-radius: 50%;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-    }
-    .menubottom ul li a .title {
-        font-family: League Spartan;
-        font-weight: 400;
-        margin-bottom: 8px;
-        font-size: 13px;
-        text-align: center;
-        opacity: 1;
-        transition: transform 0.3s cubic-bezier(0.25, 1.5, 0.5, 1), opacity 0.3s ease-out, filter 0.3s ease-out, color 0.5s ease;
-    }
-    .menubottom ul li a:hover .icon {
-        transform: scale(0.8);
-    }
-    .menubottom ul li a:active {
-        transform: scaleX(70%) scaleY(70%);
-    }
-    @keyframes barFadeIn {
-        0% {
-            opacity: 0;
-            transform: translateY(60px);
-        }
-        100% {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
     .next-stops-container {
         max-height: 100px;
         padding: 10px;
@@ -931,51 +858,6 @@
         opacity: 0;
         filter: blur(5px);
         transition: transform 0.2s ease-in, opacity 0.2s ease-in, filter 0.2s ease-in;
-    }
-    .slide-downb {
-        animation: apparitionMenuBas 0.6s cubic-bezier(0.25, 1.5, 0.5, 1);
-        opacity: 1;
-        filter: blur(0);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        transform: translateY(0) translateX(-50%) scaleX(1);
-        transition: transform 0.45s ease-out, opacity 0.2s ease-in, filter 0.2s ease-in;
-        cursor: pointer;
-    }
-
-
-    @keyframes apparitionMenuBas {
-        0% {
-            transform: translateY(100%) translateX(-50%) scaleX(0.5);
-            opacity: 0;
-            filter: blur(10px);
-        }
-        100% {
-            transform: translateY(0) translateX(-50%) scaleX(1);
-            opacity: 1;
-            filter: blur(0);
-        }
-    }
-    .slide-upb {
-        animation: disparitionMenuBas 0.6s cubic-bezier(0.25, 1.5, 0.5, 1) forwards;
-        opacity: 0;
-        filter: blur(5px);
-        transition: transform 0.5s cubic-bezier(0.25, 1.5, 0.5, 1), opacity 0.2s ease-in, filter 0.2s ease-in;
-    }
-    @keyframes disparitionMenuBas {
-        0% {
-            transform: translateY(0) translateX(-50%) scaleX(1);
-            opacity: 1;
-            filter: blur(0);
-        }
-        100% {
-            transform: translateY(100%) translateX(-50%) scaleX(0.5);
-            opacity: 0;
-            filter: blur(10px);
-        }
-    }
-    .slide-downb:active {
-        transform: translateY(0) translateX(-50%) scale(1.05);
     }
     .slide-downc {
         display: block;
@@ -2627,16 +2509,7 @@
 .ns-close-btn:active {
     transform: scale(0.78);
 }
-/* =====================================================
-   Bottom sheet (replaces the welcome iframe)
-   -----------------------------------------------------
-   The sheet is a separate fixed component that slides
-   up from below. When expanded, the legacy #menubtm
-   pill is hidden (slides out & blurs); they are always
-   mutually exclusive on screen.
-   A scrim sits behind the sheet to dim + blur the map.
-   ===================================================== */
-
+/* ---------- Bottom sheet ---------- */
 #bs-scrim {
     position: fixed;
     inset: 0;
@@ -2670,9 +2543,7 @@
     border-top-right-radius: 32px;
     box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.32),
                 inset 0 1px 0 rgba(255, 255, 255, 0.20);
-    transform: translate(-50%, 105%);
-    opacity: 0;
-    filter: blur(8px);
+    transform: translateX(-50%);
     transition: transform 0.6s cubic-bezier(0.25, 1.5, 0.5, 1),
                 opacity 0.4s ease,
                 filter 0.45s ease,
@@ -2687,10 +2558,15 @@
     overflow: hidden;
     font-family: "League Spartan", sans-serif;
 }
-#bottom-sheet.bs-expanded {
-    transform: translate(-50%, 0);
-    opacity: 1;
-    filter: blur(0);
+#bottom-sheet.bs-collapsed {
+    background: var(--bs-bg, #00000080);
+}
+#bottom-sheet.bs-collapsed :is(#bs-handle-row, #bs-content),
+#bottom-sheet[data-stop-view="true"] :is(#bs-navigation, #bs-report-section) {
+    display: none;
+}
+body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
+    visibility: hidden;
 }
 #bottom-sheet.bs-dragging {
     transition: none !important;
@@ -2700,18 +2576,20 @@
 .bs-handle-zone {
     flex-shrink: 0;
     width: 100%;
-    height: 28px;
     display: flex;
-    align-items: center;    
     flex-direction: column;
-    justify-content: center;
     cursor: grab;
     touch-action: none;
     -webkit-user-select: none;
     user-select: none;
-    padding-top: 8px;
 }
 .bs-handle-zone:active { cursor: grabbing; }
+#bs-handle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px clamp(16px, 6vw, 43px) 8px;
+}
 .bs-handle-bar {
     width: 36px;
     height: 4px;
@@ -3026,14 +2904,6 @@
     to   { opacity: 1; transform: translateY(0);}
 }
 
-/* ---------- Hide #menubtm when the sheet is showing ---------- */
-.menubtm-hidden {
-    transform: translate(-50%, 140%) !important;
-    opacity: 0 !important;
-    filter: blur(8px);
-    pointer-events: none;
-}
-
 /* ---------- Responsive ---------- */
 @media (max-width: 720px) {
     #bottom-sheet {
@@ -3042,12 +2912,10 @@
         bottom: 9px;
         max-height: 78%;
     }
+    #bottom-sheet.bs-collapsed {
+        border-radius: 28px;
+    }
 }
-
-/* The legacy #menubtm pill is now a sibling of #bottom-sheet (not
-   inside it), so the original .menubottom-ul rule near line 739
-   applies unchanged. The .menubtm-hidden class above is added by
-   JS while the sheet is expanded, animating the pill off-screen. */
 
 @media (prefers-color-scheme: dark) {
     .ns-modal {
@@ -3135,6 +3003,30 @@
 
 #bs-search-wrapper {
     padding: 0 37px 10px;
+}
+
+#bs-navigation {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin: 6px clamp(16px, 6vw, 37px) 10px;
+    border-radius: 14px;
+    background: var(--bs-nav-bg, transparent);
+    touch-action: none;
+}
+
+#bs-navigation .bs-tile {
+    gap: 4px;
+    justify-content: center;
+    padding: 6px 2px;
+    min-width: 0;
+    color: var(--bs-nav-color, #fff);
+    overflow-wrap: anywhere;
+}
+
+#bs-navigation img {
+    filter: var(--bs-nav-icon-filter, none);
 }
 
 .bs-tile {

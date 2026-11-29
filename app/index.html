@@ -147,9 +147,9 @@
 </div>
 
 <div id="bottom-sheet" class="bs-collapsed">
-<div id="bs-handle-zone">
+<div id="bs-handle-zone" class="bs-handle-zone">
   <div class="bs-handle-bar"></div>
-  <div id="bs-handle-row" style="display:flex; align-items:center; justify-content:space-between; padding: 4px 43px 8px;">
+  <div id="bs-handle-row">
     <div id="bs-handle-title">
       <div id="bs-title-main" style="font-size:24px; font-weight:500;">My Bus Finder</div>
     </div>
@@ -172,6 +172,25 @@
     </div>
   </div>
 </div>
+
+  <div id="bs-navigation">
+    <button type="button" id="bs-menu-toggle" class="bs-tile" aria-controls="bs-content" aria-expanded="false">
+      <img src="src/menu.png" alt="" width="26" height="26">
+      <span data-i18n="menu">Menu</span>
+    </button>
+    <button type="button" class="bs-tile" onclick="showUpdatePopup('schedule.html')">
+      <img src="src/horloge.png" alt="" width="26" height="26">
+      <span data-i18n="schedule">Horaires</span>
+    </button>
+    <button type="button" id="bs-network-lines" class="bs-tile">
+      <img src="src/bus.png" alt="" width="26" height="26">
+      <span data-i18n="network">Réseau</span>
+    </button>
+    <button type="button" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
+      <img src="src/newspaper.png" alt="" width="26" height="26">
+      <span data-i18n="news">Actualités</span>
+    </button>
+  </div>
 
   <div id="bs-content">
 
@@ -207,29 +226,6 @@
   </div>
 </div>
 
-
-
-<div class="menubottom">
-    <ul id="menubtm" class="menubottom-ul ripple-container">
-        <li>
-            <a onclick="BottomSheet.expand(); _restoreBottomSheetTitle()"><span class="icon"><img src="src/menu.png" id="menuicon" style="width: 30px; height: 30px;"></img></span> <span
-                class="title" data-i18n="menu">Menu</span></a>
-        </li>
-        <li>
-            <a onclick="showUpdatePopup('schedule.html')" id="clock"><span class="icon"><img src="src/horloge.png" id="myscheduleicon" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="schedule">Horaires</span></a>
-        </li>
-        <li>
-            <a id="menubutton"><span class="icon"><img src="src/bus.png" id="vehicleicon" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="network">Réseau</span></a>
-        </li>
-        <li>
-            <a onclick="showUpdatePopup('alerts.html');" id="histovecbutton"><span class="icon"><img id="actuicon" src="src/newspaper.png" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="news">Actualités</span></a>
-        </li>
-    </ul>
-</div>
-
 <div id="accueil" style="display:none; pointer-events:none;"></div>
 
 
@@ -242,7 +238,7 @@
 
 
 
-    <div id="menu"></div>
+    <div id="menu" class="hidden"></div>
     <div id="update-popup" class="update-popup">
         <div class="popup-content">
             <button id="close-popup" class="close-btn">

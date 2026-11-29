@@ -1306,8 +1306,6 @@
     window.i18n = i18n;
 
 document.addEventListener('DOMContentLoaded', function() {
-    const menuItems = document.querySelectorAll('.menubottom-ul li a');
-
     if (localStorage.getItem('transparency') === 'true') {
         const map = document.getElementById('map');
         map.classList.remove('hiddennotransition');
@@ -1321,17 +1319,6 @@ document.addEventListener('DOMContentLoaded', function() {
         map.classList.remove('hiddennotransition');
         map.classList.remove('appearnotransition');
     }
-
-    
-    menuItems.forEach(item => {
-        item.addEventListener('touchstart', function() {
-            safeVibrate(50);
-        });
-        
-        item.addEventListener('touchend', function() {
-            safeVibrate(50);
-        });
-    });
 });
 
 
@@ -1408,15 +1395,11 @@ async function changeColorBkg(selectedTheme = null) {
     localStorage.setItem("theme", theme);
     localStorage.setItem("colorbkg", baseColor);
 
-    document.getElementById("menubtm").style.backgroundColor = colorWithAlpha;
     document.documentElement.style.backgroundColor = colorWithAlpha;
 
-    // Bottom-sheet expanded background uses the active network color
-    // with a deeper alpha so the glass blur stays readable.
     document.documentElement.style.setProperty('--bs-bg', `${baseColor}c4`);
 
     window.colorbkg = baseColor;
-    window.colorbkg9c = colorWithAlpha;
 }
 
 
@@ -1992,13 +1975,11 @@ function showUpdatePopupLocalBus(link) {
     
     
     
-    popup.style.display = 'flex'; 
+    popup.classList.add('is-open');
     
     if (selectedLine) {
         resetMapView();            
     }
-
-    setMenuBtmVisible(false);
 }
 
 
@@ -2014,8 +1995,7 @@ function showUpdatePopup(link) {
     document.querySelector('.popup-content').style.position = 'relative';
     iframe.src = url.href;
         
-    popup.style.display = 'flex'; 
-    setMenuBtmVisible(false);
+    popup.classList.add('is-open');
     if (selectedLine) {
         resetMapView();            
     }
@@ -2051,6 +2031,7 @@ function startWindowsSpinnerAnimation(elementId, interval = 30) {
 
 function showUpdatePopupmusic(link) {
     const popup = document.getElementById('update-popup');
+    popup.classList.remove('closepop');
     const iframe = document.getElementById('webview-frame');
     const currentLang = i18n.currentLang;
     const hasParams = link.includes('?');
@@ -2064,22 +2045,10 @@ function showUpdatePopupmusic(link) {
         iframe.src = `${link}?${langParam}`;
     }
     
-    popup.style.display = 'flex'; 
-    const menubottom1 = document.getElementById('menubtm');
-    const menu = document.getElementById('menu');
-    const menubotom = document.getElementById('menubottom');
-
-    menubottom1.classList.remove('slide-downb');
-    menubottom1.classList.add('slide-upb');
+    popup.classList.add('is-open');
     if (selectedLine) {
         resetMapView();            
     }
-
-    menubottom1.addEventListener('transitionend', () => {
-        if (menubottom1.classList.contains('slide-up')) {
-            menubottom1.style.display = 'none';
-        }
-    }, { once: true });
 }
 
 window.addEventListener('message', function(event) {
@@ -2204,13 +2173,9 @@ function closeUpdatePopup() {
     popup.classList.add('closepop');
     setTimeout(() => {
         if (!popup.classList.contains('closepop')) return;
-        popup.style.display = 'none';
+        popup.classList.remove('is-open');
         if (popup1) popup1.style.display = 'none';
     }, 300);
-
-    if (!BottomSheet.expanded) {
-        setMenuBtmVisible(true);
-    }
 }
 
 
@@ -2240,8 +2205,6 @@ function hideLoadingScreen() {
     logoscr.classList.add('logoscrappp');
     loadingScreen.classList.add('logoscrapppp');
     loadingScreen.style.pointerEvents = 'none';
-    const menubottom1 = document.getElementById('menubtm');
-    menubottom1.style.display = 'flex';
     window.isMenuShowed = false;
 
     if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
@@ -2253,13 +2216,6 @@ function hideLoadingScreen() {
         setStatusBarColor('#ffffff');
     } else {
         setStatusBarColor('#000000');
-    }
-
-    if (localStorage.getItem('nepasafficheraccueil') === 'true') {
-        setTimeout(() => {
-            menubottom1.classList.remove('slide-upb');
-            menubottom1.classList.add('slide-downb');
-        }, 10);
     }
 
     setTimeout(() => {
@@ -3489,21 +3445,12 @@ function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._disp
     }
 }
 
-function updateMenuBtmColor(color) {
-    const menu = document.getElementById('menubtm');
-    if (!menu) return;
-    menu.style.backgroundColor = color ? color + '9c' : window.colorbkg9c;
-    const textColor = color ? TextColorUtils.getOptimal(color) : 'white';
-    const invert = textColor === '#1a1a1a' ? 'invert(1)' : 'invert(0)';
-    menu.querySelectorAll('img').forEach(img => { img.style.filter = invert; });
-
-    let style = document.getElementById('vehicle-menu-color');
-    if (!style) {
-        style = document.createElement('style');
-        style.id = 'vehicle-menu-color';
-        document.head.appendChild(style);
-    }
-    style.textContent = `#menubtm * { color: ${textColor}; }`;
+function updateBottomSheetNavigationColor(color) {
+    const navigation = document.getElementById('bs-navigation');
+    const textColor = color ? TextColorUtils.getOptimal(color) : '';
+    navigation.style.setProperty('--bs-nav-bg', color ? color + '9c' : '');
+    navigation.style.setProperty('--bs-nav-color', textColor);
+    navigation.style.setProperty('--bs-nav-icon-filter', textColor === '#1a1a1a' ? 'invert(1)' : '');
 }
 
 function bindVehiclePopup(marker) {
@@ -3525,7 +3472,7 @@ function bindVehiclePopup(marker) {
             queuePredictionRender();
             event.popup._contentNode?.parentElement?.classList.remove('hide');
             event.popup._contentNode?.parentElement?.classList.add('show');
-            updateMenuBtmColor(marker._lineColor);
+            updateBottomSheetNavigationColor(marker._lineColor);
             saveAndFilterSingleLine(marker.line);
         },
         popupclose(event) {
@@ -3533,7 +3480,7 @@ function bindVehiclePopup(marker) {
                 if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
                 openVehicleMarker = null;
                 restoreFilterState();
-                updateMenuBtmColor();
+                updateBottomSheetNavigationColor();
             }
             safeVibrate([50]);
             soundsUX('MBF_VehicleClose');
@@ -3960,34 +3907,12 @@ function restoreFilterState() {
 
 
 function showPopup() {
-    const popup2 = document.getElementById('popup2');
-
-    popup2.style.display = 'block';
-    
-
-    const menubottom1 = document.getElementById('menubtm');
-
-
-    const menu = document.getElementById('menu');
-            const menubotom = document.getElementById('menubottom');
-            menubottom1.classList.remove('slide-downb');
-            menubottom1.classList.add('slide-upb');
-
-
-            menubottom1.addEventListener('transitionend', () => {
-            if (menubottom1.classList.contains('slide-up')) {
-            menubottom1.style.display = 'none';
-            }
-            }, { once: true });
-
-
-
+    document.getElementById('popup2').style.display = 'block';
 }
 
 function closePopup() {
     const popup2 = document.getElementById('popup2');
     popup2.style.display = 'none';
-    const menubottom1 = document.getElementById('menubtm');
             const menu = document.getElementById('menu');
             const map = document.getElementById('map');
             menu.classList.add('hidden');
@@ -4011,13 +3936,6 @@ function closePopup() {
                 }
             });
             isMenuVisible = false; 
-            menubottom1.style.display = 'flex';
-    setTimeout(() => {
-        menubottom1.classList.remove('slide-upb');
-        menubottom1.classList.add('slide-downb');
-    }, 10);
-
-
 }
 
 
@@ -7569,29 +7487,6 @@ function prepareSectionsForAnimation(sections) {
     sections[0].offsetHeight;
 }
 
-function setMenuBtmVisible(visible) {
-    const menubtm = document.getElementById('menubtm');
-    if (!menubtm) return;
-
-    if (visible && (BottomSheet.expanded || window.isMenuShowed)) return;
-
-    if (visible) {
-        menubtm.style.display = 'flex';
-        setTimeout(() => {
-            menubtm.classList.remove('slide-upb');
-            menubtm.classList.add('slide-downb');
-        }, 10);
-    } else {
-        menubtm.classList.remove('slide-downb');
-        menubtm.classList.add('slide-upb');
-        setTimeout(() => {
-            if (BottomSheet.expanded || window.isMenuShowed) {
-                menubtm.style.display = 'none';
-            }
-        }, 350);
-    }
-}
-
 async function animateFavoriteTransition(button, lineSection, line, isFavorite) {
     if (isAnimating) return;
     isAnimating = true;
@@ -8007,10 +7902,6 @@ function closeMenu() {
         }
     });
     isMenuVisible = false;
-
-    if (!BottomSheet.expanded) {
-        setMenuBtmVisible(true);
-    }
 }
 
 function toggleVehicleOptions(vehicleId) {
@@ -9447,7 +9338,7 @@ function renderVehiclePositions() {
             if (!marker._popupGenerated) {
                 marker.getPopup().setContent(marker._renderPopup());
                 marker._popupGenerated = true;
-                updateMenuBtmColor(backgroundColor);
+                updateBottomSheetNavigationColor(backgroundColor);
             }
             updateVehiclePopupTimes(marker, now);
             if (lineChanged) saveAndFilterSingleLine(line);
@@ -9781,17 +9672,13 @@ createNearbyVehiclesControl();
 let menuScroller = null;
 // ==================== FIN VIRTUAL SCROLLING ====================
 
-const menubottom1 = document.getElementById('menubtm');
-
-
         function showMenu() {
-            // cacheBoutonsenHaut();
+            BottomSheet.collapse();
             soundsUX('MBF_SelectedVehicle_DoorOpen');
             window.isMenuShowed = true;
             const mapp = document.getElementById('map');
             mapp.style.opacity = '0.5';
             const menu = document.getElementById('menu');
-            const menubotom = document.getElementById('menubottom');
             menu.classList.remove('hidden');
             if (localStorage.getItem('transparency') === 'true') {
                 const map = document.getElementById('map');
@@ -9812,14 +9699,13 @@ const menubottom1 = document.getElementById('menubtm');
                 mapp.style.animationPlayState = 'running';
             }
 
-            isMenuVisible = true; 
-            setMenuBtmVisible(false);
+            isMenuVisible = true;
+            if (!MenuManager.isInitialized) updateMenu();
             MenuManager._handleScrollAnimations();
 
         }
 
-        const menubutton = document.getElementById('menubutton');
-        menubutton.onclick = showMenu; 
+        document.getElementById('bs-network-lines').onclick = showMenu;
 
         const vehiclesMenu = document.getElementById('menu');
         vehiclesMenu.onanimationend = event => {
@@ -9845,9 +9731,6 @@ const menubottom1 = document.getElementById('menubtm');
                 map.classList.remove('appearnotransition');
             }
             window.isMenuShowed = false;
-            if (!BottomSheet.expanded) {
-                setMenuBtmVisible(true);
-            }
             isMenuVisible = false;
         };
             
@@ -10141,23 +10024,15 @@ const FluentSettingsMenu = (function() {
     header.className = 'fluent-settings-header';
 
     // mhhhh les bonnes pizzas à l'ananas
-    const pizza = document.getElementById('menuicon');
-    const ananas = document.getElementById('myscheduleicon');
-    const bousse = document.getElementById('vehicleicon');
-    const mamamia = document.getElementById('actuicon');
-
     let naderbousse = 0;
     header.addEventListener('click', () => {
-    naderbousse++;
-
-    if (naderbousse === 5) {
-        pizza.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-        ananas.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-        bousse.src = 'https://mybusfinder.fr/mamamialapizza.png';         
-        mamamia.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-    }
+      if (++naderbousse === 5) {
+        document.querySelectorAll('#bs-navigation img').forEach(icon => {
+          icon.src = 'https://mybusfinder.fr/mamamialapizza.png';
+        });
+      }
     });
-    
+
     const title = document.createElement('h2');
     title.className = 'fluent-settings-title';
     title.textContent = options.title;
@@ -11362,13 +11237,6 @@ function _emptyMenuAndOverlays() {
     }
     window.isMenuShowed = false;
 
-    // Make sure the bottom-bar is in its idle state
-    const menubtm = document.getElementById('menubtm');
-    if (menubtm) {
-        menubtm.classList.remove('slide-upb');
-        menubtm.style.display = 'flex';
-    }
-
     // Ensure the map div is visible (state may have hidden it)
     const mapDiv = document.getElementById('map');
     if (mapDiv) {
@@ -11413,7 +11281,7 @@ async function softSwitchNetwork(newId, fromHistory = false, force = false) {
         networkEpoch++;
         transitSource?.dispose();
         const popup = document.getElementById('update-popup');
-        if (popup?.style.display === 'flex') closeUpdatePopup();
+        if (popup?.classList.contains('is-open')) closeUpdatePopup();
         if (window.mapInstance) {
             try {
                 const c = window.mapInstance.getCenter();
@@ -11460,7 +11328,6 @@ async function softSwitchNetwork(newId, fromHistory = false, force = false) {
         main();
         _refreshBottomSheetGreeting();
         _refreshBottomSheetFavorites(true);
-        setMenuBtmVisible(false);
         const mapmonde = document.getElementById('map');
         mapmonde.classList.add('appearnotransition');
 
@@ -11658,18 +11525,14 @@ window.selectNetwork        = selectNetwork;
 
 const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
-    const EXPAND_VEL     = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, menubtmEl;
-    let collapsedHeight = 0;
-    let expandedHeight  = 0;
+    let sheetEl, contentEl, handleZoneEl, menuToggleEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
     let dragMode = null; 
     let dragStartX = 0, dragStartY = 0;
-    let dragStartTime = 0;
     let lastY = 0, lastTime = 0;
     let velocity = 0;
     let activePointerId = null;
@@ -11754,24 +11617,6 @@ const BottomSheet = (() => {
         document.head.appendChild(style);
     }
 
-    function _measure() {
-        if (!sheetEl) return;
-        const wasCollapsed = sheetEl.classList.contains('bs-collapsed');
-        if (!wasCollapsed) sheetEl.classList.add('bs-collapsed');
-        collapsedHeight = sheetEl.getBoundingClientRect().height;
-        if (!wasCollapsed) {
-            sheetEl.classList.remove('bs-collapsed');
-            sheetEl.classList.add('bs-expanded');
-            expandedHeight = Math.min(window.innerHeight * 0.88, sheetEl.scrollHeight);
-        } else {
-            sheetEl.classList.remove('bs-collapsed');
-            sheetEl.classList.add('bs-expanded');
-            expandedHeight = Math.min(window.innerHeight * 0.88, sheetEl.scrollHeight);
-            sheetEl.classList.remove('bs-expanded');
-            sheetEl.classList.add('bs-collapsed');
-        }
-    }
-
     function expand() {
         if (!sheetEl) return;
         _refreshBottomSheetFavorites();
@@ -11779,10 +11624,10 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
+        menuToggleEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         soundsUX('MBF_Popup');
         safeVibrate?.([20]);
-        setMenuBtmVisible(false);
     }
 
     function collapse() {
@@ -11791,9 +11636,11 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
+        menuToggleEl.setAttribute('aria-expanded', 'false');
         sheetEl.style.transform = '';
+        sheetEl.style.height = '';
+        if (sheetEl.dataset.stopView === 'true') _restoreBottomSheetTitle({ refresh: false });
         safeVibrate?.([15]);
-        setMenuBtmVisible(true);
     }
 
     function enterFullscreen() {
@@ -11803,11 +11650,11 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
+        menuToggleEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         if (contentEl) contentEl.style.overflowY = 'auto';
         soundsUX('MBF_Popup');
         safeVibrate?.([25]);
-        setMenuBtmVisible(false);
         setStatusBarColor('#252525');
     }
 
@@ -11874,8 +11721,7 @@ const BottomSheet = (() => {
         } else if (isExpanded) {
             translateY = totalDelta;
         } else {
-            translateY = Math.min(0, totalDelta);
-            if (totalDelta > 0) translateY = totalDelta / 6;
+            translateY = totalDelta / 6;
         }
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
     }
@@ -11889,7 +11735,7 @@ const BottomSheet = (() => {
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         lastY = e.clientY;
-        dragStartTime = lastTime = performance.now();
+        lastTime = performance.now();
         velocity = 0;
         sheetEl.classList.add('bs-dragging');
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
@@ -11936,7 +11782,7 @@ const BottomSheet = (() => {
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         lastY = e.clientY;
-        dragStartTime = lastTime = performance.now();
+        lastTime = performance.now();
         velocity = 0;
     }
 
@@ -11994,13 +11840,12 @@ const BottomSheet = (() => {
         sheetEl      = document.getElementById('bottom-sheet');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
-        menubtmEl    = document.getElementById('menubtm');
+        menuToggleEl = document.getElementById('bs-menu-toggle');
 
         if (!sheetEl || !handleZoneEl) return;
 
         _injectFullscreenStyles();
-        _measure();
-        window.addEventListener('resize', () => _measure());
+        menuToggleEl.addEventListener('click', toggle);
 
         handleZoneEl.addEventListener('pointerdown', _onHandlePointerDown);
         handleZoneEl.addEventListener('pointermove', _onHandlePointerMove);
@@ -12011,22 +11856,6 @@ const BottomSheet = (() => {
         window.addEventListener('pointermove', _onContentPointerMove, { passive: false });
         window.addEventListener('pointerup', _onContentPointerUp);
         window.addEventListener('pointercancel', _onContentPointerUp);
-
-        let rowStartY = 0, rowStartT = 0, rowTracking = false;
-        menubtmEl?.addEventListener('pointerdown', (e) => {
-            if (isExpanded) return;
-            rowTracking = true;
-            rowStartY = e.clientY;
-            rowStartT = performance.now();
-        });
-        menubtmEl?.addEventListener('pointerup', (e) => {
-            if (!rowTracking) return;
-            rowTracking = false;
-            const dy = rowStartY - e.clientY;
-            const dt = performance.now() - rowStartT;
-            if (dy > 50 && dt < 350) expand();
-        });
-        menubtmEl?.addEventListener('pointercancel', () => { rowTracking = false; });
     }
 
     return {
@@ -12047,6 +11876,10 @@ window.expandBottomSheet   = expandBottomSheet;
 window.collapseBottomSheet = collapseBottomSheet;
 
 function _wireBottomSheetButtons() {
+    document.querySelectorAll('#bs-navigation button').forEach(button => {
+        button.addEventListener('touchstart', () => safeVibrate(50), { passive: true });
+        button.addEventListener('touchend', () => safeVibrate(50), { passive: true });
+    });
     ['bs-settings-icon', 'bs-switch-network'].forEach(id => {
         const btn = document.getElementById(id);
         if (!btn) return;
@@ -12336,6 +12169,10 @@ function _animateBsHeight(targetHeight, durationMs = 380) {
         : 1 - Math.pow(-2 * t + 2, 2) / 2; 
 
     function frame(now) {
+        if (!BottomSheet.expanded || BottomSheet.fullscreen) {
+            sheet.style.height = '';
+            return;
+        }
         const elapsed  = now - start;
         const progress = Math.min(elapsed / durationMs, 1);
         const eased    = ease(progress);
@@ -12356,13 +12193,13 @@ function _animateBsHeight(targetHeight, durationMs = 380) {
 function _withBsHeightAnimation(fn, threshold = 12) {
     const sheet   = document.getElementById('bottom-sheet');
     const content = document.getElementById('bs-content');
-    if (!sheet || !content) { fn(); return; }
+    if (!sheet || !content || !BottomSheet.expanded || BottomSheet.fullscreen) { fn(); return; }
 
     const before = sheet.getBoundingClientRect().height;
 
     fn();
 
-    const natural = content.scrollHeight + 60;
+    const natural = content.scrollHeight + sheet.getBoundingClientRect().height - content.getBoundingClientRect().height;
     const after   = Math.min(natural, window.innerHeight * 0.88);
 
     if (Math.abs(after - before) < threshold) return;
@@ -14510,7 +14347,6 @@ function _injectReportStyles() {
     style.id = 'rpt-styles';
     style.textContent = `
         #bs-report-section { margin: 0 36px 0px; }
-        #bottom-sheet[data-stop-view="true"] #bs-report-section { display: none; }
 
         .rpt-open-btn {
             width: 100%; display: flex; gap: 12px;
