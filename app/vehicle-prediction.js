@@ -79,6 +79,11 @@
     }
 
     function bearingAt(shape, progress) {
+        const index = clamp(lowerBound(shape.points, progress, 'progress') - 1, 0, shape.segments.length - 1);
+        const segment = shape.segments[index];
+        if (progress >= segment.origin.progress + 7 && progress <= shape.points[index + 1].progress - 7) {
+            return segment.bearing;
+        }
         const a = pointAt(shape, progress - 7);
         const b = pointAt(shape, progress + 7);
         return (Math.atan2(longitudeDelta(b.longitude, a.longitude) * shape.lonScale,
@@ -463,43 +468,69 @@
         return 1 - t * t * (3 - 2 * t);
     }
 
+    function progressCorrection(correction, time) {
+        if (correction?.progress === undefined) return 0;
+        const t = clamp((time - correction.start) / correction.duration, 0, 1);
+        return correction.progress * (1 - t) ** 2 * (1 + 2 * t) + correction.rate * correction.duration / 1000 * t * (1 - t) ** 2;
+    }
+
+    function motionSpeed(plan, time) {
+        const t = clamp((time - plan.start) / plan.interval, 0, 1);
+        let velocity = t >= 1 ? 0 : 1000 / plan.interval * (plan.delta * 6 * t * (1 - t) +
+            plan.firstSpeed * (3 * t ** 2 - 4 * t + 1) + plan.lastSpeed * (3 * t ** 2 - 2 * t));
+        const adjustment = plan.correction;
+        if (adjustment?.progress !== undefined) {
+            const u = clamp((time - adjustment.start) / adjustment.duration, 0, 1);
+            velocity -= 6000 / adjustment.duration * adjustment.progress * u * (1 - u);
+            velocity += adjustment.rate * (1 - u) * (1 - 3 * u);
+        }
+        return velocity;
+    }
+
     function planMotion({ current, following, interval }, pose, previous, time, rapid = false) {
         const shape = current.shape;
         const end = shape && following.shape === shape ? following.progress : current.progress;
         const delta = end - current.progress;
+        const slope = delta > 0 ? delta : 0;
+        // Limit endpoint slopes so a frame stays within the predicted interval on the shape.
+        const firstSpeed = clamp(current.speed * interval, 0, 2 * slope);
+        const lastSpeed = clamp(following.speed * interval, 0, 2 * slope);
         let correction;
-        const gap = pose && distance(pose, current);
         if (pose && !rapid) {
             if (shape && shape === pose.shape) {
                 const offset = pose.progress - current.progress;
                 const prior = previous?.correction;
                 const weight = correctionAt(prior, time);
-                if (weight && prior.progress !== undefined && Math.abs(offset - prior.progress * weight) < 0.55) {
+                const oldSpeed = previous?.shape === shape ? motionSpeed(previous, time) : pose.active === false ? 0 : firstSpeed / interval;
+                const rate = clamp(oldSpeed - firstSpeed / interval, -12, 12);
+                if (weight && prior.progress !== undefined && Math.abs(offset - progressCorrection(prior, time)) < 0.55 &&
+                    Math.abs(firstSpeed - previous.firstSpeed) / interval < 0.75) {
                     correction = prior;
-                } else if (Math.abs(offset) > 0.55 && Math.abs(offset) <= 55) {
-                    correction = { progress: offset, start: time, duration: 630 + Math.abs(offset) * 13 };
+                } else if ((Math.abs(offset) > 0.55 || Math.abs(rate) > 0.75) && Math.abs(offset) <= 65) {
+                    correction = { progress: offset, rate, start: time, duration: Math.min(1300, 630 + Math.abs(offset) * 13) };
                 }
-            } else if (gap > 0.1 && gap <= 30) {
-                correction = { lat: pose.latitude - current.latitude, lon: longitudeDelta(pose.longitude, current.longitude),
-                    start: time, duration: 380 + gap * 12 };
+            } else {
+                const gap = distance(pose, current);
+                if (gap > 0.1 && gap <= 30) {
+                    correction = { lat: pose.latitude - current.latitude, lon: longitudeDelta(pose.longitude, current.longitude),
+                        start: time, duration: 380 + gap * 12 };
+                }
             }
         }
-        const slope = delta > 0 ? delta : 0;
-        // Limit endpoint slopes so a frame stays within the predicted interval on the shape.
-        const firstSpeed = clamp(current.speed * interval, 0, 2 * slope);
-        const lastSpeed = clamp(following.speed * interval, 0, 2 * slope);
         return { current, shape, delta: slope, firstSpeed, lastSpeed, correction, start: time, interval: interval * 1000 };
     }
 
     function motionAt(plan, time) {
         const { current, shape, delta, firstSpeed, lastSpeed, correction } = plan;
+        if (!delta && !correction) return { latitude: current.latitude, longitude: current.longitude,
+            shape, progress: current.progress, active: false };
         const t = clamp((time - plan.start) / plan.interval, 0, 1);
         const weight = correctionAt(correction, time);
         let progress, coordinates = current;
         if (shape) {
             const squared = t * t, cubed = squared * t;
             const advance = delta * (3 * squared - 2 * cubed) + firstSpeed * (cubed - 2 * squared + t) + lastSpeed * (cubed - squared);
-            progress = clamp(current.progress + advance + (correction?.progress ?? 0) * weight, 0, shape.length);
+            progress = clamp(current.progress + advance + progressCorrection(correction, time), 0, shape.length);
             coordinates = pointAt(shape, progress);
         }
         return { latitude: coordinates.latitude + (correction?.lat ?? 0) * weight,

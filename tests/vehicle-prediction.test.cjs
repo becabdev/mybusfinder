@@ -311,3 +311,26 @@ test('un léger bruit au même timestamp et le retour d’un ancien point conser
     update(record(135, 10, { measuredAt: origin }));
     assert.equal(at(11).reason, 'GPS déplacé à timestamp identique');
 });
+
+test('le rendu conserve la vitesse visuelle au raccord puis rejoint la nouvelle vitesse', () => {
+    const endpoint = (p, speed) => ({ ...Prediction.pointAt(straight, p), shape: straight, progress: p, speed });
+    const old = Prediction.planMotion({ current: endpoint(100, 8), following: endpoint(110, 8), interval: 1.25 }, null, null, 0);
+    const pose = Prediction.motionAt(old, 1000);
+    const next = Prediction.planMotion({ current: endpoint(108, 14), following: endpoint(125.5, 14), interval: 1.25 }, pose, old, 1000);
+    near((Prediction.motionAt(next, 1001).progress - pose.progress) * 1000, 8, 0.07);
+    near((Prediction.motionAt(next, 2001).progress - Prediction.motionAt(next, 2000).progress) * 1000, 14, 0.07);
+});
+
+test('l’expiration progressive d’un Trip Update conserve la progression déjà calculée', () => {
+    const shape = Prediction.buildShape(points([[0, 0], [2500, 0]]));
+    const geometry = stopsOn(shape, [{ id: 'b', sequence: 6, x: 2100, arrival: origin + 170, realtime: true }]);
+    const { at, update } = fixture({ ...geometry, shape, updateTimestamp: origin + 59 });
+    update(record(40, 0, { sequence: 6 }));
+    update(record(640, 60, { sequence: 6 }));
+    let previous = at(113).progress;
+    for (let second = 114; second <= 142; second++) {
+        const current = at(second).progress;
+        assert.ok(current >= previous - 0.0001, `progression ${second}: ${current} >= ${previous}`);
+        previous = current;
+    }
+});

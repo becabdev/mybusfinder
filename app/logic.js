@@ -8185,7 +8185,7 @@ function paintPredictionPose(marker, pose, time, bearing, metrics) {
     const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._displayBearing, wanted,
         Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
     marker._predictionBearingAt = time;
-    updateVehicleBearing(marker, heading);
+    if (heading !== marker._displayBearing) updateVehicleBearing(marker, heading);
 }
 
 function drawPredictedPositions(now, clock = true) {
@@ -8212,8 +8212,9 @@ function drawPredictedPositions(now, clock = true) {
         const previous = prediction.animations.get(id)?.plan;
         const pose = marker._predictionDisplay ?? { latitude: currentPosition.lat, longitude: currentPosition.lng };
         const changedMeasurement = marker._predictionMeasurement !== current.measuredAt;
+        const sameShape = current.shape && current.shape === pose.shape;
         const rapid = prediction.resuming || (marker._predictionState && marker._predictionState !== state) ||
-            (changedMeasurement && state.error > 65 && VehiclePrediction.distance(pose, current) > 25);
+            (!sameShape && changedMeasurement && state.error > 65 && VehiclePrediction.distance(pose, current) > 25);
         marker._predictionState = state;
         marker._predictionMeasurement = current.measuredAt;
         if (!visible) {

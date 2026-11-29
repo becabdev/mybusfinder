@@ -392,3 +392,16 @@ test('les mises à jour de deux véhicules partageant une course restent distinc
     assert.equal(lookup('two').stops[0].delay, 43);
     assert.equal(lookup(null).stops[0].realtime, false);
 });
+
+test('le tracé de la course reste disponible si seul l’horaire absolu manque', () => {
+    const original = sameStopRoute[1].journeys.get('loop');
+    const journey = { ...original, trip: { ...original.trip, shape_id: 'geometry' }, frequencies: [{ start_time: '20:00:00' }] };
+    const unknownStart = Transit.vehicleJourney(core(), journey, descriptor('loop'), new Map(), now);
+    assert.equal(unknownStart.shapeId, 'geometry');
+    assert.deepEqual(unknownStart.stops, []);
+    const mismatched = Transit.vehicleJourney(core(), journey, descriptor('loop', { directionId: 1 }), new Map(), now);
+    assert.equal(mismatched.shapeId, undefined);
+    const changed = feed([{ trip: descriptor('loop', { scheduleRelationship: 'REPLACEMENT' }) }]);
+    const replacement = Transit.vehicleJourney(core(), journey, descriptor('loop'), new Map([['loop', changed.updates]]), now);
+    assert.equal(replacement.shapeId, null);
+});
