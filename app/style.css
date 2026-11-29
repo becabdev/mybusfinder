@@ -1788,6 +1788,11 @@
     padding-right: 10px;
 }
 
+.vehicle-position-notice:not([hidden]) {
+    display: block;
+    margin: 4px 0 8px;
+}
+
 .stops-header {
     margin: 0;
     font-size: 18px;
@@ -3245,8 +3250,8 @@ button.bs-departure-pill {
     cursor: pointer;
 }
 .bs-departure-toggle {
-    flex: 0 0 44px;
-    min-height: 44px;
+    flex: 0 0 25px;
+    min-height: 22px;
     display: grid;
     place-items: center;
     align-self: flex-start;
@@ -3256,7 +3261,6 @@ button.bs-departure-pill {
     background: rgba(255,255,255,0.12);
     color: inherit;
     cursor: pointer;
-    font: inherit;
     font-size: 20px;
 }
 .bs-departure-toggle:focus-visible,
@@ -3270,8 +3274,6 @@ button.bs-departure-pill:focus-visible {
     overflow-y: auto !important;
 }
 #bottom-sheet.bs-expanded:not(.bs-fullscreen)[data-stop-view="true"] #bs-stop-view {
-    max-height: none;
-    overflow: visible !important;
     mask-image: none;
     -webkit-mask-image: none;
 }

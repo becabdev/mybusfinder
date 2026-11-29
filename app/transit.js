@@ -200,7 +200,7 @@
         };
     }
 
-    function acceptVehiclePositions(previous, message, now) {
+    function acceptVehiclePositions(previous, message, now, timing = null) {
         if (message.header.incrementality === 1 || message.header.incrementality === 'DIFFERENTIAL') {
             throw new Error('Flux de positions différentiel');
         }
@@ -223,12 +223,17 @@
             const identity = vehicleId ? JSON.stringify(['vehicle', vehicleId]) : fallback;
             const latitude = finiteNumber(vehicle.position?.latitude);
             const longitude = finiteNumber(vehicle.position?.longitude);
-            const measured = timestamp(vehicle.timestamp) ?? time;
+            const measured = timestamp(vehicle.timestamp);
+            const positionTime = measured ?? time;
             if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 ||
-                !isFresh(measured, now)) continue;
-            if (time === null && (latest === null || latest < measured)) latest = measured;
+                !isFresh(positionTime, now)) continue;
+            if (time === null && (latest === null || latest < positionTime)) latest = positionTime;
             const old = vehicles.get(id);
-            if (!old || old.timestamp <= measured) vehicles.set(id, { identity, vehicle, latitude, longitude, timestamp: measured });
+            if (!old || old.timestamp <= positionTime) vehicles.set(id, {
+                identity, vehicle, latitude, longitude, timestamp: positionTime, measuredAt: measured,
+                feedTimestamp: time, receivedAt: timing?.receivedAt ?? now, proxyFetchedAt: timing?.proxyFetchedAt,
+                cacheAge: timing?.cacheAge
+            });
         }
         if (!validateSnapshot(latest, previous?.order, now)) return previous;
         for (const [id, position] of vehicles) {
@@ -507,7 +512,9 @@
             predicted = predicted.map(stop => stop.realtime ? stop : { ...stop, arrivalTime: null, departureTime: null });
         }
         const destinationStop = predicted[predicted.length - 1];
+        const type = relationship(descriptor.scheduleRelationship, tripRelationships);
         return { ...details, date: instance.date, startTime: instance.start, stops: predicted,
+            shapeId: ['SCHEDULED', 'DUPLICATED'].includes(type) ? trip.shape_id : null, updateTimestamp: update?.timestamp,
             destination: trip.trip_headsign || core.stops?.[destinationStop?.stopId]?.n || destination };
     }
 
@@ -651,7 +658,7 @@
     }
 
     async function request(url, options = {}, timeout = 15000) {
-        const { signal, binary, text, ...fetchOptions } = options;
+        const { signal, binary, text, withTiming, ...fetchOptions } = options;
         const controller = new AbortController();
         const abort = () => controller.abort();
         if (signal?.aborted) abort();
@@ -660,7 +667,14 @@
         try {
             const response = await fetch(url, { cache: 'no-store', ...fetchOptions, signal: controller.signal });
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            return binary ? await response.arrayBuffer() : {
+            if (binary) {
+                const buffer = await response.arrayBuffer();
+                if (!withTiming) return buffer;
+                return { buffer, timing: { receivedAt: Date.now() / 1000,
+                    proxyFetchedAt: timestamp(response.headers.get('X-GTFS-Fetched-At')),
+                    cacheAge: finiteNumber(response.headers.get('Age')) } };
+            }
+            return {
                 data: text ? await response.text() : await response.json(), revision: response.headers.get('X-GTFS-Revision')
             };
         } finally {
@@ -801,8 +815,9 @@
             return { core: metadata, routes: [...routes].map(([id, data]) =>
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
-        function realtime(type = 'tripupdate') {
-            return request(base + 'proxy_' + type + '.php', { binary: true, signal: controller.signal }, 10000).then(decode);
+        function realtime(type = 'tripupdate', withTiming = false) {
+            return request(base + 'proxy_' + type + '.php', { binary: true, withTiming, signal: controller.signal }, 10000)
+                .then(async result => withTiming ? { message: await decode(result.buffer), timing: result.timing } : decode(result));
         }
         return { core, route, forStops, realtime, signal: controller.signal, dispose: () => controller.abort() };
     }

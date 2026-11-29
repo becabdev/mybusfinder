@@ -1,4 +1,11 @@
 {
+    "vehicle_position_setting": "Position temps réel améliorée",
+    "vehicle_position_description": "Estime la position des véhicules chaque seconde entre deux relevés GPS, à partir de leur itinéraire, de leur vitesse et de leurs horaires. Fonction expérimentale.",
+    "vehicle_position_estimate": "Position estimée",
+    "vehicle_position_gps": "Dernière position GPS",
+    "vehicle_position_limited": "Estimation figée",
+    "vehicle_position_age": "GPS il y a {seconds} s",
+    "vehicle_position_unknown_age": "Heure de mesure inconnue",
     "line": "Ligne",
     "unknownline": "hors service commercial",
     "unknown_line": "inconnue",

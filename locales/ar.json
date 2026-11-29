@@ -1,4 +1,11 @@
 {
+  "vehicle_position_setting": "تحسين الموقع في الوقت الفعلي",
+  "vehicle_position_description": "يقدّر موقع المركبات كل ثانية بين قراءات GPS استنادًا إلى مسارها وسرعتها ومواعيدها. ميزة تجريبية.",
+  "vehicle_position_estimate": "الموقع التقديري",
+  "vehicle_position_gps": "آخر موقع GPS",
+  "vehicle_position_limited": "التقدير متوقف مؤقتًا",
+  "vehicle_position_age": "قراءة GPS قبل {seconds} ث",
+  "vehicle_position_unknown_age": "وقت القياس غير معروف",
   "line": "الخط",
   "unknownline": "خارج الخدمة التجارية",
   "unknown_line": "غير معروف",

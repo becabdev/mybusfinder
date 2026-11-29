@@ -68,6 +68,55 @@ function gtfsRemoveGeneration($path) {
     rmdir($path);
 }
 
+function gtfsIndexShapes($path) {
+    $buckets = [];
+    try {
+        foreach (gtfsRows($path . '/shapes.txt') as $row) {
+            $id = $row['shape_id'] ?? '';
+            $sequence = $row['shape_pt_sequence'] ?? '';
+            $lat = $row['shape_pt_lat'] ?? '';
+            $lon = $row['shape_pt_lon'] ?? '';
+            if ($id === '' || !preg_match('/^[0-9]+$/D', $sequence) || !is_numeric($lat) || !is_numeric($lon) ||
+                abs((float)$lat) > 90 || abs((float)$lon) > 180) continue;
+            $bucket = gtfsBucket($id);
+            if (!isset($buckets[$bucket])) {
+                $buckets[$bucket] = fopen($path . '/shape-bucket-' . $bucket, 'w');
+                if (!$buckets[$bucket]) throw new RuntimeException('Index des tracés indisponible');
+            }
+            $distance = $row['shape_dist_traveled'] ?? '';
+            $record = gtfsJson([$id, (int)$sequence, (float)$lat, (float)$lon,
+                is_numeric($distance) && is_finite((float)$distance) ? (float)$distance : null]) . "\n";
+            if (fwrite($buckets[$bucket], $record) !== strlen($record)) {
+                throw new RuntimeException('Écriture des tracés impossible');
+            }
+        }
+    } finally {
+        foreach ($buckets as $bucket) if (is_resource($bucket)) fclose($bucket);
+    }
+    foreach (array_keys($buckets) as $bucket) {
+        $file = $path . '/shape-bucket-' . $bucket;
+        $rows = fopen($file, 'r');
+        if (!$rows) throw new RuntimeException('Index des tracés illisible');
+        $shapes = [];
+        try {
+            while (($line = fgets($rows)) !== false) {
+                [$id, $sequence, $lat, $lon, $distance] = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                $shapes[$id][$sequence] = [$lat, $lon, $distance];
+            }
+        } finally {
+            fclose($rows);
+        }
+        foreach ($shapes as $id => $points) {
+            if (count($points) < 2 || count($points) > 20000) continue;
+            ksort($points, SORT_NUMERIC);
+            gtfsWrite($path . '/shape-' . hash('sha256', (string)$id) . '.json', gtfsJson(array_values($points)));
+        }
+        unset($shapes);
+        unlink($file);
+    }
+    if (is_file($path . '/shapes.txt')) unlink($path . '/shapes.txt');
+}
+
 function gtfsBuild($zipPath, $path) {
     if (!mkdir($path)) throw new RuntimeException('Création du cache GTFS impossible');
     $zip = new ZipArchive();
@@ -82,6 +131,10 @@ function gtfsBuild($zipPath, $path) {
                 continue;
             }
             if (!$zip->extractTo($path, $file)) throw new RuntimeException('Extraction GTFS impossible');
+        }
+        if ($zip->locateName('shapes.txt') !== false && !$zip->extractTo($path, 'shapes.txt')) {
+            if (is_file($path . '/shapes.txt')) unlink($path . '/shapes.txt');
+            error_log('Extraction des tracés GTFS impossible');
         }
     } finally {
         $zip->close();
@@ -157,7 +210,7 @@ function gtfsBuild($zipPath, $path) {
             $record = gtfsJson([
                 $route, $trip, $stop, (int)$sequence, $row['arrival_time'] ?? '',
                 $row['departure_time'] ?? '', $row['pickup_type'] ?? '', $row['drop_off_type'] ?? '',
-                $row['stop_headsign'] ?? ''
+                $row['stop_headsign'] ?? '', $row['shape_dist_traveled'] ?? ''
             ]) . "\n";
             if (fwrite($buckets[$bucket], $record) !== strlen($record)) {
                 throw new RuntimeException('Écriture des horaires impossible');
@@ -187,6 +240,13 @@ function gtfsBuild($zipPath, $path) {
     gtfsWrite($path . '/trip_routes.json', gtfsJson((object)$trips));
     gtfsWrite($path . '/stop_routes.json', gtfsJson((object)$stopRoutes));
     gtfsWrite($path . '/frequencies.json', gtfsJson((object)$frequencies));
+    try {
+        gtfsIndexShapes($path);
+    } catch (Throwable $error) {
+        foreach (glob($path . '/shape-*') as $file) unlink($file);
+        if (is_file($path . '/shapes.txt')) unlink($path . '/shapes.txt');
+        error_log('Tracés GTFS indisponibles : ' . $error->getMessage());
+    }
 }
 
 function gtfsRoute($path, $routeId) {
@@ -198,7 +258,7 @@ function gtfsRoute($path, $routeId) {
         $id = $row['trip_id'] ?? '';
         if ($id !== '' && ($row['route_id'] ?? '') === $routeId) {
             $trips[$id] = array_intersect_key($row, array_flip([
-                'trip_id', 'route_id', 'service_id', 'direction_id', 'trip_headsign'
+                'trip_id', 'route_id', 'service_id', 'direction_id', 'trip_headsign', 'shape_id'
             ]));
         }
     }
@@ -208,13 +268,14 @@ function gtfsRoute($path, $routeId) {
         if (!$rows) throw new RuntimeException('Index des horaires illisible');
         try {
             while (($line = fgets($rows)) !== false) {
-                [$route, $trip, $stop, $sequence, $arrival, $departure, $pickup, $dropoff, $headsign] =
-                    json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                $record = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                [$route, $trip, $stop, $sequence, $arrival, $departure, $pickup, $dropoff, $headsign] = $record;
                 if ($route !== $routeId || !isset($trips[$trip])) continue;
                 $stopTimes[$trip][$sequence] = [
                     'stop_id' => $stop, 'stop_sequence' => $sequence,
                     'arrival_time' => $arrival, 'departure_time' => $departure,
-                    'pickup_type' => $pickup, 'drop_off_type' => $dropoff, 'stop_headsign' => $headsign
+                    'pickup_type' => $pickup, 'drop_off_type' => $dropoff, 'stop_headsign' => $headsign,
+                    'shape_dist_traveled' => $record[9] ?? ''
                 ];
             }
         } finally {
@@ -413,6 +474,29 @@ try {
                 break;
             }
             $data = gtfsJson(gtfsStopJourneys($feed, $stops, $services, $trips, $route));
+            header('Vary: Accept-Encoding');
+            if (gtfsAcceptsGzip()) {
+                header('Content-Encoding: gzip');
+                $data = gzencode($data, 5);
+            }
+            echo $data;
+            break;
+        case 'prediction_shapes':
+            $ids = $_POST['shape_id'] ?? null;
+            if (!is_array($ids) || count($ids) > 12) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Tracés invalides']);
+                break;
+            }
+            $shapes = [];
+            foreach ($ids as $id) {
+                if (!is_string($id) || $id === '') continue;
+                $file = $feed . '/shape-' . hash('sha256', $id) . '.json';
+                if (is_file($file) && ($shape = file_get_contents($file)) !== false) $shapes[$id] = $shape;
+            }
+            $items = [];
+            foreach ($shapes as $id => $shape) $items[] = gtfsJson((string)$id) . ':' . $shape;
+            $data = '{' . implode(',', $items) . '}';
             header('Vary: Accept-Encoding');
             if (gtfsAcceptsGzip()) {
                 header('Content-Encoding: gzip');

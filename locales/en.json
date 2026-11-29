@@ -1,4 +1,11 @@
 {
+    "vehicle_position_setting": "Enhanced real-time position",
+    "vehicle_position_description": "Estimates vehicle locations every second between GPS readings using their route, speed and schedule. Experimental feature.",
+    "vehicle_position_estimate": "Estimated position",
+    "vehicle_position_gps": "Last GPS position",
+    "vehicle_position_limited": "Estimate paused",
+    "vehicle_position_age": "GPS reading {seconds} s ago",
+    "vehicle_position_unknown_age": "Measurement time unknown",
     "line": "Line",
     "unknownline": "out of service",
     "unknown_line": "unknown",
