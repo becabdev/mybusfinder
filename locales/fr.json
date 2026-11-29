@@ -448,6 +448,8 @@
 
   "error": "Erreur",
   "next_departures": "Prochains passages",
+  "show_more_departures": "Afficher les horaires supplémentaires",
+  "hide_more_departures": "Masquer les horaires supplémentaires",
 
   "discoverdsheet": "Découvrez Dynamic Sheet.",
   "favorites_caption": "Vos arrêts en un coup d'œil",

@@ -448,6 +448,8 @@
 
   "error": "Error",
   "next_departures": "Next departures",
+  "show_more_departures": "Show more departures",
+  "hide_more_departures": "Hide additional departures",
   "discoverdsheet": "Discover Dynamic Sheet.",
   "favorites_caption": "Your stops at a glance",
   "selectedstop_caption": "A specific stop? No problem.",

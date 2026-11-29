@@ -155,7 +155,7 @@
                 vehicleId: update.vehicle?.id || null, vehicleLabel: update.vehicle?.label || null, stops
             };
             const key = JSON.stringify([item.tripId, item.startDate, item.startTime, item.tripId ? '' : item.routeId,
-                item.tripId ? null : item.directionId]);
+                item.tripId ? null : item.directionId, item.vehicleId]);
             item.key = key;
             const old = updates.get(key);
             if (!old || item.timestamp > old.timestamp || (item.timestamp === old.timestamp && removed(item))) updates.set(key, item);
@@ -210,11 +210,17 @@
         const time = timestamp(message.header.timestamp);
         let latest = time;
         const vehicles = new Map();
+        const vehicleIds = new Set(message.entity.map(entity => entity.vehicle?.vehicle?.id).filter(Boolean));
         for (const entity of message.entity) {
             const vehicle = entity.vehicle;
-            const id = vehicle?.vehicle?.id || vehicle?.vehicle?.label || entity.id;
             const type = relationship(vehicle?.trip?.scheduleRelationship, tripRelationships);
-            if (!vehicle || !id || entity.isDeleted || type === 'CANCELED' || type === 'DELETED') continue;
+            if (!vehicle || entity.isDeleted || type === 'CANCELED' || type === 'DELETED') continue;
+            const vehicleId = vehicle.vehicle?.id;
+            const fallback = entity.id ? 'feed-entity:' + entity.id : vehicle.vehicle?.label && 'feed-label:' + vehicle.vehicle.label;
+            let id = vehicleId || fallback;
+            if (!id) continue;
+            if (!vehicleId) while (vehicleIds.has(id)) id = ':' + id;
+            const identity = vehicleId ? JSON.stringify(['vehicle', vehicleId]) : fallback;
             const latitude = finiteNumber(vehicle.position?.latitude);
             const longitude = finiteNumber(vehicle.position?.longitude);
             const measured = timestamp(vehicle.timestamp) ?? time;
@@ -222,12 +228,12 @@
                 !isFresh(measured, now)) continue;
             if (time === null && (latest === null || latest < measured)) latest = measured;
             const old = vehicles.get(id);
-            if (!old || old.timestamp <= measured) vehicles.set(id, { vehicle, latitude, longitude, timestamp: measured });
+            if (!old || old.timestamp <= measured) vehicles.set(id, { identity, vehicle, latitude, longitude, timestamp: measured });
         }
         if (!validateSnapshot(latest, previous?.order, now)) return previous;
         for (const [id, position] of vehicles) {
             const old = previous?.vehicles.get(id);
-            if (old && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
+            if (old?.identity === position.identity && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
         }
         return { order: latest, vehicles };
     }
@@ -453,7 +459,7 @@
         const candidates = (updates.get(tripId) || []).filter(update => update.tripId === tripId &&
             (!descriptor.routeId || !update.routeId || update.routeId === descriptor.routeId) &&
             (descriptor.directionId == null || update.directionId == null || direction(descriptor.directionId) === direction(update.directionId)) &&
-            (!vehicleId || !update.vehicleId || vehicleId === update.vehicleId) &&
+            (vehicleId === undefined || !update.vehicleId || vehicleId === update.vehicleId) &&
             (!descriptor.startDate || !update.startDate || descriptor.startDate === update.startDate) &&
             (!descriptor.startTime || update.startTime === null || timeSeconds(descriptor.startTime) === update.startTime));
         let update = candidates.length === 1 ? candidates[0] : null;

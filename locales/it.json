@@ -446,6 +446,8 @@
 
   "error": "Errore",
   "next_departures": "Prossimi passaggi",
+  "show_more_departures": "Mostra altri orari",
+  "hide_more_departures": "Nascondi gli orari aggiuntivi",
   "discoverdsheet": "Scopri Dynamic Sheet.",
   "favorites_caption": "Le tue fermate a colpo d'occhio",
   "selectedstop_caption": "Una fermata specifica? Nessun problema.",

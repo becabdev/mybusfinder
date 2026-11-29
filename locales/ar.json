@@ -443,6 +443,8 @@
 
   "error": "خطأ",
   "next_departures": "المغادرات القادمة",
+  "show_more_departures": "عرض مواعيد إضافية",
+  "hide_more_departures": "إخفاء المواعيد الإضافية",
   "discoverdsheet": "اكتشف Dynamic Sheet.",
 "favorites_caption": "محطاتك في لمحة",
 "selectedstop_caption": "محطة معينة؟ لا مشكلة.",

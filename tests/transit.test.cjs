@@ -365,3 +365,30 @@ test('le terminus voyageurs précède le dernier arrêt technique sans dépose',
     const list = Transit.collectDepartures(core(), [partial], ['A', 'B'], { now, destinationId: 'B' });
     assert.deepEqual(list.map(item => [item.stopId, item.destinationId]), [['A', 'B']]);
 });
+
+test('les libellés répétés et les collisions entre types d’identifiants gardent des positions distinctes', () => {
+    const entity = (id, vehicleId, latitude, stamp = now) => ({
+        id, vehicle: { vehicle: { id: vehicleId, label: '42' }, position: { latitude, longitude: 2 }, timestamp: stamp }
+    });
+    const snapshot = (time, ...entity) => ({ header: { timestamp: time }, entity });
+    const first = Transit.acceptVehiclePositions(null, snapshot(now,
+        entity('raw', null, 43), entity('another', null, 44), entity('producer', 'feed-entity:raw', 45)), now);
+    assert.deepEqual([...first.vehicles.keys()], [':feed-entity:raw', 'feed-entity:another', 'feed-entity:raw']);
+    assert.equal(first.vehicles.get('feed-entity:raw').latitude, 45);
+    const second = Transit.acceptVehiclePositions(first, snapshot(now + 1, entity('raw', null, 46, now - 1)), now + 1);
+    assert.equal(second.vehicles.get('feed-entity:raw').latitude, 46);
+    assert.notEqual(second.vehicles.get('feed-entity:raw').identity, first.vehicles.get('feed-entity:raw').identity);
+});
+
+test('les mises à jour de deux véhicules partageant une course restent distinctes', () => {
+    const journey = sameStopRoute[1].journeys.get('loop');
+    const message = feed([
+        { trip: descriptor('loop'), vehicle: { id: 'one' }, delay: 15 },
+        { trip: descriptor('loop'), vehicle: { id: 'two' }, delay: 43, timestamp: now + 1 }
+    ]);
+    const updates = new Map([['loop', message.updates]]);
+    const lookup = vehicleId => Transit.vehicleJourney(core(), journey, descriptor('loop'), updates, now + 1, { vehicleId });
+    assert.equal(lookup('one').stops[0].delay, 15);
+    assert.equal(lookup('two').stops[0].delay, 43);
+    assert.equal(lookup(null).stops[0].realtime, false);
+});
