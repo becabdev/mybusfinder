@@ -1157,7 +1157,7 @@
                 icon: "📍",
                 label: t('vehicle_position_setting'),
                 description: t('vehicle_position_description'),
-                value: localStorage.getItem(predictionPreference) === 'true',
+                value: isVehiclePredictionEnabled(),
                 onChange(value) {
                     localStorage.setItem(predictionPreference, value);
                     applyVehiclePredictionPreference();
@@ -8065,8 +8065,12 @@ let openVehicleMarker;
 const predictionPreference = 'improvedVehiclePositions';
 let vehiclePrediction;
 
+function isVehiclePredictionEnabled() {
+    return (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
+}
+
 function applyVehiclePredictionPreference() {
-    const enabled = localStorage.getItem(predictionPreference) === 'true';
+    const enabled = isVehiclePredictionEnabled();
     FluentSettingsMenu.setToggleValue(predictionPreference, enabled);
     if (!map || enabled === Boolean(vehiclePrediction)) return;
     if (enabled) {
@@ -8093,7 +8097,7 @@ function applyVehiclePredictionPreference() {
         updateVehicleBearing(marker);
     }
     scheduleTransportRender();
-    if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker);
+    if (openVehicleMarker) updateVehiclePopupPrediction(openVehicleMarker);
 }
 
 function resetPredictionGeometry(prediction, revision) {
@@ -8467,30 +8471,9 @@ function paintPredictionDebug(marker) {
 
 }
 
-function paintVehiclePredictionNotice(marker, now = Date.now() / 1000) {
-    const node = marker.getPopup()?._contentNode?.querySelector('.vehicle-position-notice');
-    if (!node) return;
-    const prediction = vehiclePrediction;
-    const estimate = prediction?.engine.at(marker.id, predictionTime(prediction));
-    let label = '';
-    if (vehiclePrediction) {
-        const key = estimate?.mode === 'limited' ? 'vehicle_position_limited' : estimate && estimate.mode !== 'gps'
-            ? 'vehicle_position_estimate' : 'vehicle_position_gps';
-        const time = marker._positionRecord?.measuredAt;
-        label = t(key);
-        label += ' · ' + (time != null && time <= now
-            ? t('vehicle_position_age', { seconds: Math.floor(now - time) }) : t('vehicle_position_unknown_age'));
-        if (estimate?.mode === 'gps') {
-            const reason = estimate.reason;
-            const fallbackReasons = { 'immobilisation mesurée': 'stopped', 'mesure trop ancienne au démarrage': 'stale_start',
-                'nouvelle mesure attendue après chargement du tracé': 'insufficient' };
-            const suffix = fallbackReasons[reason] ?? (reason.includes('heure GPS') ? 'unknown_age'
-                : /tracé|raccordement|horaires|GTFS/.test(reason) ? 'route_unavailable' : 'insufficient');
-            if (suffix !== 'unknown_age' || (time != null && time <= now)) label += ' · ' + t('vehicle_position_' + suffix);
-        }
-    }
-    node.hidden = !label;
-    if (node.textContent !== label) node.textContent = label;
+function updateVehiclePopupPrediction(marker) {
+    const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
+    if (badge) badge.hidden = !vehiclePrediction;
     paintPredictionDebug(marker);
 }
 
@@ -8510,7 +8493,7 @@ window.addEventListener('storage', event => {
 function updateVehiclePopupTimes(marker, now = Date.now() / 1000) {
     const node = marker.getPopup()?._contentNode;
     if (!node || !marker.isPopupOpen()) return;
-    paintVehiclePredictionNotice(marker, now);
+    updateVehiclePopupPrediction(marker);
     const { header, stops } = buildVehiclePopupStops(marker, now);
     const headerNode = node.querySelector('.stops-header');
     const stopsNode = node.querySelector('.next-stops-content');
@@ -9275,28 +9258,35 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
     const popupContent = `
         <div class="popup-container" data-vehicle-id="${escapeTransitHtml(id)}" style="box-shadow: 0px 0px 20px 0px ${backgroundColor}9c; background-color: ${backgroundColor}9c; color: ${textColor};">
 
-            <button onclick="shareVehicleId(${escapeTransitHtml(JSON.stringify(id))})" title="${t("share")}" class="share-button">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 3C10.3431 3 9 4.34315 9 6C9 7.65685 10.3431 9 12 9C13.6569 9 15 7.65685 15 6" />
-                    <path d="M5.5 15C3.84315 15 2.5 16.3431 2.5 18C2.5 19.6569 3.84315 21 5.5 21C7.15685 21 8.5 19.6569 8.5 18" />
-                    <path d="M18.5 21C16.8431 21 15.5 19.6569 15.5 18C15.5 16.3431 16.8431 15 18.5 15C20.1569 15 21.5 16.3431 21.5 18" />
-                    <path d="M20 13C20 10.6106 18.9525 8.46589 17.2916 7M4 13C4 10.6106 5.04752 8.46589 6.70838 7M10 20.748C10.6392 20.9125 11.3094 21 12 21C12.6906 21 13.3608 20.9125 14 20.748" />
-                </svg>
-            </button>
-
-            <button onclick="openVehicleNavigation(${escapeTransitHtml(JSON.stringify(id))})" title="Naviguer" class="share-button" style="right: 48px;">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="3 11 22 2 13 21 11 13 3 11"/>
-                </svg>
-            </button>
-
             <div class="vehicle-info-section" style="color: ${textColor};">
                 <div class="light-beam beam1"></div>
                 <div class="light-beam beam2"></div>
                 <div class="light-beam beam3"></div>
                 <div class="vehicle-main-content">
-                    <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
-                    <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
+                    <div class="vehicle-popup-heading">
+                        <div class="vehicle-popup-heading-text">
+                            <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
+                            <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
+                        </div>
+                        <div class="vehicle-popup-actions">
+                            <div class="vehicle-popup-buttons">
+                                <button onclick="openVehicleNavigation(${escapeTransitHtml(JSON.stringify(id))})" title="Naviguer" class="share-button">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+                                    </svg>
+                                </button>
+                                <button onclick="shareVehicleId(${escapeTransitHtml(JSON.stringify(id))})" title="${t("share")}" class="share-button">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M12 3C10.3431 3 9 4.34315 9 6C9 7.65685 10.3431 9 12 9C13.6569 9 15 7.65685 15 6" />
+                                        <path d="M5.5 15C3.84315 15 2.5 16.3431 2.5 18C2.5 19.6569 3.84315 21 5.5 21C7.15685 21 8.5 19.6569 8.5 18" />
+                                        <path d="M18.5 21C16.8431 21 15.5 19.6569 15.5 18C15.5 16.3431 16.8431 15 18.5 15C20.1569 15 21.5 16.3431 21.5 18" />
+                                        <path d="M20 13C20 10.6106 18.9525 8.46589 17.2916 7M4 13C4 10.6106 5.04752 8.46589 6.70838 7M10 20.748C10.6392 20.9125 11.3094 21 12 21C12.6906 21 13.3608 20.9125 14 20.748" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <span class="timefeels-badge"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></span>
+                        </div>
+                    </div>
                     <div>
                         <div class="vehicle-brand-container">${vehicleBrandHtml}</div>
                         <div class="vehicle-options-container">
@@ -9329,9 +9319,9 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                         ${nextStopsHTML}
                     </div>
                 </ul>
-                <small class="vehicle-position-notice" hidden></small>
                 <pre class="vehicle-prediction-debug" hidden></pre>
             </div>
+        </div>
     `;
 
     return popupContent;
@@ -9491,10 +9481,7 @@ function renderVehiclePositions() {
         window.noVehiclesPopupShown = false;
     }
     updateLinesDisplay();
-    if (prediction) {
-        queuePredictionRender();
-        if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker);
-    }
+    if (prediction) queuePredictionRender();
     updateMenu();
     updateMinimalPopupsGlobal();
     openRequestedVehicle();

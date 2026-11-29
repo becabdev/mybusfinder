@@ -51,6 +51,13 @@
         src: url("src/fonts/leaguespartan.ttf") format("truetype");
     }
     @font-face {
+        font-family: "Krona One";
+        src: url("src/fonts/KronaOne-Regular.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+    }
+    @font-face {
         font-family: SegoeUIBoot;
         src: url("src/fonts/SegoeUIBoot.woff2") format("woff2"), url("src/fonts/SegoeUIBoot.woff") format("woff");
         font-weight: 400;
@@ -1639,18 +1646,64 @@
     width: 301px;
 }
 
+.vehicle-popup-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.vehicle-popup-heading-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.vehicle-popup-actions {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.vehicle-popup-buttons {
+    display: flex;
+    gap: 12px;
+}
+
 .share-button {
-    position: absolute;
-    top: 10px;
-    right: 10px;
     background: none;
     border: none;
     padding: 4px;
     cursor: pointer;
-    z-index: 3;
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+.timefeels-badge {
+    padding: 4px 7px;
+    border-radius: 999px;
+    background-color: #2b190e;
+    color: #ffad5c;
+    font: 400 10px/1.2 "Krona One", sans-serif;
+    white-space: nowrap;
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+    .timefeels-badge > span {
+        background-image: linear-gradient(105deg, #ffd38f, #ff822a);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+    }
+}
+
+@media (forced-colors: active) {
+    .timefeels-badge > span {
+        background-image: none;
+        color: CanvasText;
+    }
 }
 
 .vehicle-info-section {
@@ -1786,11 +1839,6 @@
     padding-top: 10px;
     padding-left: 10px;
     padding-right: 10px;
-}
-
-.vehicle-position-notice:not([hidden]) {
-    display: block;
-    margin: 4px 0 8px;
 }
 
 .vehicle-prediction-debug {
