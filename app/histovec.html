@@ -430,14 +430,14 @@
                         signal: controller.signal,
                         headers: { 'Cache-Control': 'no-cache' }
                     });
-                    clearTimeout(tid);
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     return await res.json();
                 } catch (err) {
-                    clearTimeout(tid);
                     if (attempt === retries) throw err;
                     // exponential backoff
                     await sleep(1000 * (2 ** attempt));
+                } finally {
+                    clearTimeout(tid);
                 }
             }
         }
@@ -518,7 +518,6 @@
                 this.months         = buildMonths();
                 this.currentMonthIdx= 0;
                 this._loadingActivities = false;
-                this._pendingMonth  = null;
 
                 this.$busGrid        = document.getElementById('busGrid');
                 this.$busListView    = document.getElementById('busListView');
@@ -557,8 +556,9 @@
                     if (window.ACTIVE_BUS_TRACKER_ID) {
                         networkId = String(window.ACTIVE_BUS_TRACKER_ID).trim();
                     } else {
-                        const __activeNet = localStorage.getItem('activeNetwork') || 'palmbus';
-                        const res = await fetch(`networks/${__activeNet}/setvar/settings/BusTrackerAPI/networkId.txt`);
+                        const requested = new URLSearchParams(location.search).get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
+                        const activeNetwork = /^[a-z0-9-]+$/.test(requested) ? requested : 'palmbus';
+                        const res = await fetch(`networks/${activeNetwork}/setvar/settings/BusTrackerAPI/networkId.txt`);
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
                         networkId = (await res.text()).trim().replace(/\s+/g, '');
                     }
@@ -566,7 +566,10 @@
                     throw new Error(`Impossible de lire networkId.txt : ${err.message}`);
                 }
 
-                if (!networkId) throw new Error('networkId vide');
+                if (!/^[1-9]\d*$/.test(networkId || '')) {
+                    this.showError('Historique indisponible pour ce réseau.');
+                    return;
+                }
 
                 const cacheKey = `allBuses-${networkId}`;
                 const cached   = getCached(busCache, cacheKey);
@@ -765,39 +768,23 @@
             // ── Activities ────────────────────────────────────────────────────────
             async _loadAndDisplayActivities() {
                 if (!this.currentBus) return;
-
-                // Debounce: if already loading, queue the latest request
-                if (this._loadingActivities) {
-                    this._pendingMonth = this.currentMonthIdx;
-                    return;
-                }
-
-                this._loadingActivities = true;
+                const selection = this._activitySelection = {
+                    id: this.currentBus.id, month: this.months[this.currentMonthIdx].value
+                };
                 this.$activitiesList.innerHTML = '<div class="loading"><div class="loading-spinner"></div>Chargement des activités...</div>';
-
+                if (this._loadingActivities) return;
+                this._loadingActivities = true;
                 try {
-                    const monthVal   = this.months[this.currentMonthIdx].value;
-                    const activities = await this._fetchActivities(this.currentBus.id, monthVal);
-                    if (!this.currentBus) return; // user may have navigated away
-                    this._renderActivities(activities);
-                } catch (err) {
-                    console.warn('[BusTracker] activities error:', err);
-                    this.$activitiesList.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">😔</div>
-                            <p>Erreur lors du chargement des services</p>
-                        </div>`;
+                    const activities = await this._fetchActivities(selection.id, selection.month);
+                    if (this.currentBus && this._activitySelection === selection) this._renderActivities(activities);
+                } catch (error) {
+                    console.warn('[BusTracker] activities error:', error);
+                    if (this.currentBus && this._activitySelection === selection) {
+                        this.$activitiesList.innerHTML = '<div class="empty-state"><p>Erreur lors du chargement des services</p></div>';
+                    }
                 } finally {
                     this._loadingActivities = false;
-                    // If a newer month was requested while loading, run it now
-                    if (this._pendingMonth !== null && this._pendingMonth !== this.currentMonthIdx) {
-                        this.currentMonthIdx = this._pendingMonth;
-                        this._pendingMonth   = null;
-                        this._updateMonthUI();
-                        this._loadAndDisplayActivities();
-                    } else {
-                        this._pendingMonth = null;
-                    }
+                    if (this.currentBus && this._activitySelection !== selection) void this._loadAndDisplayActivities();
                 }
             }
 

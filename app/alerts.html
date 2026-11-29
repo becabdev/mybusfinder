@@ -1277,14 +1277,21 @@ body {
         <i class="fas fa-arrow-up"></i>
     </button>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/protobufjs/6.11.3/protobuf.min.js"></script>
+    <script src="../src/defer/protobuf.js"></script>
+    <script src="transit.js"></script>
     <script>
         let currentAlerts = [];
         let currentFilter = 'all';
-        let refreshTimer = null;
+        let alertRequest;
+        const networkId = new URLSearchParams(location.search).get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
+        const alertSource = Transit.createSource(/^[a-z0-9-]+$/.test(networkId) ? networkId : 'palmbus');
+        let hasAlertSnapshot = false;
+        let alertSnapshot;
+        let alertError;
+        let alertBoundary = Infinity;
 
         document.addEventListener('DOMContentLoaded', () => {
-            fetchServiceAlerts();
+            void alertPoll.run();
             initEventListeners();
             initBackToTop();
             initScrollEffects();
@@ -1319,78 +1326,66 @@ body {
             MEDICAL_EMERGENCY: 12
         };
 
-        async function decodeProtobuf(buffer) {
-            try {
-                const root = await protobuf.load('gtfs-realtime.proto');
-                const FeedMessage = root.lookupType('transit_realtime.FeedMessage');
-                const message = FeedMessage.decode(new Uint8Array(buffer));
-                return FeedMessage.toObject(message, { 
-                    longs: String, 
-                    enums: String, 
-                    defaults: true 
-                });
-            } catch (error) {
-                throw error;
-            }
-        }
-
-        async function fetchServiceAlerts() {
-            try {
-                showLoading();
-                
-                const __activeNet = localStorage.getItem('activeNetwork') || 'palmbus';
-                const response = await fetch(`networks/${__activeNet}/proxy-cors/proxy_servicealerts.php`);
-                if (!response.ok) {
-                    throw new Error(`Erreur HTTP: ${response.status}`);
+        function fetchServiceAlerts() {
+            if (alertRequest) return alertRequest;
+            if (!hasAlertSnapshot) showLoading();
+            alertRequest = alertSource.realtime('servicealerts').then(data => {
+                const now = Date.now() / 1000;
+                const time = Transit.timestamp(data.header.timestamp);
+                if (data.header.incrementality === 1) throw new Error('Flux d’alertes différentiel');
+                if (Transit.validateSnapshot(time, alertSnapshot?.time, now, 600)) {
+                    if (networkId !== 'tedbus' && data.entity.length && !data.entity.some(entity => entity.alert)) {
+                        throw new Error('Le flux ne contient pas d’entités d’alerte');
+                    }
+                    alertSnapshot = { time, entities: data.entity };
+                    updateAlertSnapshot(now);
                 }
-                
-                const buffer = await response.arrayBuffer();
-                const data = await decodeProtobuf(buffer);
-
-                const activeAlerts = [];
-
-                if (Array.isArray(data.entity) && data.entity.length > 0) {
-                    data.entity.forEach(entity => {
-                        try {
-                            const alert = entity.alert;
-                            if (alert && isAlertActive(alert)) {
-                                const processedAlert = processAlert(entity, alert);
-                                if (processedAlert) {
-                                    activeAlerts.push(processedAlert);
-                                }
-                            }
-                        } catch (error) {
-                            console.warn('Erreur lors du traitement d\'une alerte:', error, entity);
-                        }
-                    });
-                }
-
-                currentAlerts = sortAlertsByPriority(activeAlerts);
-                displayAlerts(currentAlerts);
-                
-            } catch (error) {
-                showError(error.message);
-            }
-        }
-
-        function isAlertActive(alert) {
-            const now = Date.now() / 1000; 
-            
-            if (!alert.activePeriod || alert.activePeriod.length === 0) {
+                alertError = null;
                 return true;
+            }).catch(error => {
+                if (!alertSource.signal.aborted) console.warn('Alertes indisponibles', error);
+                alertError = error;
+                if (!alertSnapshot || !Transit.isFresh(alertSnapshot.time, Date.now() / 1000, 600)) {
+                    updateAlertSnapshot(Date.now() / 1000);
+                }
+                return false;
+            }).finally(() => { alertRequest = null; });
+            return alertRequest;
+        }
+
+        function updateAlertSnapshot(now) {
+            alertBoundary = Infinity;
+            hasAlertSnapshot = !!alertSnapshot && Transit.isFresh(alertSnapshot.time, now, 600);
+            if (!hasAlertSnapshot) {
+                currentAlerts = [];
+                showError(alertError?.message === 'HTTP 404' ? 'Flux indisponible pour ce réseau' : 'Données momentanément indisponibles');
+                return;
             }
-            
-            return alert.activePeriod.some(period => {
-                const start = period.start ? parseInt(period.start) : 0;
-                const end = period.end ? parseInt(period.end) : Number.MAX_SAFE_INTEGER;
-                return now >= start && now <= end;
-            });
+            alertBoundary = alertSnapshot.time + 601;
+            const byId = new Map();
+            for (const entity of alertSnapshot.entities) {
+                if (!entity.alert || entity.isDeleted) continue;
+                const periods = entity.alert.activePeriod || [];
+                if (!periods.length || periods.some(period =>
+                    now >= (Transit.timestamp(period.start) ?? 0) && now < (Transit.timestamp(period.end) ?? Infinity))) {
+                    const alert = processAlert(entity, entity.alert);
+                    if (alert) byId.set(alert.id, alert);
+                }
+                for (const period of periods) {
+                    for (const bound of [Transit.timestamp(period.start), Transit.timestamp(period.end)]) {
+                        if (bound > now) alertBoundary = Math.min(alertBoundary, bound);
+                    }
+                }
+            }
+            currentAlerts = sortAlertsByPriority([...byId.values()]);
+            updateVisibleAlerts();
         }
 
         function processAlert(entity, alert) {
             const headerText = getLocalizedText(alert.headerText);
             const descriptionText = getLocalizedText(alert.descriptionText);
             const urlText = getLocalizedText(alert.url);
+            const link = /^https?:\/\//i.test(urlText) ? urlText : '';
             
             if (!headerText) {
                 return null;
@@ -1403,14 +1398,13 @@ body {
                 id: entity.id || generateId(),
                 header: headerText,
                 description: descriptionText || '',
-                url: urlText || '',
+                url: link,
                 effect: normalizeEffect(alert.effect),
                 cause: normalizeCause(alert.cause),
-                severity: alert.severityLevel || 'UNKNOWN',
+                severity: ({ 2: 'INFO', 3: 'WARNING', 4: 'SEVERE' })[alert.severityLevel] || alert.severityLevel || 'UNKNOWN',
                 activePeriods: activePeriods,
                 affectedEntities: affectedEntities,
-                timestamp: new Date(),
-                lastModified: entity.isDeleted ? null : new Date()
+                timestamp: activePeriods.find(period => period.start)?.start || null
             };
         }
 
@@ -1448,10 +1442,10 @@ body {
             return informedEntities.map(entity => ({
                 agencyId: entity.agencyId || null,
                 routeId: entity.routeId || null,
-                routeType: entity.routeType || null,
+                routeType: entity.routeType ?? null,
                 stopId: entity.stopId || null,
                 tripId: entity.trip?.tripId || null,
-                directionId: entity.trip?.directionId || null
+                directionId: entity.directionId ?? entity.trip?.directionId ?? null
             }));
         }
 
@@ -1528,7 +1522,7 @@ body {
                     </div>
                     <div class="state-title">Erreur de chargement</div>
                     <div class="state-description">
-                        Impossible de charger les alertes : ${errorMessage}
+                        Impossible de charger les alertes : ${escapeHtml(errorMessage)}
                     </div>
                     <button class="retry-button" onclick="fetchServiceAlerts()">
                         Réessayer
@@ -1600,10 +1594,10 @@ body {
                     <div class="alert-details">
                         <div class="alert-type">${effectInfo.label}</div>
                         <div class="alert-title">${escapeHtml(alert.header)}</div>
-                        <div class="alert-timestamp">
+                        ${alert.timestamp ? `<div class="alert-timestamp">
                             <i class="fas fa-clock"></i>
                             ${formatTime(alert.timestamp)}
-                        </div>
+                        </div>` : ''}
                     </div>
                 </div>
                 <div class="alert-content">
@@ -1634,7 +1628,7 @@ body {
                         ${alert.url ? `
                             <div class="alert-metadata-item">
                                 <i class="fas fa-external-link-alt"></i>
-                                <a href="${alert.url}" target="_blank" rel="noopener noreferrer">Plus d'informations</a>
+                                <a href="${escapeHtml(alert.url)}" target="_blank" rel="noopener noreferrer">Plus d'informations</a>
                             </div>
                         ` : ''}
                     </div>
@@ -1794,16 +1788,14 @@ body {
         }
 
         function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+            const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+            return String(text ?? '').replace(/[&<>"']/g, value => entities[value]);
         }
 
         function initEventListeners() {
             const refreshBtn = document.getElementById('refresh-button');
             refreshBtn.addEventListener('click', () => {
                 refreshBtn.classList.add('spinning');
-                clearTimeout(refreshTimer);
                 fetchServiceAlerts();
                 setTimeout(() => {
                     refreshBtn.classList.remove('spinning');
@@ -1828,46 +1820,25 @@ body {
             document.getElementById('search-input').addEventListener('input', (e) => {
                 clearTimeout(searchTimeout);
                 searchTimeout = setTimeout(() => {
-                    searchAlerts(e.target.value);
+                    updateVisibleAlerts();
                 }, 300);
             });
         }
 
-        function filterAlerts() {
-            let filteredAlerts = currentAlerts;
-            
-            if (currentFilter !== 'all') {
-                const filterEffect = normalizeEffect(parseInt(currentFilter));
-                filteredAlerts = currentAlerts.filter(alert => alert.effect === filterEffect);
+        function updateVisibleAlerts() {
+            if (!hasAlertSnapshot) return;
+            const search = document.getElementById('search-input').value.toLocaleLowerCase().trim();
+            let alerts = currentAlerts;
+            if (currentFilter !== 'all') alerts = alerts.filter(alert => alert.effect === normalizeEffect(Number(currentFilter)));
+            if (search) {
+                alerts = alerts.filter(alert => [alert.header, alert.description,
+                    ...alert.affectedEntities.flatMap(entity => [entity.routeId, entity.stopId])]
+                    .some(text => String(text || '').toLocaleLowerCase().includes(search)));
             }
-            
-            displayAlerts(filteredAlerts);
+            displayAlerts(alerts);
         }
 
-        function searchAlerts(searchTerm) {
-            const term = searchTerm.toLowerCase().trim();
-            
-            if (!term) {
-                filterAlerts();
-                return;
-            }
-            
-            let filteredAlerts = currentAlerts.filter(alert => {
-                return alert.header.toLowerCase().includes(term) ||
-                    alert.description.toLowerCase().includes(term) ||
-                    (alert.affectedEntities && alert.affectedEntities.some(entity => 
-                        (entity.routeId && entity.routeId.toLowerCase().includes(term)) ||
-                        (entity.stopId && entity.stopId.toLowerCase().includes(term))
-                    ));
-            });
-            
-            if (currentFilter !== 'all') {
-                const filterEffect = normalizeEffect(parseInt(currentFilter));
-                filteredAlerts = filteredAlerts.filter(alert => alert.effect === filterEffect);
-            }
-            
-            displayAlerts(filteredAlerts);
-        }
+        function filterAlerts() { updateVisibleAlerts(); }
 
         function initBackToTop() {
             const backToTop = document.getElementById('back-to-top');
@@ -1958,10 +1929,24 @@ body {
             });
         }
 
-        window.addEventListener('beforeunload', () => {
-            if (refreshTimer) {
-                clearTimeout(refreshTimer);
-            }
+        const alertPoll = Transit.createPoll(fetchServiceAlerts, 60000, 120000);
+        function updateAlertClock() {
+            if (!document.hidden && Date.now() / 1000 >= alertBoundary) updateAlertSnapshot(Date.now() / 1000);
+        }
+        const alertClock = setInterval(updateAlertClock, 1000);
+        function resumeAlerts() {
+            if (document.hidden) return;
+            updateAlertClock();
+            void alertPoll.run();
+        }
+        document.addEventListener('visibilitychange', resumeAlerts);
+        window.addEventListener('online', resumeAlerts);
+        window.addEventListener('pageshow', event => { if (event.persisted) resumeAlerts(); });
+        window.addEventListener('pagehide', event => {
+            if (event.persisted) return;
+            alertSource.dispose();
+            alertPoll.stop();
+            clearInterval(alertClock);
         });
 
         document.addEventListener('keydown', (e) => {

@@ -20,7 +20,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": ""
             },
             "database": {
               "networkId": "ZOUEXP"
@@ -30,7 +30,7 @@
               "gtfs": "https://www.datasud.fr/fr/dataset/datasets/3743/resource/5153/download/",
               "tripupdate": "https://proxy.transport.data.gouv.fr/resource/region-sud-zou-express-gtfs-rt-trip-update?token=BBOTIEO7q6bWqPdMQPAFKyUgZ8IfuwDQTx8rQHyPHqY",
               "vehpos": "https://mybusfinder.fr/gtfsrt/zou-exp/vehicle_positions.pb",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": "https://transport.data.gouv.fr/resources/84119/download",
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82285/GeoJSON"
             }
           }
@@ -51,7 +51,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": ""
             },
             "database": {
               "networkId": "ZOUPROX"
@@ -61,7 +61,7 @@
               "gtfs": "https://www.datasud.fr/fr/dataset/datasets/3745/resource/5016/download/",
               "tripupdate": "https://proxy.transport.data.gouv.fr/resource/region-sud-zou-proximite-gtfs-rt-trip-update?token=BBOTIEO7q6bWqPdMQPAFKyUgZ8IfuwDQTx8rQHyPHqY",
               "vehpos": "https://mybusfinder.fr/gtfsrt/zou-prox/vehicle_positions.pb",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": "https://transport.data.gouv.fr/resources/84118/download",
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82137/GeoJSON"
             }
           }
@@ -123,7 +123,7 @@
               "gtfs": "https://chouette.enroute.mobi/api/v1/datas/OpendataRLA/gtfs.zip",
               "tripupdate": "https://ara-api.enroute.mobi/rla/gtfs/trip-updates",
               "vehpos": "https://ara-api.enroute.mobi/rla/gtfs/vehicle-positions",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/83178/GeoJSON"
             }
           }
@@ -174,7 +174,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/81907/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "null"
+              "networkId": "211"
             },
             "database": {
               "networkId": "TED"
@@ -204,7 +204,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79559/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": ""
+              "networkId": "136"
             },
             "database": {
               "networkId": "ZB"
@@ -213,7 +213,7 @@
               "gtfs": "https://www.data.gouv.fr/fr/datasets/r/72609821-2459-47fb-a63b-3dbbc0d96c92",
               "tripupdate": "https://proxy.transport.data.gouv.fr/resource/zest-menton-riviera-gtfs-rt-trip-update",
               "vehpos": "https://proxy.transport.data.gouv.fr/resource/zest-menton-riviera-gtfs-rt-vehicle-position",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/79559/GeoJSON"
             }
           }
@@ -234,7 +234,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "118"
             },
             "database": {
               "networkId": "ENVIA"
@@ -244,7 +244,7 @@
               "gtfs": "https://www.data.gouv.fr/api/1/datasets/r/52216d2f-072e-4b7d-af0c-15d8d4e98b09",
               "tripupdate": "https://accm.plateforme-2cloud.com/api/gtfsrt/2.0/tripupdates/ACCM-RSUD-4552-8552-5459/bin",
               "vehpos": "https://accm.plateforme-2cloud.com/api/gtfsrt/2.0/vehiclepositions/ACCM-RSUD-4552-8552-5459/bin",
-              "servicealerts": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/Alert.pb",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82662/GeoJSON"
             }
           }
@@ -270,7 +270,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "215"
             },
             "database": {
               "networkId": "BEEMOB"
@@ -280,7 +280,7 @@
               "gtfs": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/rdbm/exports/medias.zip",
               "tripupdate": "https://transport.data.gouv.fr/resources/82782/download",
               "vehpos": "https://mybusfinder.fr/gtfsrt/beemob/vehicle_positions.pb",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/83368/GeoJSON"
             }
           }
@@ -301,7 +301,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "76"
             },
             "database": {
               "networkId": "SAM"
@@ -310,7 +310,7 @@
               "gtfs": "https://drive.google.com/uc?export=download&id=1PUISUlg0tpVFTdr7NOzJ2w9KthNXpQNn",
               "tripupdate": "https://sete.ceccli.com/gtfs/TripUpdates.pb",
               "vehpos": "https://sete.ceccli.com/gtfs/VehiclePositions.pb",
-              "servicealerts": "https://transport.data.gouv.fr/resources/82273",
+              "servicealerts": "https://transport.data.gouv.fr/resources/81578/download",
               "geojson": "https://transport.data.gouv.fr/resources/conversions/81575/GeoJSON"
             }
           }
@@ -331,7 +331,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "19"
             },
             "database": {
               "networkId": "TAM"
@@ -396,16 +396,16 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "115"
             },
             "database": {
               "networkId": "SANK"
             },
             "proxy": {
               "gtfs": "https://eur.mecatran.com/utw/ws/gtfsfeed/static/perpignan?apiKey=612f606b5e3b0a3e6e1f441a2c4a050f6a345b55",
-              "tripupdate": "https://transport.data.gouv.fr/resources/82273",
+              "tripupdate": "https://transport.data.gouv.fr/resources/82901/download",
               "vehpos": "https://mybusfinder.fr/gtfsrt/sankeo/vehicle_positions.pb",
-              "servicealerts": "https://transport.data.gouv.fr/resources/82273",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82900/GeoJSON"
             }
           }
@@ -431,7 +431,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "89"
             },
             "database": {
               "networkId": "STAS"
@@ -440,7 +440,7 @@
               "gtfs": "https://api.saint-etienne-metropole.fr/stas/api/horraires_tc/GTFS.aspx",
               "tripupdate": "https://api.saint-etienne-metropole.fr/stas/api/horraires_tc/GTFS-RT.pb",
               "vehpos": "https://mybusfinder.fr/gtfsrt/stas/vehicle-positions.pb",
-              "servicealerts": "https://api.mrn.cityway.fr/dataflow/info-transport/download?provider=ASTUCE&dataFormat=gtfs-rt",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/81023/GeoJSON"
             }
           }
@@ -467,7 +467,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": ""
             },
             "database": {
               "networkId": "TRSI"
@@ -476,7 +476,7 @@
               "gtfs": "https://www.data.gouv.fr/api/1/datasets/r/30782be6-90aa-40bb-940a-cb881a95ad26",
               "tripupdate": "https://www.data.gouv.fr/api/1/datasets/r/74db080b-3d7c-4f30-8811-b344e79f4092",
               "vehpos": "https://mybusfinder.fr/gtfsrt/trsi/vehicle_positions.pb",
-              "servicealerts": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+              "servicealerts": null,
               "geojson": "https://transport.data.gouv.fr/resources/conversions/83448/GeoJSON"
             }
           }
@@ -498,7 +498,7 @@
               "linkgeojson": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
             },
             "BusTrackerAPI": {
-              "networkId": "28"
+              "networkId": "1"
             },
             "database": {
               "networkId": "RESAST"

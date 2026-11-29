@@ -1,8 +1,3 @@
 <?php
-header("Access-Control-Allow-Origin: *");
-header("Content-Type: application/json");
-
 $url = 'https://api.mrn.cityway.fr/dataflow/horaire-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt';
-$data = file_get_contents($url);
-echo $data;
-?>
+require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

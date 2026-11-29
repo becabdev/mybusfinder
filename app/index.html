@@ -13,11 +13,12 @@
 			try {
 				var p = new URLSearchParams(window.location.search);
 				var q = p.get('network');
-				if (q && /^[a-z0-9-]+$/i.test(q)) {
+				if (q && /^[a-z0-9-]+$/.test(q)) {
 					localStorage.setItem('activeNetwork', q);
 				}
 			} catch (_) {}
 			var net = localStorage.getItem('activeNetwork') || 'palmbus';
+			if (!/^[a-z0-9-]+$/.test(net)) net = 'palmbus';
 			window.__BOOT_NETWORK = net;
 			document.write(
 				'<link rel="apple-touch-icon" href="networks/' + net + '/src/logo.png">' +
@@ -31,15 +32,37 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <script defer src="../src/defer/protobuf.js"></script>
     <script defer src="../src/defer/leaflet.js"></script>
-    <script defer src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
-    <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="../src/defer/L.Control.Locate.min.css" />
     <script defer src="../src/defer/L.Control.Locate.min.js"></script>
     <script defer src="../src/defer/suncalc.min.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+    <script>
+        (() => {
+            function loadScript(src) {
+                return new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = src;
+                    script.onload = resolve;
+                    script.onerror = () => reject(new Error('Script indisponible : ' + src));
+                    document.head.appendChild(script);
+                });
+            }
+            const firebaseBase = 'https://www.gstatic.com/firebasejs/10.13.0/';
+            window.firebaseReady = loadScript(firebaseBase + 'firebase-app-compat.js')
+                .then(() => Promise.all(['auth', 'firestore'].map(part => loadScript(firebaseBase + 'firebase-' + part + '-compat.js'))))
+                .then(() => true, error => { console.warn(error.message); return false; });
+            window.vectorMapReady = new Promise(resolve => {
+                document.addEventListener('DOMContentLoaded', resolve, { once: true });
+            }).then(() => {
+                const stylesheet = document.createElement('link');
+                stylesheet.rel = 'stylesheet';
+                stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
+                document.head.appendChild(stylesheet);
+                return loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js');
+            })
+                .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
+                .then(() => true, error => { console.warn(error.message); return false; });
+        })();
+    </script>
     <link rel="stylesheet" href="../src/defer/leaflet.css" />
     <link rel="stylesheet" href="style.css">
     <script src="../js/errlog.js"></script>
@@ -355,6 +378,7 @@
 <script src="welcome.js"></script>
 <script src="../js/toastjs.js"></script>
 <script src="../build.js"></script>
+<script src="transit.js"></script>
 <script src="logic.js"></script>
 </html>
 

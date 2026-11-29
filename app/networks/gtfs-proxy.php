@@ -1,0 +1,484 @@
+<?php
+if (!isset($networkProxyDir, $url)) { http_response_code(404); exit; }
+@ini_set('memory_limit', '1024M');
+set_time_limit(180);
+
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, X-Content-Only-Header');
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') exit;
+
+function gtfsRows($path) {
+    if (!is_file($path)) return;
+    $file = fopen($path, 'r');
+    if (!$file) throw new RuntimeException('Fichier GTFS illisible');
+    try {
+        $headers = fgetcsv($file, 0, ',', '"', '');
+        if (!$headers) return;
+        $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', $headers[0]);
+        $headers = array_map('trim', $headers);
+        while (($row = fgetcsv($file, 0, ',', '"', '')) !== false) {
+            $item = [];
+            foreach ($headers as $index => $header) $item[$header] = trim($row[$index] ?? '');
+            yield $item;
+        }
+    } finally {
+        fclose($file);
+    }
+}
+
+function gtfsJson($data) {
+    return json_encode($data, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+function gtfsRead($path) {
+    return json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+}
+
+function gtfsWrite($path, $data) {
+    $temporary = $path . '.tmp';
+    if (file_put_contents($temporary, $data) !== strlen($data) || !rename($temporary, $path)) {
+        throw new RuntimeException('Écriture du cache GTFS impossible');
+    }
+}
+
+function gtfsAcceptsGzip() {
+    $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
+    return preg_match('/(?:^|,)\s*gzip\s*(?:;\s*q=(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?\s*(?:,|$)/i', $accept);
+}
+
+function gtfsSendFile($path) {
+    if (gtfsAcceptsGzip()) {
+        $compressed = $path . '.gz';
+        if (!is_file($compressed)) gtfsWrite($compressed, gzencode(file_get_contents($path), 5));
+        header('Content-Encoding: gzip');
+        $path = $compressed;
+    }
+    header('Vary: Accept-Encoding');
+    readfile($path);
+}
+
+function gtfsBucket($routeId) {
+    return substr(hash('sha256', $routeId), 0, 1);
+}
+
+function gtfsRemoveGeneration($path) {
+    if (!is_dir($path)) return;
+    foreach (glob($path . '/*') as $file) unlink($file);
+    rmdir($path);
+}
+
+function gtfsBuild($zipPath, $path) {
+    if (!mkdir($path)) throw new RuntimeException('Création du cache GTFS impossible');
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Archive GTFS invalide');
+    try {
+        foreach (['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies'] as $name) {
+            $file = $name . '.txt';
+            if ($zip->locateName($file) === false) {
+                if (in_array($name, ['routes', 'stops', 'trips', 'stop_times'], true)) {
+                    throw new RuntimeException('Fichier manquant dans le GTFS');
+                }
+                continue;
+            }
+            if (!$zip->extractTo($path, $file)) throw new RuntimeException('Extraction GTFS impossible');
+        }
+    } finally {
+        $zip->close();
+    }
+
+    $routes = $stops = $trips = $calendar = $exceptions = $stopRoutes = $frequencies = [];
+    $timezone = null;
+    foreach (gtfsRows($path . '/agency.txt') as $row) {
+        if (!empty($row['agency_timezone'])) {
+            $timezone = $row['agency_timezone'];
+            break;
+        }
+    }
+    foreach (gtfsRows($path . '/routes.txt') as $row) {
+        $id = $row['route_id'] ?? '';
+        if ($id === '') continue;
+        $routes[$id] = [
+            's' => $row['route_short_name'] ?? '', 'l' => $row['route_long_name'] ?? '',
+            'c' => $row['route_color'] ?? '', 't' => $row['route_text_color'] ?? ''
+        ];
+    }
+    foreach (gtfsRows($path . '/stops.txt') as $row) {
+        $id = $row['stop_id'] ?? '';
+        if ($id === '') continue;
+        $stops[$id] = [
+            'n' => $row['stop_name'] ?? '', 'lat' => $row['stop_lat'] ?? '', 'lon' => $row['stop_lon'] ?? '',
+            'parent' => $row['parent_station'] ?? '', 'type' => $row['location_type'] ?? '',
+            'platform' => $row['platform_code'] ?? ''
+        ];
+    }
+    foreach (gtfsRows($path . '/trips.txt') as $row) {
+        $id = $row['trip_id'] ?? '';
+        $route = $row['route_id'] ?? '';
+        if ($id === '' || !isset($routes[$route])) continue;
+        $trips[$id] = $route;
+    }
+    foreach (gtfsRows($path . '/calendar.txt') as $row) {
+        $id = $row['service_id'] ?? '';
+        if ($id !== '') $calendar[$id] = $row;
+    }
+    foreach (gtfsRows($path . '/calendar_dates.txt') as $row) {
+        $id = $row['service_id'] ?? '';
+        $date = $row['date'] ?? '';
+        $type = $row['exception_type'] ?? '';
+        if ($id === '' || !preg_match('/^\d{8}$/D', $date)) continue;
+        if ($type === '1') $exceptions[$date]['added'][] = $id;
+        if ($type === '2') $exceptions[$date]['removed'][] = $id;
+    }
+    foreach (gtfsRows($path . '/frequencies.txt') as $row) {
+        $id = $row['trip_id'] ?? '';
+        if (isset($trips[$id])) $frequencies[$id][] = $row;
+    }
+
+    $buckets = [];
+    $maxStopHour = 0;
+    try {
+        foreach (gtfsRows($path . '/stop_times.txt') as $row) {
+            $trip = $row['trip_id'] ?? '';
+            $stop = $row['stop_id'] ?? '';
+            $sequence = $row['stop_sequence'] ?? '';
+            if (!isset($trips[$trip], $stops[$stop]) || !preg_match('/^[0-9]+$/D', $sequence)) continue;
+            $route = $trips[$trip];
+            foreach (['arrival_time', 'departure_time'] as $field) {
+                $hour = strstr($row[$field] ?? '', ':', true);
+                if ($hour !== false && strlen($hour) <= 3) $maxStopHour = max($maxStopHour, (int)$hour);
+            }
+            $stopRoutes[$stop][$route] = true;
+            $bucket = gtfsBucket($route);
+            if (!isset($buckets[$bucket])) {
+                $buckets[$bucket] = fopen($path . '/stops-' . $bucket . '.ndjson', 'w');
+                if (!$buckets[$bucket]) throw new RuntimeException('Index des horaires indisponible');
+            }
+            $record = gtfsJson([
+                $route, $trip, $stop, (int)$sequence, $row['arrival_time'] ?? '',
+                $row['departure_time'] ?? '', $row['pickup_type'] ?? '', $row['drop_off_type'] ?? '',
+                $row['stop_headsign'] ?? ''
+            ]) . "\n";
+            if (fwrite($buckets[$bucket], $record) !== strlen($record)) {
+                throw new RuntimeException('Écriture des horaires impossible');
+            }
+        }
+    } finally {
+        foreach ($buckets as $bucket) {
+            if (is_resource($bucket)) fclose($bucket);
+        }
+    }
+    if (!$routes || !$stops || !$stopRoutes) throw new RuntimeException('Données GTFS incomplètes');
+    $maxFrequencyHour = 0;
+    foreach ($frequencies as $slots) {
+        foreach ($slots as $slot) {
+            $hour = strstr($slot['end_time'] ?? '', ':', true);
+            if ($hour !== false && strlen($hour) <= 3) $maxFrequencyHour = max($maxFrequencyHour, (int)$hour);
+        }
+    }
+
+    gtfsWrite($path . '/routes.json', gtfsJson((object)$routes));
+    gtfsWrite($path . '/stops.json', gtfsJson((object)$stops));
+    gtfsWrite($path . '/core.json', gtfsJson([
+        'routes' => (object)$routes, 'stops' => (object)$stops, 'timezone' => $timezone,
+        'serviceDaysBack' => intdiv($maxStopHour + $maxFrequencyHour, 24) + 1,
+        'calendar' => (object)$calendar, 'calendarDates' => (object)$exceptions, 'generated' => time()
+    ]));
+    gtfsWrite($path . '/trip_routes.json', gtfsJson((object)$trips));
+    gtfsWrite($path . '/stop_routes.json', gtfsJson((object)$stopRoutes));
+    gtfsWrite($path . '/frequencies.json', gtfsJson((object)$frequencies));
+}
+
+function gtfsRoute($path, $routeId) {
+    $file = $path . '/route-' . hash('sha256', $routeId) . '.json';
+    if (is_file($file)) return $file;
+
+    $trips = $stopTimes = $frequencies = [];
+    foreach (gtfsRows($path . '/trips.txt') as $row) {
+        $id = $row['trip_id'] ?? '';
+        if ($id !== '' && ($row['route_id'] ?? '') === $routeId) {
+            $trips[$id] = array_intersect_key($row, array_flip([
+                'trip_id', 'route_id', 'service_id', 'direction_id', 'trip_headsign'
+            ]));
+        }
+    }
+    $bucket = $path . '/stops-' . gtfsBucket($routeId) . '.ndjson';
+    if ($trips && is_file($bucket)) {
+        $rows = fopen($bucket, 'r');
+        if (!$rows) throw new RuntimeException('Index des horaires illisible');
+        try {
+            while (($line = fgets($rows)) !== false) {
+                [$route, $trip, $stop, $sequence, $arrival, $departure, $pickup, $dropoff, $headsign] =
+                    json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                if ($route !== $routeId || !isset($trips[$trip])) continue;
+                $stopTimes[$trip][$sequence] = [
+                    'stop_id' => $stop, 'stop_sequence' => $sequence,
+                    'arrival_time' => $arrival, 'departure_time' => $departure,
+                    'pickup_type' => $pickup, 'drop_off_type' => $dropoff, 'stop_headsign' => $headsign
+                ];
+            }
+        } finally {
+            fclose($rows);
+        }
+        foreach ($stopTimes as &$times) {
+            ksort($times, SORT_NUMERIC);
+            $times = array_values($times);
+        }
+        unset($times);
+        $frequencies = array_intersect_key(gtfsRead($path . '/frequencies.json'), $trips);
+    }
+    gtfsWrite($file, gtfsJson([
+        'trips' => array_values($trips), 'stopTimes' => (object)$stopTimes, 'frequencies' => (object)$frequencies
+    ]));
+    return $file;
+}
+
+function gtfsStopJourneys($feed, $stops, $services, $extraTrips, $routeFilter) {
+    $stopRoutes = gtfsRead($feed . '/stop_routes.json');
+    $wantedStops = array_fill_keys($stops, true);
+    $wantedServices = array_fill_keys($services, true);
+    $wantedTrips = array_fill_keys($extraTrips, true);
+    $routes = [];
+    foreach ($stops as $id) {
+        foreach ($stopRoutes[$id] ?? [] as $route => $_) $routes[$route] = true;
+    }
+    if ($wantedTrips) {
+        $tripRoutes = gtfsRead($feed . '/trip_routes.json');
+        foreach ($wantedTrips as $id => $_) {
+            if (isset($tripRoutes[$id])) $routes[$tripRoutes[$id]] = true;
+        }
+    }
+    if ($routeFilter !== '') $routes = array_intersect_key($routes, [$routeFilter => true]);
+
+    $result = [];
+    foreach ($routes as $route => $_) {
+        $data = gtfsRead(gtfsRoute($feed, (string)$route));
+        $trips = $times = [];
+        foreach ($data['trips'] as $trip) {
+            $id = $trip['trip_id'];
+            $visits = $data['stopTimes'][$id] ?? [];
+            if (!$visits) continue;
+            if (!isset($wantedTrips[$id])) {
+                if (!isset($wantedServices[$trip['service_id'] ?? ''])) continue;
+                $servesStop = false;
+                foreach ($visits as $visit) {
+                    if (!isset($wantedStops[$visit['stop_id']])) continue;
+                    $servesStop = true;
+                    break;
+                }
+                if (!$servesStop) continue;
+            }
+            $trips[] = $trip;
+            $times[$id] = $visits;
+        }
+        if ($trips) $result[$route] = [
+            'trips' => $trips, 'stopTimes' => (object)$times,
+            'frequencies' => (object)array_intersect_key($data['frequencies'], $times)
+        ];
+    }
+    return (object)$result;
+}
+
+function gtfsRefresh($cache, $feed, $url) {
+    $attempt = $cache . '/refresh-attempt';
+    $legacyZip = $cache . '/gtfs.zip';
+    $temporary = $cache . '/incoming.zip';
+    $next = $cache . '/feed-next';
+    $previous = $cache . '/feed-previous';
+    if (!is_dir($feed) && is_dir($previous)) rename($previous, $feed);
+    if (is_file($feed . '/core.json') && time() - filemtime($feed . '/core.json') < 4 * 86400) return;
+    if (is_file($attempt) && time() - filemtime($attempt) < 300) {
+        if (is_file($feed . '/core.json')) return;
+        throw new RuntimeException('Actualisation GTFS momentanément indisponible');
+    }
+    touch($attempt);
+    try {
+        if (!is_dir($feed) && is_file($legacyZip) && time() - filemtime($legacyZip) < 4 * 86400) {
+            $archive = $legacyZip;
+        } else {
+            $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20]]));
+            if (!$source) throw new RuntimeException('Téléchargement GTFS impossible');
+            try {
+                $target = fopen($temporary, 'wb');
+                if (!$target) throw new RuntimeException('Archive GTFS non inscriptible');
+                try {
+                    if (!stream_copy_to_stream($source, $target)) throw new RuntimeException('Archive GTFS vide');
+                } finally {
+                    fclose($target);
+                }
+            } finally {
+                fclose($source);
+            }
+            $archive = $temporary;
+        }
+        gtfsRemoveGeneration($next);
+        gtfsBuild($archive, $next);
+        gtfsRemoveGeneration($previous);
+        if (is_dir($feed) && !rename($feed, $previous)) throw new RuntimeException('Rotation du cache GTFS impossible');
+        if (!rename($next, $feed)) {
+            if (is_dir($previous)) rename($previous, $feed);
+            throw new RuntimeException('Publication du cache GTFS impossible');
+        }
+        gtfsRemoveGeneration($previous);
+    } catch (Throwable $error) {
+        if (!is_file($feed . '/core.json')) throw $error;
+        error_log('GTFS conservé après échec de mise à jour : ' . $error->getMessage());
+    } finally {
+        gtfsRemoveGeneration($next);
+        if (is_file($temporary)) unlink($temporary);
+    }
+}
+
+if (!isset($_GET['action'])) {
+    $headers = isset($_SERVER['HTTP_X_CONTENT_ONLY_HEADER']) ? 'Range: bytes=0-51200' : '';
+    $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20, 'header' => $headers]]));
+    if (!$source) {
+        http_response_code(502);
+        exit;
+    }
+    header('Content-Type: application/zip');
+    fpassthru($source);
+    fclose($source);
+    exit;
+}
+
+header('Content-Type: application/json');
+try {
+    $cache = $networkProxyDir . '/cache';
+    if (!is_dir($cache) && !@mkdir($cache, 0755, true) && !is_dir($cache)) {
+        throw new RuntimeException('Cache GTFS indisponible');
+    }
+    $lock = fopen($cache . '/gtfs.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
+    $feed = $cache . '/feed';
+    gtfsRefresh($cache, $feed, $url);
+    $revision = (string)filemtime($feed . '/core.json');
+    header('X-GTFS-Revision: ' . $revision);
+    $action = $_GET['action'];
+    switch ($action) {
+        case 'core':
+        case 'routes':
+        case 'stops':
+            gtfsSendFile($feed . '/' . $action . '.json');
+            break;
+        case 'trip_index':
+            gtfsSendFile($feed . '/trip_routes.json');
+            break;
+        case 'info':
+            $sizes = [];
+            foreach (['core', 'routes', 'stops'] as $kind) $sizes[$kind . '_size'] = filesize($feed . '/' . $kind . '.json');
+            echo gtfsJson($sizes + [
+                'core_exists' => true, 'routes_exists' => true, 'stops_exists' => true,
+                'total_size' => array_sum($sizes),
+                'cache_age_hours' => round((time() - (int)$revision) / 3600, 1)
+            ]);
+            break;
+        case 'route':
+            $route = $_GET['route_id'] ?? '';
+            if (!is_string($route) || $route === '' || !array_key_exists($route, gtfsRead($feed . '/routes.json'))) {
+                http_response_code(404);
+                echo gtfsJson(['error' => 'Ligne inconnue']);
+                break;
+            }
+            gtfsSendFile(gtfsRoute($feed, $route));
+            break;
+        case 'stop_routes':
+            $stopIds = $_GET['stop_id'] ?? [];
+            if (!is_array($stopIds) || !$stopIds || count($stopIds) > 100) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Arrêts invalides']);
+                break;
+            }
+            $index = gtfsRead($feed . '/stop_routes.json');
+            $result = [];
+            foreach ($stopIds as $stop) {
+                if (is_string($stop)) $result[$stop] = array_map('strval', array_keys($index[$stop] ?? []));
+            }
+            echo gtfsJson((object)$result);
+            break;
+        case 'stop_journeys':
+            $query = $_POST;
+            if (strpos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') === 0) {
+                $query = json_decode(file_get_contents('php://input', false, null, 0, 1024 * 1024), true);
+            }
+            $stops = $query['stop_id'] ?? [];
+            $services = $query['service_id'] ?? [];
+            $trips = $query['trip_id'] ?? [];
+            $route = $query['route_id'] ?? '';
+            if (!is_array($query) || !is_array($stops) || !is_array($services) || !is_array($trips) || !is_string($route) ||
+                count($stops) > 100 || count($services) > 20000 || count($trips) > 5000 ||
+                count(array_filter(array_merge($stops, $services, $trips), 'is_string')) !== count($stops) + count($services) + count($trips)) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Recherche d’horaires invalide']);
+                break;
+            }
+            $data = gtfsJson(gtfsStopJourneys($feed, $stops, $services, $trips, $route));
+            header('Vary: Accept-Encoding');
+            if (gtfsAcceptsGzip()) {
+                header('Content-Encoding: gzip');
+                $data = gzencode($data, 5);
+            }
+            echo $data;
+            break;
+        case 'stop_times_by_trips':
+            $ids = $_POST['trip_id'] ?? ($_POST['trip_ids'] ?? $_GET['trip_ids'] ?? '');
+            if (is_string($ids)) $ids = explode(',', $ids);
+            if (!is_array($ids)) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Courses invalides']);
+                break;
+            }
+            $index = gtfsRead($feed . '/trip_routes.json');
+            $byRoute = [];
+            foreach ($ids as $id) {
+                if (is_string($id) && isset($index[$id])) $byRoute[$index[$id]][] = $id;
+            }
+            $result = [];
+            foreach ($byRoute as $route => $tripIds) {
+                $data = gtfsRead(gtfsRoute($feed, (string)$route));
+                $tripInfo = array_column($data['trips'], null, 'trip_id');
+                foreach ($tripIds as $id) {
+                    if (!isset($data['stopTimes'][$id])) continue;
+                    $times = $data['stopTimes'][$id];
+                    if (isset($_POST['trip_id'])) {
+                        $result[$id] = ['trip' => $tripInfo[$id], 'stops' => $times,
+                            'frequencies' => $data['frequencies'][$id] ?? []];
+                    } else {
+                        foreach ($times as $stop) {
+                            $result[$id][$stop['stop_id']] = ['a' => $stop['arrival_time'], 'd' => $stop['departure_time']];
+                        }
+                    }
+                }
+            }
+            echo gtfsJson((object)$result);
+            break;
+        case 'stop_times':
+            // Compatibilité avec les clients qui demandent l'ancien index par course.
+            echo '{';
+            $first = true;
+            foreach (gtfsRows($feed . '/trips.txt') as $trip) {
+                if (!isset($trip['route_id'], $trip['trip_id'])) continue;
+                $routesSeen[$trip['route_id']] = true;
+            }
+            foreach (array_keys($routesSeen ?? []) as $route) {
+                $data = gtfsRead(gtfsRoute($feed, (string)$route));
+                foreach ($data['stopTimes'] as $trip => $times) {
+                    $stops = [];
+                    foreach ($times as $stop) {
+                        $stops[$stop['stop_id']] = ['a' => $stop['arrival_time'], 'd' => $stop['departure_time']];
+                    }
+                    echo ($first ? '' : ',') . gtfsJson((string)$trip) . ':' . gtfsJson((object)$stops);
+                    $first = false;
+                }
+            }
+            echo '}';
+            break;
+        default:
+            http_response_code(400);
+            echo gtfsJson(['error' => 'Action invalide']);
+    }
+} catch (Throwable $error) {
+    error_log('GTFS : ' . $error->getMessage());
+    http_response_code(503);
+    echo gtfsJson(['error' => 'Données GTFS indisponibles']);
+}
