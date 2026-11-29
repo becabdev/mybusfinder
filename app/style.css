@@ -1868,6 +1868,10 @@
     }
 }
 
+.leaflet-marker-icon.vehicle-prediction-offscreen {
+    visibility: hidden;
+}
+
 .leaflet-marker-icon.leaflet-interactive {
     z-index: 999999999999999999999;
     will-change: transform;

@@ -352,7 +352,7 @@
                 }
             }
         }
-        return { shape: context.shape, origin: match.progress, braking, approach: remaining - braking,
+        return { shape: context.shape, origin: match.progress, limit, braking, approach: remaining - braking,
             cruiseUntil, horizon, fadeLength: horizon - cruiseUntil, speed, trend, advice, adjustment, reason, method };
     }
 
@@ -390,7 +390,7 @@
         if (!context.shape) return gps(state, sample.status === 1 ? 'immobilisation mesurée' : context.shapeStatus ?? 'tracé indisponible');
         if (!match) return gps(state, 'raccordement ambigu ou hors tracé');
         if (!state.speedEvidence) return gps(state, 'vitesse inexploitable');
-        if (sample === state.startupFallback) return gps(state, 'mesure trop ancienne au démarrage');
+        if (sample === state.startupFallback?.sample) return gps(state, state.startupFallback.reason);
         const age = now - sample.time;
         const { quality, horizon, cruiseUntil } = state;
         const time = Math.min(age, horizon);
@@ -415,9 +415,13 @@
             let state = states.get(id);
             const { record: received, instance, shape, route } = context;
             let record = received;
-            if (!state || state.record.identity !== record.identity || state.instance !== instance) {
+            const sameVehicle = state && state.record.identity === record.identity;
+            const changedJourney = sameVehicle && state.instance !== instance;
+            const previousPosition = sameVehicle && state.published ? positionAt(state, now) : null;
+            if (!sameVehicle || changedJourney) {
                 state = { instance, record, context, sample: null, prior: null, match: null, priorMatch: null, observedSpeed: null,
-                    speed: 0, speedEvidence: 0, cadence: null, latency: null, jitter: null, error: null, errorMean: null, result: null };
+                    speed: 0, speedEvidence: 0, cadence: null, latency: null, jitter: null, error: null, errorMean: null,
+                    published: Boolean(previousPosition) };
                 states.set(id, state);
             }
             const geometryChanged = shape !== state.context.shape || route !== state.context.route;
@@ -507,108 +511,97 @@
                 next?.reason !== previousConstraint?.reason;
             if (changed) {
                 state.trajectory = compileTrajectory(state);
-                state.dirty = true;
+                reconcilePosition(state, previousPosition, now, changedJourney, geometryChanged && !fresh);
             }
             return state;
         }
         function at(id, now) {
             const state = states.get(id);
-            if (!state) return null;
-            state.result = estimate(state, now);
-            return state.result;
+            return state ? positionAt(state, now) : null;
         }
         function initialPosition(id, now) {
             const state = states.get(id);
-            const current = at(id, now);
+            if (!state) return null;
+            state.published = true;
+            state.correction = null;
+            state.positionOrigin = 'position initiale';
+            const current = estimate(state, now);
             if (current?.shape && current.confidence < 0.43) {
-                state.startupFallback = state.sample;
+                state.startupFallback = { sample: state.sample, reason: 'mesure trop ancienne au démarrage' };
                 return at(id, now);
             }
             return current;
         }
-        function visualModel(id, now, current = at(id, now)) {
-            if (!current) return null;
-            const state = states.get(id);
-            return { current, trajectory: current.shape ? state.trajectory : null, age: now - (state.sample?.time ?? now) };
-        }
-        return { update, at, initialPosition, visualModel, inspect: (id, now) => states.has(id) ? estimate(states.get(id), now) : null,
+        return { update, at, initialPosition, referenceAt: (id, now) => states.has(id) ? estimate(states.get(id), now) : null,
             get: id => states.get(id), remove: id => states.delete(id), profile };
     }
 
-    function correctionTime(correction, time) {
-        return correction ? clamp((time - correction.start) / correction.duration, 0, 1) : 1;
+    function reconcilePosition(state, previous, now, changedJourney, geometryOnly) {
+        state.correction = null;
+        state.positionOrigin = 'nouveau modèle';
+        if (!previous) return;
+        const target = estimate(state, now);
+        const gap = distance(previous, target);
+        const limit = target.shape && target.shape === previous.shape ? 65 : 40;
+        if (geometryOnly && !changedJourney && previous.mode === 'gps' && target.shape && gap > limit) {
+            // Late geometry alone does not confirm a large extrapolation from the GPS already displayed.
+            state.startupFallback = { sample: state.sample, reason: 'nouvelle mesure attendue après chargement du tracé' };
+            state.positionOrigin = 'GPS conservé à l’arrivée du tracé';
+            return;
+        }
+        if (changedJourney) state.positionOrigin = 'changement de course';
+        else if (state.error > 65 && state.reconciliation?.measuredAt === state.sample?.time && gap > 65) {
+            state.positionOrigin = 'écart confirmé à l’heure GPS';
+        } else if (gap > limit) {
+            state.positionOrigin = 'écart hors de la plage de correction';
+        } else {
+            const shape = target.shape && target.shape === previous.shape ? target.shape : null;
+            const along = shape ? previous.progress - target.progress : 0;
+            const from = shape ? pointAt(shape, previous.progress) : target;
+            const speed = shape ? clamp(previous.speed - target.speed, -12, 12) : 0;
+            if (gap <= 0.01 && Math.abs(speed) <= 0.08) return;
+            // A finite Hermite correction starts at the previous position and velocity,
+            // then reaches zero displacement and zero relative velocity together.
+            let duration = clamp(0.55 + 1.5 * gap / Math.max(target.speed, 8), 0.55, 6);
+            if (along > 0 && target.speed > 2) duration = Math.min(6, Math.max(duration, 1.65 * along / target.speed));
+            state.correction = { start: now, duration, shape, along, speed,
+                lat: previous.latitude - from.latitude, lon: longitudeDelta(previous.longitude, from.longitude), gap };
+            state.positionOrigin = 'correction du modèle';
+        }
     }
 
-    function planMotion({ current, trajectory, age }, pose, previous, time, rapid = false) {
-        let correction;
-        if (pose && !rapid) {
-            if (trajectory && trajectory.shape === pose.shape) {
-                const offset = pose.progress - current.progress;
-                const priorSpeed = previous?.trajectory?.shape === trajectory.shape ? motionAt(previous, time).speed : pose.speed;
-                const rate = clamp((priorSpeed ?? current.speed) - current.speed, -12, 12);
-                if (Math.abs(offset) > 0.01 || Math.abs(rate) > 0.08) {
-                    let duration = 0.6 + Math.abs(offset) * 0.013;
-                    if (offset > 0 && current.speed > 2) duration = Math.max(duration, 1.65 * offset / current.speed);
-                    if (offset < 0) duration = Math.max(duration, 1.5 * -offset / Math.max(10, current.speed));
-                    correction = { progress: offset, rate, start: time, duration: 1000 * Math.min(duration, 8) };
-                    if (offset > 0.5 && current.speed >= 4 && Math.abs(rate) <= 0.75 &&
-                        trajectoryAt(trajectory, trajectory.horizon).progress - current.progress >= 2 * offset) {
-                        // A backward correction can consume forward progress instead of reversing the icon.
-                        correction.catchUp = 2 * offset;
-                    }
-                    // Keep any lateral offset from the previous transition until it has decayed.
-                    const projected = pointAt(trajectory.shape, pose.progress);
-                    correction.lat = pose.latitude - projected.latitude;
-                    correction.lon = longitudeDelta(pose.longitude, projected.longitude);
-                }
-            } else {
-                const gap = distance(pose, current);
-                if (gap > 0.01) {
-                    correction = { lat: pose.latitude - current.latitude, lon: longitudeDelta(pose.longitude, current.longitude),
-                        distance: gap, start: time, duration: Math.min(8000, Math.max(380 + gap * 12, gap * 100)) };
-                }
-            }
+    function positionAt(state, now) {
+        const position = estimate(state, now);
+        const correction = state.correction;
+        const phase = correction ? clamp((now - correction.start) / correction.duration, 0, 1) : 1;
+        position.active = position.speed > 0 || phase < 1;
+        position.origin = state.positionOrigin;
+        if (phase === 1) return position;
+        if (position.mode === 'gps') position.mode = 'estimated';
+        const remainder = 1 - phase;
+        const weight = remainder ** 2 * (1 + 2 * phase);
+        let point = position;
+        if (correction.shape && position.shape === correction.shape) {
+            const along = correction.along * weight + correction.speed * correction.duration * phase * remainder ** 2;
+            const unbounded = position.progress + along;
+            position.progress = clamp(unbounded, 0, state.trajectory.limit);
+            point = pointAt(position.shape, position.progress);
+            position.speed = position.progress === unbounded ? position.speed + correction.speed * remainder * (1 - 3 * phase) -
+                6 * correction.along / correction.duration * phase * remainder : 0;
+            position.correction = along;
+        } else {
+            position.correction = correction.gap * weight;
         }
-        return { current, trajectory, age, correction, start: time };
-    }
-
-    function motionAt(plan, time) {
-        const { current, trajectory, correction } = plan;
-        const path = trajectory && trajectoryAt(trajectory, plan.age + Math.max(0, time - plan.start) / 1000);
-        const catchUp = correction?.catchUp;
-        const t = catchUp ? clamp((path.progress - current.progress) / catchUp, 0, 1) : correctionTime(correction, time);
-        const remaining = 1 - t;
-        const weight = remaining ** 2 * (1 + 2 * t);
-        let progress, speed = 0, moving = false, coordinates = current;
-        if (path) {
-            progress = path.progress;
-            speed = path.speed;
-            moving = path.speed > 0.01;
-            if (t < 1 && correction.progress !== undefined) {
-                progress += correction.progress * weight;
-                if (catchUp) {
-                    speed *= 1 - 6 * correction.progress / catchUp * t * remaining;
-                } else {
-                    progress += correction.rate * correction.duration / 1000 * t * remaining ** 2;
-                    speed += correction.rate * remaining * (1 - 3 * t) - 6000 / correction.duration * correction.progress * t * remaining;
-                }
-            }
-            progress = clamp(progress, 0, trajectory.shape.length);
-            coordinates = pointAt(trajectory.shape, progress);
-        } else if (t < 1) {
-            speed = 6000 / correction.duration * correction.distance * t * remaining;
-        }
-        return { latitude: coordinates.latitude + (correction?.lat ?? 0) * weight,
-            longitude: coordinates.longitude + (correction?.lon ?? 0) * weight, shape: trajectory?.shape, progress,
-            speed, active: moving || t < 1 };
+        position.latitude = point.latitude + correction.lat * weight;
+        position.longitude = longitudeDelta(point.longitude + correction.lon * weight, 0);
+        return position;
     }
 
     function turnTowards(previous, target, fraction = 1) {
         return Number.isFinite(previous) ? previous + longitudeDelta(target, previous) * fraction : target;
     }
 
-    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, sameJourney, canBootstrap,
-        planMotion, motionAt, turnTowards };
+    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, sameJourney, canBootstrap, turnTowards };
     if (typeof module !== 'undefined' && module.exports) module.exports = VehiclePrediction;
     else scope.VehiclePrediction = VehiclePrediction;
 })(globalThis);
