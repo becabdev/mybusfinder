@@ -330,7 +330,9 @@ test('un tracé chargé après un affichage GPS attend une nouvelle mesure avant
     near(progress(at(34)), 200);
     update(record(540, 34), { shape: straight });
     assert.equal(at(36).mode, 'estimated');
-    near(progress(at(36)), 560);
+    near(progress(at(36)), 200);
+    assert.ok(progress(at(45)) > 200 && progress(at(45)) < engine.referenceAt('bus', origin + 45).progress);
+    near(at(66).progress, engine.referenceAt('bus', origin + 66).progress);
 });
 
 test('le cap traverse le nord en suivant le plus court angle', () => {
@@ -417,14 +419,119 @@ test('un horodatage incohérent après un relevé valide conserve la mesure et l
     near(at(10).progress, 230);
 });
 
-test('un déplacement hors de la plage de correction est un recalage identifié par le modèle', () => {
+test('un grand retard sur le tracé est rattrapé progressivement', () => {
+    const { engine, update, at } = fixture();
+    update(record(100, 0, { speed: 8 }));
+    engine.initialPosition('bus', origin + 2);
+    const before = at(22);
+    update(record(450, 20, { speed: 8 }));
+    assert.equal(at(22).origin, 'recalage progressif du modèle');
+    near(at(22).progress, before.progress);
+    const reference = engine.referenceAt('bus', origin + 22);
+    assert.ok(reference.progress - before.progress > 150);
+    let previous = before;
+    for (let frame = 1; frame <= 30 * 30; frame++) {
+        const current = at(22 + frame / 30);
+        assert.ok(current.progress >= previous.progress - 0.001 && current.progress - previous.progress < 1.5);
+        previous = current;
+    }
+    near(at(52).progress, engine.referenceAt('bus', origin + 52).progress);
+});
+
+test('une nouvelle mesure raccorde la position corrigée quand un recalage est déjà en cours', () => {
     const { engine, update, at } = fixture();
     update(record(100, 0, { speed: 8 }));
     engine.initialPosition('bus', origin + 2);
     update(record(450, 20, { speed: 8 }));
-    assert.equal(at(22).origin, 'écart confirmé à l’heure GPS');
-    assert.equal(engine.get('bus').correction, null);
-    near(at(22).progress, engine.referenceAt('bus', origin + 22).progress);
+    const before = at(27);
+    assert.ok(Math.abs(before.correction) > 30);
+    update(record(500, 25, { speed: 9 }));
+    near(at(27).progress, before.progress);
+    assert.ok(Prediction.distance(at(27.033), before) < 1.5);
+});
+
+test('une avance importante diminue sans recul quand le modèle peut la rattraper', () => {
+    const { engine, update, at } = fixture();
+    update(record(100, 0, { speed: 16 }));
+    engine.initialPosition('bus', origin + 2);
+    const before = at(22);
+    update(record(280, 20, { speed: 9 }));
+    assert.ok(before.progress - engine.referenceAt('bus', origin + 22).progress > 100);
+    near(at(22).progress, before.progress);
+    let previous = before;
+    for (let frame = 1; frame <= 30 * 30; frame++) {
+        const current = at(22 + frame / 30);
+        assert.ok(current.progress >= previous.progress - 0.001 && current.speed >= -0.001);
+        previous = current;
+    }
+    near(at(52).progress, engine.referenceAt('bus', origin + 52).progress);
+});
+
+test('une position confirmée hors tracé rejoint le GPS sans saut', () => {
+    const { engine, update, at } = fixture();
+    update(record(100, 0, { speed: 8 }));
+    engine.initialPosition('bus', origin + 2);
+    const previous = at(22);
+    const raw = record(490, 20, { y: 180, speed: 8 });
+    update(raw);
+    near(Prediction.distance(at(22), previous), 0);
+    assert.equal(at(22).mode, 'estimated');
+    assert.ok(Prediction.distance(at(28), raw) < Prediction.distance(previous, raw));
+    assert.ok(Prediction.distance(at(22.033), previous) < 0.1);
+    assert.equal(at(52).mode, 'gps');
+    near(Prediction.distance(at(52), raw), 0);
+});
+
+test('un GPS isolé impliquant une vitesse impossible ne contamine pas la trajectoire', () => {
+    const { engine, update, at } = fixture();
+    update(record(100, 0, { speed: 8 }));
+    engine.initialPosition('bus', origin + 2);
+    const recent = record(180, 10, { speed: 8 });
+    update(recent);
+    const suspect = record(780, 12, { speed: 8 });
+    update(suspect);
+    update({ ...suspect, receivedAt: origin + 15 });
+    assert.equal(engine.get('bus').record, recent);
+    assert.equal(engine.get('bus').observation, 'position GPS incohérente, confirmation attendue');
+    near(at(15).progress, 220);
+    const confirmed = record(804, 15, { speed: 8 });
+    update(confirmed);
+    assert.equal(engine.get('bus').record, confirmed);
+    assert.ok(Prediction.distance(at(17), confirmed) > 500);
+});
+
+test('les vitesses récentes concordantes modèrent une extrapolation après un intervalle irrégulier', () => {
+    const fresh = fixture(), delayed = fixture();
+    for (const test of [fresh, delayed]) test.update(record(100, 0, { speed: 8 }));
+    fresh.update(record(450, 20, { speed: 8 }));
+    delayed.update(record(450, 20, { speed: 8, receivedAt: origin + 40 }));
+    assert.ok(fresh.at(22).speed > 8 && fresh.at(22).speed < 15);
+    near(delayed.engine.get('bus').speed, 17.5);
+});
+
+test('une cadence établie garde une extrapolation utile quand les relevés arrivent tard', () => {
+    const shape = Prediction.buildShape(points([[0, 0], [3000, 0]]));
+    const { update, at } = fixture({ shape });
+    for (let t = 0; t <= 90; t += 30) {
+        update(record(100 + t * 8, t, { receivedAt: origin + t + 44, speed: 8 }));
+    }
+    const delayed = at(155);
+    assert.ok(delayed.speed > 5 && delayed.progress > 1300);
+    assert.equal(at(190).speed, 0);
+});
+
+test('l’horodatage d’une mise à jour sans arrivée en temps réel ne relance pas le raccord', () => {
+    const geometry = stopsOn(straight, [{ id: 'b', sequence: 6, x: 800, arrival: origin + 90 }]);
+    const { engine, update } = fixture(geometry);
+    update(record(100, 0, { sequence: 6, speed: 8 }));
+    engine.initialPosition('bus', origin + 2);
+    const measurement = record(300, 20, { sequence: 6, speed: 8 });
+    update(measurement);
+    const { correction, trajectory } = engine.get('bus');
+    assert.ok(correction);
+    update(measurement, { updateTimestamp: origin + 25 }, 'bus', origin + 25);
+    assert.equal(engine.get('bus').correction, correction);
+    assert.equal(engine.get('bus').trajectory, trajectory);
 });
 
 test('les champs facultatifs du descripteur peuvent évoluer sans changer de course', () => {

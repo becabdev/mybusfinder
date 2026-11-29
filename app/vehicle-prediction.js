@@ -5,6 +5,8 @@
     const CELL = 150;
     const MATCH_RADIUS = 65;
     const MAX_SPEED = 45;
+    const MAX_CORRECTION_TIME = 30;
+    const GPS_CORRECTION_RAMP = 0.2;
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const longitudeDelta = (lon, origin) => ((lon - origin + 180) % 360 + 360) % 360 - 180;
     const angleError = (a, b) => Math.abs(longitudeDelta(a, b));
@@ -236,6 +238,10 @@
             status, sequence: stopSequence(vehicle, route) };
     }
 
+    function physicallyReachable(from, to) {
+        return distance(from, to) <= MAX_SPEED * (to.time - from.time) + MATCH_RADIUS;
+    }
+
     function canBootstrap(record, now) {
         const sample = sampleOf(record, null, now);
         return sample !== null && sample.reportedSpeed >= 0.65 && sample.status !== 1;
@@ -256,9 +262,15 @@
             const consistent = difference <= tolerance;
             profile.speedTrust = ema(profile.speedTrust, Number(consistent), 0.05);
             if (!consistent) {
-                if (reported === 0 || stationary || difference > 9) reported = null;
-                // A late instantaneous speed should not override a trajectory confirmed by its dated position.
-                else if (state.error <= 22 && state.error !== null && (state.record.receivedAt - sample.time) >= 10) {
+                const age = (state.record.receivedAt ?? sample.time) - sample.time;
+                if (reported === 0 || stationary) reported = null;
+                else if (difference > 9) {
+                    // Two consistent speed readings can still describe current motion after an irregular interval.
+                    const stable = prior.reportedSpeed !== null && Math.abs(prior.reportedSpeed - reported) <= Math.max(2, reported * 0.2);
+                    if (age > 8 || !stable) reported = null;
+                    else agreement = 0.8;
+                } else if (state.error <= 22 && state.error !== null && age >= 10) {
+                    // A late instantaneous speed should not override a trajectory confirmed by its dated position.
                     agreement = (tolerance / difference) ** 2;
                 }
             }
@@ -296,7 +308,7 @@
             if (sample.sequence != null && Number(stop.sequence) < sample.sequence && match.progress >= location.progress - 30) continue;
             const arrival = stop.arrivalTime ?? stop.departureTime;
             return { limit: Math.min(terminal, Math.max(match.progress, location.progress)), arrival,
-                realtime: stop.realtime, updateTimestamp, reason: 'prochain arrêt' };
+                realtime: stop.realtime, updateTimestamp: stop.realtime ? updateTimestamp : undefined, reason: 'prochain arrêt' };
         }
         return { limit: terminal, reason: 'terminus' };
     }
@@ -352,7 +364,7 @@
                 }
             }
         }
-        return { shape: context.shape, origin: match.progress, limit, braking, approach: remaining - braking,
+        return { shape: context.shape, origin: match.progress, braking, approach: remaining - braking,
             cruiseUntil, horizon, fadeLength: horizon - cruiseUntil, speed, trend, advice, adjustment, reason, method };
     }
 
@@ -444,6 +456,19 @@
             } else if (state.sample && !sample) {
                 state.sample = state.prior = state.match = state.priorMatch = state.observedSpeed = null;
             }
+            if (state.sample && sample?.time > state.sample.time) {
+                // Keep an impossible GPS displacement out of the motion history until the next point supports it.
+                const suspect = state.suspect;
+                if (!physicallyReachable(state.sample, sample) &&
+                    !(suspect && sample.time > suspect.time && physicallyReachable(suspect, sample))) {
+                    if (!suspect || sample.time > suspect.time) state.suspect = sample;
+                    state.observation = 'position GPS incohérente, confirmation attendue';
+                    record = state.record;
+                    sample = state.sample;
+                } else {
+                    state.suspect = null;
+                }
+            }
             const fresh = sample && (!state.sample || sample.time > state.sample.time);
             if (fresh) {
                 state.error = null;
@@ -495,7 +520,9 @@
                     const latency = state.latency ?? profile.latency ?? 0;
                     const regularity = clamp(1 - (state.jitter ?? profile.jitter ?? 0) / 120, 0.68, 1);
                     const trust = clamp((state.quality - 0.43) / 0.45, 0, 1);
-                    const expectedAge = clamp(cadence + Math.min(latency, 22), 10, 78);
+                    // Only a matched history can establish that a late stream is regularly late.
+                    const knownMotion = state.priorMatch && state.cadence && state.quality >= 0.63;
+                    const expectedAge = clamp(cadence + Math.min(latency, knownMotion ? 45 : 22), 10, 78);
                     const distanceLimit = 1150 / Math.max(1, state.speed);
                     state.cruiseUntil = clamp(expectedAge * regularity * (0.5 + 0.5 * trust), 5, Math.min(78, distanceLimit));
                     state.horizon = Math.min(88, state.cruiseUntil + 9 + 11 * trust);
@@ -542,32 +569,48 @@
         if (!previous) return;
         const target = estimate(state, now);
         const gap = distance(previous, target);
-        const limit = target.shape && target.shape === previous.shape ? 65 : 40;
+        const shape = target.shape && target.shape === previous.shape ? target.shape : null;
+        const limit = shape ? 65 : 40;
         if (geometryOnly && !changedJourney && previous.mode === 'gps' && target.shape && gap > limit) {
             // Late geometry alone does not confirm a large extrapolation from the GPS already displayed.
             state.startupFallback = { sample: state.sample, reason: 'nouvelle mesure attendue après chargement du tracé' };
             state.positionOrigin = 'GPS conservé à l’arrivée du tracé';
             return;
         }
-        if (changedJourney) state.positionOrigin = 'changement de course';
-        else if (state.error > 65 && state.reconciliation?.measuredAt === state.sample?.time && gap > 65) {
-            state.positionOrigin = 'écart confirmé à l’heure GPS';
-        } else if (gap > limit) {
-            state.positionOrigin = 'écart hors de la plage de correction';
-        } else {
-            const shape = target.shape && target.shape === previous.shape ? target.shape : null;
-            const along = shape ? previous.progress - target.progress : 0;
-            const from = shape ? pointAt(shape, previous.progress) : target;
-            const speed = shape ? clamp(previous.speed - target.speed, -12, 12) : 0;
-            if (gap <= 0.01 && Math.abs(speed) <= 0.08) return;
-            // A finite Hermite correction starts at the previous position and velocity,
-            // then reaches zero displacement and zero relative velocity together.
-            let duration = clamp(0.55 + 1.5 * gap / Math.max(target.speed, 8), 0.55, 6);
-            if (along > 0 && target.speed > 2) duration = Math.min(6, Math.max(duration, 1.65 * along / target.speed));
-            state.correction = { start: now, duration, shape, along, speed,
-                lat: previous.latitude - from.latitude, lon: longitudeDelta(previous.longitude, from.longitude), gap };
-            state.positionOrigin = 'correction du modèle';
+        const along = shape ? previous.progress - target.progress : 0;
+        const speedChange = shape ? Math.abs(previous.speed - target.speed) : 0;
+        if (gap <= 0.01 && Math.abs(along) <= 0.01 && speedChange <= 0.08) return;
+
+        // Extend large corrections instead of replacing an existing pose at reception.
+        const distanceToRecover = Math.max(gap, Math.abs(along));
+        const speedBudget = clamp(MAX_SPEED - target.speed - 4, 8, 26);
+        const correctionSpeed = clamp(Math.max(previous.speed, target.speed, distanceToRecover / 4), 5, speedBudget);
+        const easingFactor = shape ? 1.5 : 1 / (1 - GPS_CORRECTION_RAMP);
+        let duration = Math.min(MAX_CORRECTION_TIME, 0.55 + easingFactor * distanceToRecover / correctionSpeed);
+        let path;
+        let projection = target;
+        if (shape) {
+            if (along > 0 && target.speed > 1) {
+                duration = Math.min(MAX_CORRECTION_TIME, Math.max(duration, 1.6 * along / target.speed));
+            }
+            let end = estimate(state, now + duration);
+            if (along > 0 && end.progress < previous.progress && end.speed > 0 && duration < MAX_CORRECTION_TIME) {
+                duration = MAX_CORRECTION_TIME;
+                end = estimate(state, now + duration);
+            }
+            const span = end.progress - previous.progress;
+            const rate = span / duration;
+            // Limit Hermite tangents to keep the progress between both endpoints.
+            // A vehicle with excess lead can slow down while its reference catches up.
+            const tangentLimit = 3 * Math.max(0, rate);
+            path = { shape, origin: previous.progress, span,
+                fromSpeed: clamp(previous.speed, 0, tangentLimit), toSpeed: clamp(end.speed, 0, tangentLimit) };
+            projection = pointAt(shape, previous.progress);
         }
+        state.correction = { start: now, duration, path,
+            lat: previous.latitude - projection.latitude, lon: longitudeDelta(previous.longitude, projection.longitude), gap };
+        state.positionOrigin = changedJourney ? 'raccordement après changement de course'
+            : gap > limit ? 'recalage progressif du modèle' : 'correction du modèle';
     }
 
     function positionAt(state, now) {
@@ -579,18 +622,29 @@
         if (phase === 1) return position;
         if (position.mode === 'gps') position.mode = 'estimated';
         const remainder = 1 - phase;
-        const weight = remainder ** 2 * (1 + 2 * phase);
-        let point = position;
-        if (correction.shape && position.shape === correction.shape) {
-            const along = correction.along * weight + correction.speed * correction.duration * phase * remainder ** 2;
-            const unbounded = position.progress + along;
-            position.progress = clamp(unbounded, 0, state.trajectory.limit);
-            point = pointAt(position.shape, position.progress);
-            position.speed = position.progress === unbounded ? position.speed + correction.speed * remainder * (1 - 3 * phase) -
-                6 * correction.along / correction.duration * phase * remainder : 0;
-            position.correction = along;
+        const { path, duration } = correction;
+        let weight, point = position;
+        if (path) {
+            const blend = phase ** 2 * (1 + 2 * remainder);
+            weight = remainder ** 2 * (1 + 2 * phase);
+            const progress = path.origin + path.span * blend +
+                duration * phase * remainder * (path.fromSpeed * remainder - path.toSpeed * phase);
+            position.correction = progress - position.progress;
+            position.progress = progress;
+            position.speed = 6 * phase * remainder * path.span / duration +
+                path.fromSpeed * remainder * (1 - 3 * phase) + path.toSpeed * phase * (3 * phase - 2);
+            point = pointAt(path.shape, progress);
         } else {
+            const ramp = GPS_CORRECTION_RAMP;
+            const cruise = 1 - ramp;
+            // Ease into and out of the displacement, with a constant speed in between.
+            if (phase < ramp) weight = 1 - phase ** 2 / (2 * ramp * cruise);
+            else if (remainder < ramp) weight = remainder ** 2 / (2 * ramp * cruise);
+            else weight = (remainder - ramp / 2) / cruise;
             position.correction = correction.gap * weight;
+            if (!position.shape) {
+                position.speed = Math.min(1, phase / ramp, remainder / ramp) * correction.gap / (duration * cruise);
+            }
         }
         position.latitude = point.latitude + correction.lat * weight;
         position.longitude = longitudeDelta(point.longitude + correction.lon * weight, 0);
