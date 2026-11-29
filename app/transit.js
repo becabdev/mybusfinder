@@ -485,11 +485,16 @@
         const directionId = trip.direction_id;
         const last = stops[stops.length - 1];
         const destination = trip.trip_headsign || core.stops?.[last.stop_id]?.n || '';
+        const type = relationship(descriptor.scheduleRelationship, tripRelationships);
+        const shapeId = ['SCHEDULED', 'DUPLICATED'].includes(type) ? trip.shape_id : null;
         const details = { routeId, directionId, destination };
-        if (first === null) return { ...details, stops: [] };
+        // The trip's geometry is independent of the scheduled instance and its absolute times.
+        const unresolved = { ...details, stops: [], shapeId: candidates.some(candidate =>
+            removed(candidate) || ['NEW', 'ADDED', 'REPLACEMENT'].includes(candidate.relationship)) ? null : shapeId };
+        if (first === null) return unresolved;
         const start = timeSeconds(descriptor.startTime) ?? (frequencies?.length || update?.relationship === 'DUPLICATED'
             ? update?.startTime ?? null : first);
-        if (start === null) return { ...details, stops: [] };
+        if (start === null) return unresolved;
         const date = descriptor.startDate || (update?.relationship === 'DUPLICATED' ? update.startDate : '');
         const today = dateKey(positionTime, core.timezone);
         const duration = Math.max(0, (lastTime(journey) ?? first) - first);
@@ -498,7 +503,7 @@
         const instances = dates.filter(date => activeServices(core, date).has(String(trip.service_id)) || update?.relationship === 'DUPLICATED')
             .map(date => ({ date, start, base: serviceStart(date, core.timezone), shift: start - first }));
         const instance = instanceForUpdate({ startDate: date, startTime: start, timestamp: positionTime }, journey, instances);
-        if (!instance) return { ...details, stops: [] };
+        if (!instance) return unresolved;
         update = candidates.filter(candidate => instanceForUpdate(candidate, journey, instances) === instance)
             .sort((a, b) => b.timestamp - a.timestamp || Number(removed(b)) - Number(removed(a)))[0];
         if (update && ['CANCELED', 'DELETED'].includes(update.relationship)) return { stops: [], destination: '', canceled: true };
@@ -512,9 +517,8 @@
             predicted = predicted.map(stop => stop.realtime ? stop : { ...stop, arrivalTime: null, departureTime: null });
         }
         const destinationStop = predicted[predicted.length - 1];
-        const type = relationship(descriptor.scheduleRelationship, tripRelationships);
         return { ...details, date: instance.date, startTime: instance.start, stops: predicted,
-            shapeId: ['SCHEDULED', 'DUPLICATED'].includes(type) ? trip.shape_id : null, updateTimestamp: update?.timestamp,
+            shapeId, updateTimestamp: update?.timestamp,
             destination: trip.trip_headsign || core.stops?.[destinationStop?.stopId]?.n || destination };
     }
 

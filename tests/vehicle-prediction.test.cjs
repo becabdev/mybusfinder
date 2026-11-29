@@ -244,3 +244,70 @@ test('mesure, génération du flux, collecte serveur, cache et arrivée navigate
     assert.equal(b.timestamp, origin + 20);
     assert.equal(b.measuredAt, null);
 });
+
+test('une cadence observée de 30 ou 60 secondes conserve une progression entre deux relevés fiables', () => {
+    const shape = Prediction.buildShape(points([[0, 0], [2600, 0]]));
+    for (const cadence of [30, 60]) {
+        const { at, update } = fixture({ shape });
+        update(record(40, 0, { speed: 8 }));
+        update(record(40 + 8 * cadence, cadence, { speed: 8 }));
+        const first = at(cadence + 2);
+        const end = at(cadence * 2 + 2);
+        assert.ok(end.confidence > 0.45, `cadence ${cadence} : ${end.confidence}`);
+        assert.ok(end.speed > 7.5);
+        near(end.progress - first.progress, cadence * 8, 0.5);
+        const faded = at(cadence + 100);
+        assert.equal(faded.mode, 'limited');
+        assert.equal(faded.speed, 0);
+    }
+});
+
+test('le rendu avance sur un virage jusqu’au prochain calcul puis absorbe un recalage', () => {
+    const shape = Prediction.buildShape(points([[0, 0], [70, 0], [70, 700]]));
+    const { engine, update } = fixture({ shape });
+    update(record(60, 0));
+    const first = engine.forecast('bus', origin + 0.5);
+    const plan = Prediction.planMotion(first, first.current, null, 0);
+    const start = Prediction.motionAt(plan, 0);
+    const end = Prediction.motionAt(plan, 1000);
+    near(start.progress, 65);
+    near(end.progress, 75);
+    near(end.longitude / degree, 70);
+    near(end.latitude / degree, 5);
+    const corrected = { ...first, current: { ...first.current, progress: 79 }, following: { ...first.following, progress: 91.5 } };
+    const replacement = Prediction.planMotion(corrected, end, plan, 1000);
+    near(Prediction.motionAt(replacement, 1000).progress, end.progress);
+    near(Prediction.motionAt(replacement, 2000).progress, 89);
+    const rapid = Prediction.planMotion(corrected, end, plan, 1000, true);
+    near(Prediction.motionAt(rapid, 1000).progress, 79);
+});
+
+test('un ajustement en cours ne redémarre pas à chaque recalcul', () => {
+    const endpoint = progress => ({ ...Prediction.pointAt(straight, progress), shape: straight, progress, speed: 10 });
+    const first = { current: endpoint(110), following: endpoint(122.5), interval: 1.25 };
+    const plan = Prediction.planMotion(first, endpoint(90), null, 0);
+    const second = { current: endpoint(114), following: endpoint(126.5), interval: 1.25 };
+    const pose = Prediction.motionAt(plan, 400);
+    const retargeted = Prediction.planMotion(second, pose, plan, 400);
+    assert.equal(retargeted.correction, plan.correction);
+    near(Prediction.motionAt(retargeted, 400).progress, pose.progress);
+    near(Prediction.motionAt(retargeted, 900).progress, 119);
+});
+
+test('le cap traverse le nord en suivant le plus court angle', () => {
+    near(Prediction.turnTowards(359, 1, 0.5), 360);
+    near(Prediction.turnTowards(1, 359, 0.5), 0);
+    near(Prediction.turnTowards(1079, 1), 1081);
+});
+
+test('un léger bruit au même timestamp et le retour d’un ancien point conservent le mouvement', () => {
+    const { at, update, engine } = fixture();
+    update(record(120, 0));
+    update(record(121, 5, { measuredAt: origin, speed: 0 }));
+    near(progress(at(9)), 210);
+    update(record(99, -5));
+    near(progress(at(10)), 220);
+    assert.equal(engine.profile.cadence, null);
+    update(record(135, 10, { measuredAt: origin }));
+    assert.equal(at(11).reason, 'GPS déplacé à timestamp identique');
+});

@@ -1889,12 +1889,34 @@ function escapeTransitHtml(value) {
 }
 let loadingInterval;
 
+let VehicleMapMarker;
+
+function createVehicleMapMarker(latitude, longitude) {
+    if (!VehicleMapMarker) {
+        VehicleMapMarker = L.Marker.extend({
+            update() {
+                if (!vehiclePrediction || !this._icon || !this._map || this._map._animatingZoom) {
+                    return L.Marker.prototype.update.call(this);
+                }
+                // Leaflet rounds layer coordinates. Keep fractional pixels for moving icons only.
+                const point = this._map.project(this.getLatLng()).subtract(this._map.getPixelOrigin());
+                L.DomUtil.setPosition(this._icon, point);
+                if (this._shadow) L.DomUtil.setPosition(this._shadow, point);
+                this._zIndex = Math.round(point.y) + this.options.zIndexOffset;
+                this._resetZIndex();
+                return this;
+            }
+        });
+    }
+    return new VehicleMapMarker([latitude, longitude]);
+}
+
 // Keep one Leaflet marker for each active vehicle.
 const markerPool = {
     active: new Map(),
 
     acquire(id, lat, lon) {
-        const marker = L.marker([lat, lon]);
+        const marker = createVehicleMapMarker(lat, lon);
         marker.id = id;
         this.active.set(id, marker);
         return marker;
@@ -3379,7 +3401,7 @@ function createVehicleIcon(color, marker) {
             will-change: all;
             transform-origin: 2px 50%;
             transform: rotate(-90deg);
-            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);"
+            transition: var(--mbf-arrow-transition, all 0.4s cubic-bezier(0.4, 0, 0.2, 1));"
             viewBox="0 0 24 24">
             
             <path 
@@ -3434,11 +3456,27 @@ function createVehicleIcon(color, marker) {
     
 }
 
-function updateVehicleBearing(marker) {
-    const pointer = marker.getElement()?.querySelector('.marker-arrow');
+function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._displayBearing ?? marker._bearing : marker._bearing) {
+    const icon = marker.getElement();
+    if (!icon) return;
+    if (marker._bearingIcon !== icon || (marker._bearingPointer && !marker._bearingPointer.isConnected)) {
+        marker._bearingIcon = icon;
+        marker._bearingPointer = icon.querySelector('.marker-arrow');
+    }
+    const pointer = marker._bearingPointer;
     if (!pointer) return;
-    pointer.style.visibility = marker._bearing === null ? 'hidden' : '';
-    pointer.style.transform = `rotate(${(marker._bearing ?? 0) - 90}deg)`;
+    const animated = pointer.style.getPropertyValue('--mbf-arrow-transition') === 'none';
+    if (vehiclePrediction && !animated) pointer.style.setProperty('--mbf-arrow-transition', 'none');
+    if (!vehiclePrediction && animated) pointer.style.removeProperty('--mbf-arrow-transition');
+    const visible = Number.isFinite(bearing);
+    const visibility = visible ? '' : 'hidden';
+    if (pointer.style.visibility !== visibility) pointer.style.visibility = visibility;
+    if (marker._paintedBearingPointer !== pointer || !Number.isFinite(marker._displayBearing) || !visible ||
+        Math.abs(bearing - marker._displayBearing) > 0.25) {
+        pointer.style.transform = `rotate(${(bearing ?? 0) - 90}deg)`;
+        marker._displayBearing = bearing;
+        marker._paintedBearingPointer = pointer;
+    }
 }
 
 function updateMenuBtmColor(color) {
@@ -3480,6 +3518,10 @@ function bindVehiclePopup(marker) {
         },
         popupclose(event) {
             if (openVehicleMarker === marker) {
+                if (vehiclePrediction?.debugGps) {
+                    vehiclePrediction.debugGps.remove();
+                    vehiclePrediction.debugGps = null;
+                }
                 openVehicleMarker = null;
                 restoreFilterState();
                 updateMenuBtmColor();
@@ -8017,7 +8059,9 @@ function applyVehiclePredictionPreference() {
     FluentSettingsMenu.setToggleValue(predictionPreference, enabled);
     if (!map || enabled === Boolean(vehiclePrediction)) return;
     if (enabled) {
+        const debug = new URLSearchParams(location.search);
         vehiclePrediction = {
+            metrics: debug.has('debug') ? { ticks: 0, showRaw: debug.has('gps') } : null,
             engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
             animations: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
         };
@@ -8029,7 +8073,14 @@ function applyVehiclePredictionPreference() {
         const record = marker._positionRecord;
         AnimationManager.cancelAnimation(marker.id);
         marker.setLatLng([record.latitude, record.longitude]);
-        if (marker._predictionTarget) delete marker._predictionTarget;
+        delete marker._predictionDisplay;
+        delete marker._predictionState;
+        delete marker._predictionMeasurement;
+        delete marker._predictionBearingAt;
+        delete marker._predictionCalculatedAt;
+        delete marker._predictionLastWrite;
+        delete marker._predictionWriteInterval;
+        updateVehicleBearing(marker);
     }
     if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker);
 }
@@ -8048,7 +8099,8 @@ function resetPredictionGeometry(prediction, revision) {
 function clearVehiclePrediction() {
     if (!vehiclePrediction) return;
     vehiclePrediction.request?.abort();
-    if (vehiclePrediction.frame != null) cancelAnimationFrame(vehiclePrediction.frame);
+    pauseVehiclePredictionAnimation(vehiclePrediction);
+    vehiclePrediction.debugGps?.remove();
     vehiclePrediction = null;
 }
 
@@ -8093,7 +8145,8 @@ function loadPredictionShapes(prediction, needed) {
 }
 
 function observeVehicleForPrediction(prediction, marker, journey, staticJourney, now) {
-    const shape = prediction.shapes.get(journey.shapeId)?.shape;
+    const shapeId = journey.shapeId;
+    const shape = prediction.shapes.get(shapeId)?.shape;
     let route;
     if (shape && staticJourney) {
         route = prediction.routes.get(staticJourney);
@@ -8102,41 +8155,82 @@ function observeVehicleForPrediction(prediction, marker, journey, staticJourney,
             prediction.routes.set(staticJourney, route);
         }
     }
+    const record = marker._positionRecord;
+    const trip = record.vehicle.trip;
+    const instance = JSON.stringify([trip?.tripId, trip?.routeId, trip?.directionId, trip?.startDate, trip?.startTime]);
+    const shapeStatus = shapeId == null ? 'aucun tracé de course' : prediction.shapes.has(shapeId)
+        ? 'tracé indisponible' : prediction.retryAt > Date.now() ? 'nouvelle tentative de chargement en attente' : 'chargement du tracé';
     prediction.engine.update(marker.id, {
-        record: marker._positionRecord, instance: marker._journeyInstance,
-        shape, route, stops: journey.stops, updateTimestamp: journey.updateTimestamp
+        record, instance, shape, shapeStatus, route, stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
     }, now);
 }
 
-function drawPredictedPositions(now) {
-    const prediction = vehiclePrediction;
-    if (!prediction || document.hidden) return;
-    const bounds = map.getBounds().pad(0.1);
-    for (const [id, marker] of markerPool.active) {
-        const target = prediction.engine.at(id, now);
-        if (!target) continue;
-        const previous = marker._predictionTarget;
-        const current = marker.getLatLng();
-        const visible = map.hasLayer(marker) && bounds.contains(current);
-        const remaining = VehiclePrediction.distance({ latitude: current.lat, longitude: current.lng }, target);
-        if (previous && previous.latitude === target.latitude && previous.longitude === target.longitude) continue;
-        if (target.mode !== 'gps' && remaining < (visible ? 0.8 : 5)) continue;
-        marker._predictionTarget = target;
-        const active = prediction.animations.get(id);
-        const origin = active?.progress ?? previous?.progress;
-        const measurementChanged = target.measuredAt !== previous?.measuredAt;
-        const largeCorrection = measurementChanged && prediction.engine.get(id).error > 65;
-        const canAnimate = visible && (active || prediction.animations.size < 64 || marker === openVehicleMarker);
-        if (canAnimate && target.shape && target.shape === previous?.shape && remaining > 1.5 && remaining < 45 && !largeCorrection) {
-            prediction.animations.set(id, {
-                marker, target, origin, progress: origin, start: performance.now(),
-                duration: target.progress < origin || measurementChanged ? 240 : 650
-            });
-        } else {
-            prediction.animations.delete(id);
-            if (remaining > 0) marker.setLatLng([target.latitude, target.longitude]);
+function paintPredictionPose(marker, pose, time, bearing, metrics) {
+    const previous = marker._predictionDisplay;
+    if (!previous || previous.latitude !== pose.latitude || previous.longitude !== pose.longitude) {
+        const current = previous ?? marker.getLatLng();
+        if ((current.latitude ?? current.lat) !== pose.latitude || (current.longitude ?? current.lng) !== pose.longitude) {
+            marker.setLatLng([pose.latitude, pose.longitude]);
+            if (metrics) {
+                const last = marker._predictionLastWrite;
+                const interval = last == null ? 0 : time - last;
+                if (interval > 0) marker._predictionWriteInterval = interval > 250 ? null
+                    : (marker._predictionWriteInterval ?? interval) * 0.78 + interval * 0.22;
+                marker._predictionLastWrite = time;
+            }
         }
     }
+    marker._predictionDisplay = pose;
+    const wanted = bearing ?? marker._bearing ?? marker._displayBearing;
+    const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._displayBearing, wanted,
+        Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
+    marker._predictionBearingAt = time;
+    updateVehicleBearing(marker, heading);
+}
+
+function drawPredictedPositions(now, clock = true) {
+    const prediction = vehiclePrediction;
+    if (!prediction || document.hidden) return;
+    const time = performance.now();
+    const { metrics } = prediction;
+    if (metrics && clock) {
+        const gap = time - (metrics.lastTick ?? time);
+        if (gap > 0 && gap < 1750) metrics.tickInterval = (metrics.tickInterval ?? gap) * 0.8 + gap * 0.2;
+        metrics.lastTick = time;
+        metrics.ticks++;
+    }
+    const bounds = map.getBounds().pad(0.12);
+    for (const [id, marker] of markerPool.active) {
+        const state = prediction.engine.get(id);
+        if (!state || (!clock && !state.dirty && marker._predictionDisplay)) continue;
+        state.dirty = false;
+        const sample = prediction.engine.forecast(id, now);
+        if (metrics) marker._predictionCalculatedAt = time;
+        const { current } = sample;
+        const currentPosition = marker.getLatLng();
+        const visible = map.hasLayer(marker) && bounds.contains(currentPosition);
+        const previous = prediction.animations.get(id)?.plan;
+        const pose = marker._predictionDisplay ?? { latitude: currentPosition.lat, longitude: currentPosition.lng };
+        const changedMeasurement = marker._predictionMeasurement !== current.measuredAt;
+        const rapid = prediction.resuming || (marker._predictionState && marker._predictionState !== state) ||
+            (changedMeasurement && state.error > 65 && VehiclePrediction.distance(pose, current) > 25);
+        marker._predictionState = state;
+        marker._predictionMeasurement = current.measuredAt;
+        if (!visible) {
+            prediction.animations.delete(id);
+            if (current.mode === 'gps' || VehiclePrediction.distance(pose, current) >= 3) {
+                paintPredictionPose(marker, current, time, null, metrics);
+            }
+            continue;
+        }
+        const plan = VehiclePrediction.planMotion(sample, pose, previous, time, rapid);
+        const frame = VehiclePrediction.motionAt(plan, time);
+        const bearing = frame.shape && current.speed > 0.2 ? VehiclePrediction.bearingAt(frame.shape, frame.progress) : null;
+        paintPredictionPose(marker, frame, time, bearing, metrics);
+        if (frame.active) prediction.animations.set(id, { marker, plan });
+        else prediction.animations.delete(id);
+    }
+    prediction.resuming = false;
     if (prediction.animations.size && prediction.frame == null) {
         prediction.frame = requestAnimationFrame(time => animatePredictedPositions(prediction, time));
     }
@@ -8145,8 +8239,11 @@ function drawPredictedPositions(now) {
 function pauseVehiclePredictionAnimation(prediction) {
     if (prediction.frame != null) cancelAnimationFrame(prediction.frame);
     prediction.frame = null;
-    for (const { marker } of prediction.animations.values()) delete marker._predictionTarget;
     prediction.animations.clear();
+    prediction.resuming = true;
+    if (prediction.metrics) {
+        prediction.metrics.tickInterval = prediction.metrics.lastTick = null;
+    }
 }
 
 function animatePredictedPositions(prediction, time) {
@@ -8155,18 +8252,78 @@ function animatePredictedPositions(prediction, time) {
         pauseVehiclePredictionAnimation(prediction);
         return;
     }
-    if (time - (prediction.lastFrame ?? -Infinity) >= 30) {
+    const step = prediction.animations.size > 160 ? 31 : 15;
+    if (time - (prediction.lastFrame ?? -Infinity) >= step) {
         prediction.lastFrame = time;
-        for (const [id, animation] of prediction.animations) {
-            const { marker, target, origin, start, duration } = animation;
-            const fraction = Math.max(0, Math.min(1, (time - start) / duration));
-            animation.progress = origin + (target.progress - origin) * fraction;
-            const point = fraction === 1 ? target : VehiclePrediction.pointAt(target.shape, animation.progress);
-            marker.setLatLng([point.latitude, point.longitude]);
-            if (fraction === 1) prediction.animations.delete(id);
+        for (const [id, { marker, plan }] of prediction.animations) {
+            if (!map.hasLayer(marker)) {
+                prediction.animations.delete(id);
+                continue;
+            }
+            const frame = VehiclePrediction.motionAt(plan, time);
+            const bearing = frame.shape && plan.current.speed > 0.2 ? VehiclePrediction.bearingAt(frame.shape, frame.progress) : null;
+            paintPredictionPose(marker, frame, time, bearing, prediction.metrics);
+            if (!frame.active) prediction.animations.delete(id);
         }
     }
     if (prediction.animations.size) prediction.frame = requestAnimationFrame(next => animatePredictedPositions(prediction, next));
+}
+
+function vehiclePredictionDetails(marker, now = Date.now() / 1000) {
+    const prediction = vehiclePrediction;
+    const state = prediction?.engine.get(marker.id);
+    const result = state?.result;
+    const expected = prediction?.engine.inspect(marker.id, now);
+    const raw = marker._positionRecord;
+    const latLng = marker.getLatLng();
+    const display = { latitude: latLng.lat, longitude: latLng.lng };
+    const time = performance.now();
+    const graphicInterval = time - (marker._predictionLastWrite ?? -Infinity) < 300 ? marker._predictionWriteInterval : null;
+    const tickInterval = time - (prediction?.metrics?.lastTick ?? -Infinity) < 1750 ? prediction?.metrics?.tickInterval : null;
+    return {
+        enabled: Boolean(prediction), raw, measuredAt: raw?.measuredAt,
+        age: raw?.measuredAt != null ? now - raw.measuredAt : null,
+        projected: state?.match && state.context.shape ? VehiclePrediction.pointAt(state.context.shape, state.match.progress) : null,
+        result, display, gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed), speed: result?.speed, confidence: result?.confidence,
+        gpsDistance: result && raw ? VehiclePrediction.distance(raw, result) : null,
+        graphicDistance: expected ? VehiclePrediction.distance(display, expected) : null,
+        calculationHz: tickInterval ? 1000 / tickInterval : 0,
+        graphicHz: graphicInterval ? 1000 / graphicInterval : 0,
+        sinceCalculation: marker._predictionCalculatedAt == null ? null : (time - marker._predictionCalculatedAt) / 1000,
+        animating: prediction?.animations.has(marker.id) ?? false, error: state?.error,
+        method: result?.method ?? 'GPS', reason: result?.reason || (prediction && !result ? 'en attente du premier calcul' : '')
+    };
+}
+
+function paintPredictionDebug(marker, now) {
+    const prediction = vehiclePrediction;
+    const node = marker.getPopup()?._contentNode?.querySelector('.vehicle-prediction-debug');
+    if (!node) return;
+    node.hidden = !prediction?.metrics;
+    if (node.hidden) return;
+    const detail = vehiclePredictionDetails(marker, now);
+    const coords = point => point ? `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}` : '—';
+    const fixed = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+    node.textContent = [
+        `${detail.method} · ${detail.result?.mode ?? 'attente'}${detail.reason ? ' · ' + detail.reason : ''}`,
+        `GPS ${coords(detail.raw)} · t=${detail.measuredAt ?? '—'} · ${fixed(detail.age)} s`,
+        `Projeté ${coords(detail.projected)}`,
+        `Estimé ${coords(detail.result)} · ${fixed(detail.gpsDistance)} m du GPS`,
+        `Carte ${coords(detail.display)} · ${fixed(detail.graphicDistance)} m de l’estimation à cet instant`,
+        `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · confiance ${fixed(100 * detail.confidence, 0)} %`,
+        `Calcul ${fixed(detail.calculationHz, 2)} Hz · dernier ${fixed(detail.sinceCalculation, 2)} s · carte ${fixed(detail.graphicHz)} Hz`,
+        `Animation ${detail.animating ? 'active' : 'au repos'} · écart au nouveau GPS ${fixed(detail.error)} m`
+    ].join('\n');
+    if (prediction.metrics.showRaw && detail.raw) {
+        const position = [detail.raw.latitude, detail.raw.longitude];
+        if (!prediction.debugGps) {
+            prediction.debugGps = L.circleMarker(position, { radius: 7, color: '#c137d2', fill: false, weight: 3,
+                interactive: false }).addTo(map);
+        } else if (prediction.debugRecord !== detail.raw) {
+            prediction.debugGps.setLatLng(position);
+        }
+        prediction.debugRecord = detail.raw;
+    }
 }
 
 function paintVehiclePredictionNotice(marker, now = Date.now() / 1000) {
@@ -8182,16 +8339,10 @@ function paintVehiclePredictionNotice(marker, now = Date.now() / 1000) {
         label = t(key);
         label += ' · ' + (time != null && time <= now
             ? t('vehicle_position_age', { seconds: Math.floor(now - time) }) : t('vehicle_position_unknown_age'));
-        if (estimate && new URLSearchParams(location.search).has('debug')) {
-            const speed = state.sample?.reportedSpeed;
-            label += ` · ${Math.round(estimate.confidence * 100)}% · ${estimate.speed.toFixed(1)} m/s · ${Math.round(estimate.displacement)} m`;
-            if (speed != null) label += ` · GPS ${speed.toFixed(1)} m/s`;
-            if (Number.isFinite(estimate.progress)) label += ` · ${Math.round(estimate.progress)} m GTFS`;
-            if (state.error !== null) label += ` · Δ ${Math.round(state.error)} m`;
-        }
     }
     node.hidden = !label;
     if (node.textContent !== label) node.textContent = label;
+    paintPredictionDebug(marker, now);
 }
 
 // Use the feed coordinates for proximity reports, statistics and navigation.
@@ -8234,9 +8385,8 @@ function tickTransportClock() {
         updateTripExpiry(now);
         scheduleTransportRender();
         refreshVisiblePassages();
-    } else if (vehiclePrediction) {
-        drawPredictedPositions(now);
     }
+    if (vehiclePrediction) drawPredictedPositions(now);
     if (openVehicleMarker) updateVehiclePopupTimes(openVehicleMarker, now);
     updateVisibleDepartureTimes(now);
 }
@@ -9018,6 +9168,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                     </div>
                 </ul>
                 <small class="vehicle-position-notice" hidden></small>
+                <pre class="vehicle-prediction-debug" hidden></pre>
             </div>
     `;
 
@@ -9101,7 +9252,7 @@ function renderVehiclePositions() {
         };
 
         if (iconChanged) marker.setIcon(createVehicleIcon(backgroundColor, marker));
-        updateVehicleBearing(marker);
+        if (!prediction || iconChanged) updateVehicleBearing(marker);
         if (prediction) {
             if (journey.shapeId) neededShapes.add(journey.shapeId);
             observeVehicleForPrediction(prediction, marker, journey, cached?.data, now);
@@ -9130,7 +9281,7 @@ function renderVehiclePositions() {
     }
     if (prediction) {
         loadPredictionShapes(prediction, neededShapes);
-        drawPredictedPositions(now);
+        drawPredictedPositions(now, false);
         if (openVehicleMarker) paintVehiclePredictionNotice(openVehicleMarker, now);
     }
     if (!activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {

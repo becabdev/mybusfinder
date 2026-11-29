@@ -247,6 +247,7 @@ function gtfsBuild($zipPath, $path) {
         if (is_file($path . '/shapes.txt')) unlink($path . '/shapes.txt');
         error_log('Tracés GTFS indisponibles : ' . $error->getMessage());
     }
+    gtfsWrite($path . '/shape-index-ready', '1');
 }
 
 function gtfsRoute($path, $routeId) {
@@ -347,7 +348,13 @@ function gtfsRefresh($cache, $feed, $url) {
     $next = $cache . '/feed-next';
     $previous = $cache . '/feed-previous';
     if (!is_dir($feed) && is_dir($previous)) rename($previous, $feed);
-    if (is_file($feed . '/core.json') && time() - filemtime($feed . '/core.json') < 4 * 86400) return;
+    if (is_file($feed . '/core.json') && time() - filemtime($feed . '/core.json') < 4 * 86400) {
+        if (is_file($feed . '/shape-index-ready')) return;
+        if (glob($feed . '/shape-*.json')) {
+            gtfsWrite($feed . '/shape-index-ready', '1');
+            return;
+        }
+    }
     if (is_file($attempt) && time() - filemtime($attempt) < 300) {
         if (is_file($feed . '/core.json')) return;
         throw new RuntimeException('Actualisation GTFS momentanément indisponible');

@@ -1793,6 +1793,13 @@
     margin: 4px 0 8px;
 }
 
+.vehicle-prediction-debug {
+    margin: 4px 0 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 11px;
+}
+
 .stops-header {
     margin: 0;
     font-size: 18px;
