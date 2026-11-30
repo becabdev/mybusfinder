@@ -3225,8 +3225,6 @@ button.bs-departure-pill {
     cursor: pointer;
 }
 .bs-departure-toggle {
-    flex: 0 0 25px;
-    min-height: 25px;
     display: grid;
     place-items: center;
     align-self: flex-start;
