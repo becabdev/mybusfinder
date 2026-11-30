@@ -158,6 +158,9 @@ const server = createServer((req, res) => {
     if (pathname.endsWith('defaultzoom.txt')) {
         return respond([200, Buffer.from('[43.55, 7.02], 14'), 'text/plain']);
     }
+    if (!useBaseline && pathname === '/app/network-plugin-source.js' && !url.searchParams.has('v')) {
+        return respond([200, Buffer.from('const { safeId, cleanText } = PluginGTFS;'), 'application/javascript']);
+    }
     const original = useBaseline && baseline && path.join(baseline, file);
     const target = original && fs.existsSync(original) ? original : path.join(root, file);
     fs.readFile(target, (error, data) => {
@@ -330,6 +333,7 @@ async function run() {
         const offset = requestLog.length;
         const app = await tab('', false);
         const { evaluate, expect } = app;
+        await expect("typeof window.PluginTransit?.create === 'function' && typeof window.PluginGTFS === 'undefined'");
         const key = (id, raw) => JSON.stringify(MultiNetwork.key(id, raw));
         await expect('markerPool.active.size === ' + fleetSize * 2);
         assert.equal(requestLog.slice(offset).some(req => req.pathname.includes('reseauastuce') && req.pathname.includes('/proxy_')), false);

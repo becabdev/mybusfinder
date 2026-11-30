@@ -3,6 +3,8 @@
 
     const { FEEDS, feedFor, publicFetch, safeId, cleanText } = NetworkPlugins;
     const kinds = { vehpos: 'vehicle', tripupdate: 'tripUpdate', servicealerts: 'alert' };
+    const scriptURL = scope.document?.currentScript?.src;
+    const workerURL = 'network-plugin-worker.js' + (scriptURL ? new URL(scriptURL).search : '');
 
     function toPluginId(value, prefix) {
         if (!value) return '';
@@ -65,7 +67,7 @@
         function query(action, input = {}, requestSignal) {
             if (signal.aborted || requestSignal?.aborted) return Promise.reject(abortError());
             if (!worker) {
-                worker = new Worker('network-plugin-worker.js');
+                worker = new Worker(workerURL);
                 worker.onmessage = ({ data: event }) => {
                     const op = operations.get(event.id);
                     if (!op) return;

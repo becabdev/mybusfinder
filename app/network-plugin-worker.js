@@ -1,6 +1,8 @@
 'use strict';
 
-importScripts('network-plugins.js', 'network-plugin-gtfs.js', 'transit.js');
+// Keep the worker and the page on the same revision of the GTFS runtime.
+const version = self.location.search;
+importScripts('network-plugins.js' + version, 'network-plugin-gtfs.js' + version, 'transit.js' + version);
 
 let plugin;
 let data;

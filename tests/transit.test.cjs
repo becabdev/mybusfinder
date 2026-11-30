@@ -312,7 +312,7 @@ test('les flux officiels et combinés conservent la réception et les en-têtes 
     };
     t.mock.method(globalThis, 'fetch', fetcher);
     const runtime = createContext({ AbortController, DOMException, URLSearchParams, Uint8Array, performance, setTimeout, clearTimeout,
-        fetch: fetcher, NetworkPlugins: require('../app/network-plugins.js'), PluginGTFS: require('../app/network-plugin-gtfs.js'),
+        fetch: fetcher, NetworkPlugins: require('../app/network-plugins.js'),
         protobuf: { load: async () => root } });
     runInContext(source('transit.js'), runtime);
     runInContext(source('network-plugin-source.js'), runtime);
