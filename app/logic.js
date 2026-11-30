@@ -27,7 +27,7 @@
             'theme', 'colorbkg', 'isStandardView', 'locateonstart',
             'transparency', 'vibrations', 'soundsux', 'filterlinesonselect',
             'nepasafficheraccueil', 'preferredLanguage', 'darkmap',
-            'favoriteLines', 'improvedVehiclePositions'
+            'favoriteLines', 'improvedVehiclePositions', MultiNetwork.preferencesKey
         ]);
 
         const SYNCED_PREFIXES = [
@@ -60,6 +60,10 @@
             get currentUid() { return currentUid; },
             get isLoggedIn() { return !!currentUid; },
             get initialSettingsPending() { return !!currentUid && !authReady; },
+            saveSetting(key, value) {
+                originalSetItem.call(localStorage, key, value);
+                if (isSyncedKey(key)) scheduleUpload(key, value);
+            },
             get currentUser() {
                 return (window.firebase && firebase.apps.length && firebase.auth().currentUser) || null;
             }
@@ -285,9 +289,8 @@
             if (e.detail.key.startsWith('favoriteSchedules') || e.detail.key.startsWith('favoriteStops')) {
                 _refreshBottomSheetFavorites(true);
             }
-            if (e.detail.key === 'favoriteLines') {
-                // favoriteLines est un Set en mémoire dans logic.js, il faudrait
-                // le recharger depuis localStorage pour qu'il se mette à jour sans reload
+            if (e.detail.key === 'favoriteLines' || e.detail.key.startsWith('favoriteLines_')) {
+                loadFavoriteLines();
                 updateMenu();
             }
         });
@@ -307,18 +310,16 @@
         let runningPlugin;
         let requestedPlugin = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? window.ACTIVE_NETWORK : null;
         let pluginMapWrite;
-        let pluginMapPosition;
-        const pluginPreference = (key, id = window.ACTIVE_NETWORK) => window.PluginAccount.preference(id, key);
         function readNetworkPreference(key, id = window.ACTIVE_NETWORK) {
-            return NetworkPlugins.customId(id) ? pluginPreference(key, id) : localStorage.getItem(key + '_' + id);
+            return NetworkPlugins.customId(id) ? window.PluginAccount.preference(id, key) : localStorage.getItem(key + '_' + id);
         }
         function writeNetworkPreference(key, value, id = window.ACTIVE_NETWORK) {
             if (!NetworkPlugins.customId(id)) {
-                localStorage.setItem(key + '_' + id, value);
+                window.MBF_Auth.saveSetting(key + '_' + id, value);
                 return;
             }
             return window.PluginAccount.savePreference(id, key, value).catch(error => {
-                if (id !== window.ACTIVE_NETWORK) return;
+                if (!map) return;
                 if (key !== 'mapPosition') {
                     loadFavoriteLines();
                     updateMenu();
@@ -328,35 +329,18 @@
             });
         }
         window.PluginAccount = PluginAccounts.create((state, previous) => {
-            const id = window.ACTIVE_NETWORK;
-            const record = window.PluginAccount.find(id);
             window.dispatchEvent(new CustomEvent('mbf-plugins-changed', { detail: { state, previous } }));
-            if (NetworkPlugins.customId(id) && runningPlugin) {
-                if (!record?.enabled) {
-                    transitSource?.dispose();
-                    _stopAllTimers();
-                    void softSwitchNetwork(__networksIndexCache?.default || 'palmbus');
-                } else if (JSON.stringify(record.plugin) !== JSON.stringify(runningPlugin)) {
-                    void softSwitchNetwork(id, true, true);
-                } else if (JSON.stringify(record.preferences) !== JSON.stringify(previous.entries.find(entry => entry.instance === record.instance)?.preferences)) {
-                    loadFavoriteLines();
-                    updateMenu();
-                    _refreshBottomSheetFavorites(true);
-                }
-            }
-            if (!startingNetwork && requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+            if (!map) return;
+            registerMapNetworks();
+            loadFavoriteLines();
+            _refreshBottomSheetFavorites();
+            if (requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
                 const id = requestedPlugin;
                 requestedPlugin = null;
                 void softSwitchNetwork(id);
             }
         });
-        window.PluginAccount.activeSource = id => {
-            if (id === window.ACTIVE_NETWORK && runningPlugin && window.PluginAccount.find(id)?.enabled) {
-                const source = currentTransitSource();
-                if (!source.signal.aborted) return source;
-            }
-            return null;
-        };
+        window.PluginAccount.activeSource = id => networkManager?.entries.get(id)?.source ?? null;
         let pluginAuthReady;
         const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
         window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
@@ -1050,6 +1034,9 @@
             FluentSettingsMenu.createSection("myacc", myacc);
             FluentSettingsMenu.createSection("general", general);
             FluentSettingsMenu.createSection("about", about);
+            FluentSettingsMenu.addSubmenu("general", "networkVisibility", {
+                icon: "🗺️", label: networkText('myNetworks'), onclick: openNetworkSwitcher
+            });
             FluentSettingsMenu.addSubmenu("general", "customNetworks", {
                 icon: "🚌", label: "Mes réseaux personnalisés", description: "Network Studio et fichiers .mbf",
                 onclick: () => NetworkStudio.open()
@@ -1406,6 +1393,14 @@ function getSetvar() {
         };
         return Promise.resolve(globalSettings);
     }
+    const catalogSettings = __networksIndexCache?.groups.flatMap(group => group.networks)
+        .find(network => network.id === window.ACTIVE_NETWORK)?.settings;
+    if (catalogSettings) {
+        globalSettings = { colorbkg: catalogSettings.theme?.maincolor, view: catalogSettings.map?.defaultzoom,
+            nomdureseau: catalogSettings.networkname, boutique: catalogSettings.linkboutique || '' };
+        window.boutiqueAvailable = /^https?:\/\//i.test(globalSettings.boutique);
+        return Promise.resolve(globalSettings);
+    }
     if (settingsCache?.until > Date.now()) return Promise.resolve(settingsCache.data);
     if (settingsRequest) return settingsRequest;
     const epoch = networkEpoch;
@@ -1437,16 +1432,6 @@ function getSetvar() {
     }).finally(() => { if (epoch === networkEpoch) settingsRequest = null; });
     return settingsRequest;
 }
-
-const vehicleModels = {};
-
-const vehicleTypes = {
-    'elec': new Set(),
-    'hybrid': new Set(),
-    'gnv': new Set(),
-    'usb': new Set(),
-    'clim': new Set()
-};
 
 let map;
 
@@ -1539,7 +1524,8 @@ async function initMap() {
     const networkId = window.ACTIVE_NETWORK;
     let savedPosition;
     try {
-        const saved = JSON.parse(readNetworkPreference('mapPosition', networkId) || 'null');
+        const globalPosition = !new URLSearchParams(location.search).has('network') && localStorage.getItem('unifiedMapPosition');
+        const saved = JSON.parse(globalPosition || readNetworkPreference('mapPosition', networkId) || 'null');
         if (saved?.center?.length === 2 && saved.center.every(Number.isFinite) &&
             Math.abs(saved.center[0]) <= 90 && Math.abs(saved.center[1]) <= 180 && Number.isFinite(saved.zoom)) savedPosition = saved;
     } catch (error) {
@@ -1552,7 +1538,7 @@ async function initMap() {
             zoomSnap: 0,
             zoomDelta: 0.25,
             zoomAnimation: true,
-            minZoom: runningPlugin && !data.view && !savedPosition ? 2 : 6,
+            minZoom: 2,
             maxZoom: 19
         }).setView(
             savedPosition?.center ?? (runningPlugin && !data.view ? [0, 0] : defaultCoords),
@@ -1560,24 +1546,6 @@ async function initMap() {
         );
     } 
 
-    const activeMap = window.mapInstance;
-    activeMap.on('moveend', () => {
-        const center = activeMap.getCenter();
-        const zoom = activeMap.getZoom();
-        if (!NetworkPlugins.customId(networkId)) {
-            writeNetworkPreference('mapPosition', JSON.stringify({ center: [center.lat, center.lng], zoom }), networkId);
-        } else if (zoom >= 6 && window.PluginAccount.find(networkId)?.enabled) {
-            const position = JSON.stringify({ center: [center.lat, center.wrap().lng], zoom });
-            clearTimeout(pluginMapWrite);
-            pluginMapPosition = position;
-            pluginMapWrite = setTimeout(() => {
-                pluginMapPosition = null;
-                void writeNetworkPreference('mapPosition', position, networkId);
-            }, 1400);
-        }
-    });
-
-    
     L.popup({
         closeButton: false
     });
@@ -1943,16 +1911,20 @@ let stopIds = [];
 let stopNameMap = Object.create(null);
 let selectedLine = null;
 let geoJsonLines = [];
-let routeRenderer;
 const routeBoundsById = new Map();
-let transitFeed = null;
-let transitSource;
-let transitCore;
-let staticJourneys = new Map();
+const transitCore = { routes: Object.create(null), stops: Object.create(null) };
+const networkKey = MultiNetwork.key;
+const splitNetworkKey = MultiNetwork.split;
+let networkManager;
+let visibleNetworkIds = new Set();
+const networkName = id => networkManager?.entries.get(id)?.name || id || '';
+const networkOf = value => splitNetworkKey(value)[0];
+const rawId = value => splitNetworkKey(value)[1];
+let explicitNetwork;
 
-function currentTransitSource() {
-    if (!transitSource) transitSource = Transit.createSource(window.ACTIVE_NETWORK, runningPlugin);
-    return transitSource;
+function networkAsset(id, path) {
+    return /^(https?:)?\/\//i.test(path) || path.startsWith('networks/')
+        ? path : 'networks/' + encodeURIComponent(id) + '/' + path.replace(/^\.?\//, '');
 }
 
 function escapeTransitHtml(value) {
@@ -2042,9 +2014,15 @@ function showUpdatePopupPourHoraires() {
 
 function showUpdatePopupLocalBus(link) {
     const popup = document.getElementById('update-popup');
+    document.getElementById('network-directory').hidden = true;
+    document.getElementById('network-directory-back').hidden = true;
+    directoryUrl = null;
+    networkManager?.pin('webview', null);
+    refreshAlertDemand();
     const boutonFermer = document.getElementById('close-popup');
     boutonFermer.style.display = 'none';
     const iframe = document.getElementById('webview-frame');
+    iframe.hidden = false;
     const currentLang = i18n.currentLang;
     const hasParams = link.includes('?');
     const langParam = `lang=${currentLang}`;
@@ -2077,11 +2055,25 @@ function showUpdatePopup(link) {
     const iframe = document.getElementById('webview-frame');
     const url = new URL(link, location.href);
     url.searchParams.set('lang', i18n.currentLang);
-    if (url.origin === location.origin) url.searchParams.set('network', window.ACTIVE_NETWORK);
+    const contextual = url.origin === location.origin && /\/(schedule|alerts)\.html$/.test(url.pathname);
+    const back = document.getElementById('network-directory-back');
+    back.hidden = !contextual;
+    back.onclick = contextual ? () => openNetworkDirectory(new URL(url.pathname, location.href)) : null;
+    if (contextual && !url.searchParams.has('network')) return openNetworkDirectory(url);
+    if (contextual) {
+        const id = url.searchParams.get('network');
+        if (!requireEnabledNetwork(id)) return;
+        networkManager.pin('webview', id);
+    } else if (url.origin === location.origin && !url.searchParams.has('network')) {
+        url.searchParams.set('network', window.ACTIVE_NETWORK);
+    }
+    directoryUrl = null;
+    refreshAlertDemand();
+    document.getElementById('network-directory').hidden = true;
+    iframe.hidden = false;
     popup.classList.remove('closepop');
     document.querySelector('.popup-content').style.position = 'relative';
     iframe.src = url.href;
-        
     popup.classList.add('is-open');
     if (selectedLine) {
         resetMapView();            
@@ -2170,7 +2162,10 @@ function focusOnVehicle(vehicleId) {
         
         
         try {
-            if (!map.hasLayer(marker)) resetMapView();
+            if (!map.hasLayer(marker)) {
+                resetMapView();
+                map.addLayer(marker);
+            }
             smoothFlyTo(marker.getLatLng(), Math.max(mapInstance.getZoom(), 15));
             marker.openPopup();
 
@@ -2232,18 +2227,6 @@ function focusOnVehicle(vehicleId) {
     }
 }
 
-window.addEventListener('message', function(event) {
-    try {        
-        if (event.data && event.data.type === 'vehicleSelected') {
-            const vehicleId = event.data.vehicleId;
-            closeUpdatePopup();
-            focusOnVehicle(vehicleId);
-        }
-    } catch (error) {
-        console.error('Error ', error);
-    }
-});
-
 function closeUpdatePopup() {
     const popup = document.getElementById('update-popup');
     const popup1 = document.getElementById('time-popup');
@@ -2251,7 +2234,14 @@ function closeUpdatePopup() {
     hideLanguageSwitcher();
 
     iframe.removeAttribute('src');
+    iframe.hidden = false;
+    document.getElementById('network-directory').hidden = true;
+    directoryUrl = null;
+    refreshAlertDemand();
+    document.getElementById('network-directory-back').hidden = true;
+    networkManager?.pin('webview', null);
     if (!navWindow || navWindow.closed) {
+        networkManager?.pin('navigation', null);
         clearInterval(navIntervalId);
         navIntervalId = null;
         navVehicleId = null;
@@ -3107,24 +3097,6 @@ function updateLoadingProgress(percentage) {
     }
 }
 
-async function loadGTFSDataOptimized() {
-    const epoch = networkEpoch;
-    const core = await currentTransitSource().core();
-    if (epoch !== networkEpoch) return;
-    transitCore = core;
-    for (const [routeId, route] of Object.entries(core.routes)) {
-        lineColors[routeId] = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#FFFFFF';
-        lineName[routeId] = route.s || route.l || routeId;
-    }
-    for (const [stopId, stop] of Object.entries(core.stops)) {
-        stopIds.push(stopId);
-        stopNameMap[stopId] = stop.n || stopId;
-    }
-    updateLoadingProgress(100);
-    apparaitrelelogo();
-    return { lineColors, lineName, stopIds, stopNameMap };
-}
-
 async function getServerCacheInfo() {
     try {
         const response = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=info'));
@@ -3142,29 +3114,6 @@ async function getServerCacheInfo() {
     } catch (error) {
         console.warn('Impossible de récupérer les infos cache:', error);
         return null;
-    }
-}
-
-async function initializeGTFS() {
-    try {
-        Object.keys(lineColors).forEach(key => delete lineColors[key]);
-        Object.keys(lineName).forEach(key => delete lineName[key]);
-        stopIds.length = 0;
-        Object.keys(stopNameMap).forEach(key => delete stopNameMap[key]);
-        
-        const startTime = performance.now();
-        const data = await loadGTFSDataOptimized();
-        const loadTime = ((performance.now() - startTime) / 1000).toFixed(2);
-        
-        console.log(`GTFS chargé en ${loadTime}s`);
-        
-        if (!runningPlugin && window.location.search.includes('debug')) void getServerCacheInfo();
-        
-        return data;
-        
-    } catch (error) {
-        console.error('Erreur lors de l\'initialisation GTFS', error);
-        throw error;
     }
 }
 
@@ -3246,8 +3195,8 @@ async function clearGTFSCache() {
 
         window.addEventListener('message', function(event) {
     if (event.origin === location.origin && event.source === document.getElementById('webview-frame')?.contentWindow &&
-        event.data?.type === 'vehicleSelected' && event.data.network === window.ACTIVE_NETWORK) {
-        const vehicleId = event.data.vehicleId;
+        event.data?.type === 'vehicleSelected' && networkManager?.entries.get(event.data.network)?.live) {
+        const vehicleId = networkKey(event.data.network, event.data.vehicleId);
         const tripId = event.data.tripId;
         const stopId = event.data.stopId;
         const routeId = event.data.routeId;
@@ -3257,11 +3206,12 @@ async function clearGTFSCache() {
         if (typeof BottomSheet !== 'undefined') BottomSheet.collapse();
 
         const marker = findMarkerByVehicleId(vehicleId);
-        if (marker && (!tripId || marker.vehicleData?.trip?.tripId === tripId)) {
-            closeUpdatePopup();
+        if (marker && (!tripId || rawId(marker.vehicleData?.trip?.tripId) === tripId)) {
+            if (!map.hasLayer(marker)) map.addLayer(marker);
             smoothCenterMarker(marker);
-            
             marker.openPopup();
+            networkManager.pin('vehicle', marker._network);
+            closeUpdatePopup();
             
             const menu = document.getElementById('menu');
             const map = document.getElementById('map');
@@ -3294,8 +3244,9 @@ function findMarkerByVehicleId(vehicleId) {
     if (!vehicleId) return null;
     const direct = markerPool.get(vehicleId);
     if (direct) return direct;
+    const [id, value] = splitNetworkKey(vehicleId);
     const matching = [...markerPool.active.values()].filter(marker =>
-        marker.vehicleData?.vehicle?.id === vehicleId || marker.vehicleData?.vehicle?.label === vehicleId);
+        (!id || marker._network === id) && (marker.vehicleData?.vehicle?.id === value || marker.vehicleData?.vehicle?.label === value));
     return matching.length === 1 ? matching[0] : null;
 }
 
@@ -3537,6 +3488,10 @@ function bindVehiclePopup(marker) {
         move() { marker.minimalPopup?.setLatLng(marker.getLatLng()); },
         popupopen(event) {
             openVehicleMarker = marker;
+            queueMicrotask(() => {
+                if (openVehicleMarker === marker) networkManager?.pin('vehicle', marker._network);
+                refreshAlertDemand();
+            });
             removeMinimalTooltip(marker);
             safeVibrate([50]);
             soundsUX('MBF_VehicleOpen');
@@ -3554,6 +3509,10 @@ function bindVehiclePopup(marker) {
             if (openVehicleMarker === marker) {
                 if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
                 openVehicleMarker = null;
+                queueMicrotask(() => {
+                    if (!openVehicleMarker) networkManager?.pin('vehicle', null);
+                    refreshAlertDemand();
+                });
                 restoreFilterState();
             }
             safeVibrate([50]);
@@ -3683,71 +3642,71 @@ function animateMarker(marker, newPosition) {
 
 let busStopLayers = [];
 let selectedLines = [];
-let busStopsByLine = {}; 
-let allBusLines = []; 
-
-let gtfsInitialized = false;
 
 
-function resetRouteGeometry() {
-    for (const layer of geoJsonLines) map.removeLayer(layer);
-    if (routeRenderer) map.removeLayer(routeRenderer);
-    routeRenderer = null;
-    geoJsonLines = [];
-    routeBoundsById.clear();
+
+function removeRouteGeometry(entry) {
+    if (!entry.geometry) return;
+    const layers = new Set(entry.geometry.layers);
+    geoJsonLines = geoJsonLines.filter(layer => !layers.has(layer));
+    for (const layer of layers) {
+        map.removeLayer(layer);
+        routeBoundsById.delete(layer.feature.properties.route_id);
+    }
+    map.removeLayer(entry.geometry.renderer);
+    entry.geometry = null;
 }
 
-async function loadGeoJsonLines() {
-    const epoch = networkEpoch;
-    const activeMap = map;
-    try {
-        if (runningPlugin?.options.routeShapes === false) return;
-        const { data: geoJsonData } = await currentTransitSource().geometry();
-        if (epoch !== networkEpoch || activeMap !== map) return;
+function routeGeometryColor(feature) {
+    return lineColors[feature.properties.route_id] || '#3388ff';
+}
 
+function loadGeoJsonLines(entry) {
+    if (entry.geometry || entry.geometryRequest || entry.plugin?.options.routeShapes === false ||
+        !entry.source || !entry.live || Date.now() < (entry.geometryRetryAt || 0)) return;
+    const source = entry.source;
+    entry.geometryRequest = source.geometry().then(({ data }) => {
+        if (entry.source !== source || !entry.live) return;
         const renderer = L.canvas();
-        const geometry = L.geoJSON(geoJsonData, {
+        const features = {
+            ...data,
+            features: (data.features || []).map(feature => ({
+                ...feature, properties: feature.properties?.route_id != null ? {
+                    ...feature.properties, route_id: networkKey(entry.id, feature.properties.route_id)
+                } : feature.properties
+            }))
+        };
+        const geometry = L.geoJSON(features, {
             renderer,
             filter: feature => feature.properties?.route_id != null &&
                 ['LineString', 'MultiLineString'].includes(feature.geometry?.type),
-            style: function(feature) {
-                return {
-                    color: lineColors[feature.properties.route_id] || '#3388ff',
-                    weight: 6,
-                    opacity: 0.7,  
-                    lineJoin: 'round',
-                    lineCap: 'round',
-                    className: 'bus-line', 
-                    dashArray: feature.properties.route_type === '3' ? '5, 5' : null
-                };
-            }
+            style: feature => ({
+                color: routeGeometryColor(feature),
+                weight: 6, opacity: 0.7, lineJoin: 'round', lineCap: 'round',
+                className: 'bus-line', dashArray: String(feature.properties.route_type) === '3' ? '5, 5' : null
+            })
         });
-        resetRouteGeometry();
-        routeRenderer = renderer;
-        geoJsonLines = geometry.getLayers();
-        for (const layer of geoJsonLines) {
+        const layers = geometry.getLayers();
+        entry.geometry = { renderer, layers };
+        for (const layer of layers) {
             geometry.removeLayer(layer);
             const id = layer.feature.properties.route_id;
             if (!routeBoundsById.has(id)) routeBoundsById.set(id, L.latLngBounds());
             routeBoundsById.get(id).extend(layer.getBounds());
+            geoJsonLines.push(layer);
         }
         updateLinesDisplay();
-    } catch (error) {
-        if (epoch === networkEpoch && error.name !== 'AbortError') {
-            console.error('Erreur lors du chargement des lignes GeoJSON', error);
-        }
-    }
+    }).catch(error => {
+        if (error.name !== 'AbortError' && entry.source === source) entry.geometryRetryAt = Date.now() + 60000;
+    }).finally(() => {
+        if (entry.source === source) entry.geometryRequest = null;
+    });
 }
 
 const stopClustersById = new Map();
-let clearStopLayers;
 
 function resetStopMarkers() {
-    clearStopLayers?.();
-    clearStopLayers = null;
-    stopClustersById.clear();
-    window._stopMarkersLoaded = false;
-    window._stopClusters = [];
+    for (const entry of networkManager?.entries.values() || []) unmountNetworkStops(entry);
 }
 
 function findStopCluster(ids) {
@@ -3854,50 +3813,77 @@ function createStopViewport(activeMap, clusters) {
     };
 }
 
-async function loadBusStopMarkers() {
-    if (window._stopMarkersLoaded || !map || map !== window.mapInstance) return;
-    const epoch = networkEpoch;
-    const activeMap = map;
-    window._stopMarkersLoaded = true;
-    try {
-        const { stops } = await currentTransitSource().core();
-        if (epoch !== networkEpoch || activeMap !== window.mapInstance) return;
+function unmountNetworkStops(entry) {
+    entry.clearStops?.();
+    entry.clearStops = null;
+    for (const cluster of entry.clusters || []) for (const id of cluster.stopIds) stopClustersById.delete(id);
+    entry.clusters = null;
+}
 
-        const grouped = new Map();
-        for (const [stopId, stop] of Object.entries(stops)) {
-            if (stop.type && stop.type !== '0') continue;
-            const station = stop.parent && Object.hasOwn(stops, stop.parent) ? stops[stop.parent] : null;
-            const lat = Transit.finiteNumber(stop.lat);
-            const lon = Transit.finiteNumber(stop.lon);
-            if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
-            const key = station ? 'station:' + stop.parent : 'stop:' + stopId;
-            if (!grouped.has(key)) grouped.set(key, {
-                name: station?.n || stop.n || stopId, stopIds: [], station,
-                lat: 0, lon: 0, platform: stop.platform
-            });
-            const group = grouped.get(key);
-            group.stopIds.push(stopId);
-            group.lat += lat;
-            group.lon += lon;
-        }
-        const clusters = [...grouped.values()].map((group, order) => {
-            const name = !group.station && group.platform ? group.name + ' · Quai ' + group.platform : group.name;
-            const cluster = { name, searchName: name.toLowerCase(), order, stopIds: group.stopIds,
-                lat: group.lat / group.stopIds.length, lon: group.lon / group.stopIds.length };
-            for (const id of cluster.stopIds) stopClustersById.set(id, cluster);
-            return cluster;
-        });
-        clearStopLayers = createStopViewport(activeMap, clusters);
-        window._stopClusters = clusters;
-        if (locationMarker) void _updateNearestStopWidget(locationMarker.getLatLng(), true);
-    } catch (error) {
-        if (epoch !== networkEpoch) return;
-        console.warn('Arrêts cartographiques indisponibles', error);
-        resetStopMarkers();
+function mountNetworkStatic(entry) {
+    if (!entry.core || entry.mountedCore === entry.core) return;
+    unmountNetworkStatic(entry);
+    entry.mountedCore = entry.core;
+    const { routes, stops } = entry.core;
+    for (const [id, route] of Object.entries(routes)) {
+        const routeId = networkKey(entry.id, id);
+        transitCore.routes[routeId] = route;
+        lineColors[routeId] = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#FFFFFF';
+        lineName[routeId] = route.s || route.l || id;
     }
+    for (const layer of entry.geometry?.layers || []) {
+        const color = routeGeometryColor(layer.feature);
+        if (layer.options.color !== color) layer.setStyle({ color });
+    }
+    const grouped = new Map();
+    for (const [id, stop] of Object.entries(stops)) {
+        const stopId = networkKey(entry.id, id);
+        transitCore.stops[stopId] = stop;
+        stopNameMap[stopId] = stop.n || id;
+        if (stop.type && String(stop.type) !== '0') continue;
+        const station = stop.parent && Object.hasOwn(stops, stop.parent) ? stops[stop.parent] : null;
+        const lat = Transit.finiteNumber(stop.lat), lon = Transit.finiteNumber(stop.lon);
+        if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+        const key = station ? 'station:' + stop.parent : 'stop:' + id;
+        if (!grouped.has(key)) grouped.set(key, {
+            name: station?.n || stop.n || id, stopIds: [], station,
+            lat: 0, lon: 0, platform: stop.platform
+        });
+        const group = grouped.get(key);
+        group.stopIds.push(stopId);
+        group.lat += lat;
+        group.lon += lon;
+    }
+    entry.clusters = [...grouped.values()].map((group, order) => {
+        const name = !group.station && group.platform ? group.name + ' · Quai ' + group.platform : group.name;
+        const cluster = { name, searchName: name.toLowerCase(), order, stopIds: group.stopIds, network: entry.id,
+            lat: group.lat / group.stopIds.length, lon: group.lon / group.stopIds.length };
+        for (const id of cluster.stopIds) stopClustersById.set(id, cluster);
+        return cluster;
+    });
+    entry.clearStops = createStopViewport(map, entry.clusters);
+}
+
+function unmountNetworkStatic(entry) {
+    if (!entry.mountedCore) return;
+    for (const id of Object.keys(entry.mountedCore.routes)) {
+        const value = networkKey(entry.id, id);
+        delete lineColors[value];
+        delete lineName[value];
+        delete transitCore.routes[value];
+    }
+    for (const id of Object.keys(entry.mountedCore.stops)) {
+        const value = networkKey(entry.id, id);
+        delete stopNameMap[value];
+        delete transitCore.stops[value];
+    }
+    entry.mountedCore = null;
+    unmountNetworkStops(entry);
 }
 
 function filterByLine(lineId) {
+    const entry = networkManager?.entries.get(networkOf(lineId));
+    if (entry) loadGeoJsonLines(entry);
     const lineIndex = selectedLines.indexOf(lineId);
 
     if (lineIndex !== -1) {
@@ -3946,10 +3932,15 @@ function zoomToMultipleLines(lineIds) {
 }
 
 function updateLinesDisplay() {
+    if (!map) return;
     const selected = new Set(selectedLines);
+    const filteredNetworks = new Set(selectedLines.map(networkOf));
+    const inContext = marker => marker === openVehicleMarker || selected.has(marker.line) || visibleNetworkIds.has(marker._network);
+    const buffered = map.getBounds().pad(0.25);
+    const dense = map.getZoom() < 12 || markerPool.active.size > 280;
     const activeLinesSet = new Set();
     markerPool.active.forEach((marker) => {
-        if (marker.line) {
+        if (inContext(marker) && marker.line) {
             activeLinesSet.add(marker.line);
         }
     });
@@ -3958,9 +3949,9 @@ function updateLinesDisplay() {
         const routeId = String(layer.feature.properties.route_id);
 
         const hasVehicles = activeLinesSet.has(routeId);
-        const isFilteredIn = !selected.size || selected.has(routeId);
+        const isFilteredIn = !filteredNetworks.has(networkOf(routeId)) || selected.has(routeId);
 
-        if (hasVehicles && isFilteredIn) {
+        if ((selected.has(routeId) || hasVehicles) && isFilteredIn && (!dense || buffered.intersects(layer.getBounds()))) {
             if (!map.hasLayer(layer)) {
                 map.addLayer(layer);
             }
@@ -3975,7 +3966,8 @@ function updateLinesDisplay() {
 
     if (typeof markerPool !== 'undefined' && markerPool.active) {
         markerPool.active.forEach((marker, id) => {
-            const shouldShow = !selected.size || selected.has(marker.line);
+            const shouldShow = inContext(marker) && (!filteredNetworks.has(marker._network) || selected.has(marker.line) || marker === openVehicleMarker) &&
+                (!dense || buffered.contains(marker.getLatLng()) || marker === openVehicleMarker);
             
             if (shouldShow) {
                 if (!map.hasLayer(marker)) {
@@ -3996,22 +3988,7 @@ function updateLinesDisplay() {
 function resetMapView() {
     selectedLines = [];
     selectedLine = null;
-
-    geoJsonLines.forEach(layer => {
-        if (!map.hasLayer(layer)) {
-            map.addLayer(layer);
-        }
-    });
-
-    busStopLayers.forEach(layer => {
-        if (!map.hasLayer(layer)) {
-            map.addLayer(layer);
-        }
-    });
-
-    markerPool.active.forEach(marker => {
-        if (!map.hasLayer(marker)) map.addLayer(marker);
-    });
+    updateLinesDisplay();
 }
 
 let savedFilterState = null;
@@ -4092,11 +4069,11 @@ function closePopup() {
 
 
 
-async function loadVehicleModels() {
-    if (runningPlugin) return;
-    const epoch = networkEpoch;
-    const network = window.ACTIVE_NETWORK;
-    const signal = currentTransitSource().signal;
+async function loadVehicleModels(entry) {
+    const network = entry.id;
+    const signal = entry.source.signal;
+    const vehicleModels = entry.models = {};
+    const vehicleTypes = entry.vehicleTypes = Object.fromEntries(['elec', 'hybrid', 'gnv', 'usb', 'clim'].map(type => [type, new Set()]));
     const key = 'vehicleData_' + network;
     try {
         const cached = await CacheManager.get(key);
@@ -4104,10 +4081,10 @@ async function loadVehicleModels() {
         if (cached) {
             Object.assign(vehicleModels, cached.models);
             Object.assign(vehicleTypes, cached.types);
-            vehicleModelLookupCache.clear();
-            scheduleTransportRender();
+            entry.modelLookups?.clear();
+            scheduleTransportRender(network);
         }
-        const { data } = await Transit.request(netPath('setvar/vehicules/index.php'), { signal }, 8000);
+        const { data } = await Transit.limitedRequest(networkAsset(network, 'setvar/vehicules/index.php'), { signal }, 8000);
         const files = Array.isArray(data) ? data.filter(file => typeof file === 'string' && /^[a-z0-9_-]+\.txt$/i.test(file)) : [];
         if (cached && files.length === Object.keys(cached.models).length &&
             files.every(file => Object.hasOwn(cached.models, file.slice(0, -4)))) return;
@@ -4116,11 +4093,11 @@ async function loadVehicleModels() {
         for (const vehicles of Object.values(vehicleTypes)) vehicles.clear();
         for (let offset = 0; offset < files.length && !signal.aborted; offset += 8) {
             const batch = files.slice(offset, offset + 8);
-            await Promise.allSettled(batch.map(file => loadVehicleModelFileOptimized(file, signal)));
+            await Promise.allSettled(batch.map(file => loadVehicleModelFileOptimized(entry, file, signal)));
         }
-        if (!signal.aborted && epoch === networkEpoch) {
-            vehicleModelLookupCache.clear();
-            scheduleTransportRender();
+        if (!signal.aborted) {
+            entry.modelLookups?.clear();
+            scheduleTransportRender(network);
             if (files.length === Object.keys(vehicleModels).length) {
                 await CacheManager.set(key, { models: vehicleModels, types: vehicleTypes });
             }
@@ -4130,9 +4107,9 @@ async function loadVehicleModels() {
     }
 }
 
-async function loadVehicleModelFileOptimized(fileName, signal) {
+async function loadVehicleModelFileOptimized(entry, fileName, signal) {
     try {
-        const { data: content } = await Transit.request(netPath(`setvar/vehicules/${fileName}`), { signal, text: true }, 8000);
+        const { data: content } = await Transit.limitedRequest(networkAsset(entry.id, `setvar/vehicules/${fileName}`), { signal, text: true }, 8000);
         if (signal.aborted) return;
         const lines = content.split('\n')
             .map(line => line.trim())
@@ -4156,15 +4133,15 @@ async function loadVehicleModelFileOptimized(fileName, signal) {
         
         const modelKey = fileName.slice(0, -4); // Plus rapide que replace
         
-        vehicleModels[modelKey] = {
+        entry.models[modelKey] = {
             name: modelName,
-            thumbnail: netPath(thumbnailPath),
+            thumbnail: networkAsset(entry.id, thumbnailPath),
             params: params,
             vehicles: new Set(vehicleIds)
         };
         
         // Mise à jour des types de véhicules en une seule passe
-        updateVehicleTypes(vehicleIds, params);
+        updateVehicleTypes(entry.vehicleTypes, vehicleIds, params);
         
     } catch (error) {
         if (!signal.aborted) console.warn(`Modèle de véhicule indisponible ${fileName}`, error);
@@ -4182,7 +4159,7 @@ function parseParamValueFast(paramLine) {
 }
 
 // Mise à jour optimisée des types de véhicules
-function updateVehicleTypes(vehicleIds, params) {
+function updateVehicleTypes(vehicleTypes, vehicleIds, params) {
     if (params.isElectric) {
         vehicleIds.forEach(id => vehicleTypes['elec'].add(id));
     }
@@ -4335,31 +4312,20 @@ const CacheManager = {
     }
 };
 
-const vehicleModelLookupCache = new Map();
-
-function getVehicleModel(parkNumber) {
-    const parkId = String(parkNumber);
-    
-    if (vehicleModelLookupCache.has(parkId)) {
-        return vehicleModelLookupCache.get(parkId);
-    }
-    if (vehicleModelLookupCache.size >= 4096) {
-        vehicleModelLookupCache.delete(vehicleModelLookupCache.keys().next().value);
-    }
-
-    for (const [modelKey, model] of Object.entries(vehicleModels)) {
-        if (model.vehicles.has(parkId)) {
-            vehicleModelLookupCache.set(parkId, model);
-            return model;
-        }
-    }
-    
-    vehicleModelLookupCache.set(parkId, null);
-    return null;
+function getVehicleModel(parkNumber, network) {
+    const entry = networkManager?.entries.get(network);
+    if (!entry?.models) return null;
+    const cache = entry.modelLookups ||= new Map();
+    const id = String(parkNumber);
+    if (cache.has(id)) return cache.get(id);
+    if (cache.size >= 4096) cache.delete(cache.keys().next().value);
+    const model = Object.values(entry.models).find(model => model.vehicles.has(id)) || null;
+    cache.set(id, model);
+    return model;
 }
 
 async function clearVehicleCache() {
-    vehicleModelLookupCache.clear();
+    for (const entry of networkManager?.entries.values() || []) entry.modelLookups?.clear();
     try {
         await CacheManager.clear();
     } catch (error) {
@@ -4373,8 +4339,8 @@ async function clearVehicleCache() {
 // vive le code fait par des humains !
 // mais bon, ça marche, c'est l'essentiel
 
-function getVehicleOptionsBadges(parkNumber) {
-    const model = getVehicleModel(parkNumber);
+function getVehicleOptionsBadges(parkNumber, network) {
+    const model = getVehicleModel(parkNumber, network);
     let badges = '';
     
     if (model) {
@@ -4457,8 +4423,8 @@ function getVehicleOptionsBadges(parkNumber) {
     return badges;
 }
 
-function getVehicleBrandHtml(parkNumber) {
-    const model = getVehicleModel(parkNumber);
+function getVehicleBrandHtml(parkNumber, network) {
+    const model = getVehicleModel(parkNumber, network);
     const defaultImagePath = "src/generic.png";
     
     if (model) {
@@ -4476,8 +4442,8 @@ function getVehicleBrandHtml(parkNumber) {
     return ``;
 }
 
-function getVehicleBrandHtmlLight(parkNumber) {
-    const model = getVehicleModel(parkNumber);
+function getVehicleBrandHtmlLight(parkNumber, network) {
+    const model = getVehicleModel(parkNumber, network);
     const defaultImagePath = "src/generic.png";
     
     if (model) {
@@ -4490,11 +4456,6 @@ function getVehicleBrandHtmlLight(parkNumber) {
     }
 
     return ``;
-}
-
-async function initializeApp() {
-    for (const key of Object.keys(vehicleTypes)) vehicleTypes[key] = new Set();
-    await loadVehicleModels();
 }
 
 let isVibrating = false;
@@ -4848,9 +4809,10 @@ function applyMapView(activeMap = map) {
 async function shareVehicleId(id) {
     if (!id) return;
     const url = new URL(location.pathname, location.origin);
-    url.searchParams.set('network', window.ACTIVE_NETWORK);
-    url.searchParams.set('vehicle', id);
-    const text = t('shareMessage').replace('{{vehicleId}}', id);
+    const [network, vehicle] = splitNetworkKey(id);
+    url.searchParams.set('network', network || window.ACTIVE_NETWORK);
+    url.searchParams.set('vehicle', vehicle);
+    const text = t('shareMessage').replace('{{vehicleId}}', vehicle);
     try {
         if (navigator.share) await navigator.share({ title: 'My Bus Finder', text, url: url.href });
         else if (navigator.clipboard) {
@@ -4864,7 +4826,8 @@ async function shareVehicleId(id) {
 
 function getVehicleFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  return params.get("vehicle");
+  const id = params.get('vehicle');
+  return id ? networkKey(params.get('network') || window.ACTIVE_NETWORK, id) : null;
 }
 
 let requestedVehicleId;
@@ -4872,10 +4835,13 @@ let requestedVehicleId;
 function openRequestedVehicle() {
     if (!requestedVehicleId || !map) return;
     const marker = findMarkerByVehicleId(requestedVehicleId);
-    if (!marker || !map.hasLayer(marker)) return;
+    if (!marker) return;
+    if (!map.hasLayer(marker)) map.addLayer(marker);
     requestedVehicleId = null;
     map.setView(marker.getLatLng(), 17);
     marker.openPopup();
+    updateMapNetworkContext();
+    networkManager?.pin('requestedVehicle', null);
 }
 
 function debounce(func, wait) {
@@ -5051,6 +5017,10 @@ const MenuManager = {
         if (!this.isInitialized && !this.init()) return;
 
         this.busesByLineAndDestination = busesByLineAndDestination;
+        this.needsRefresh = false;
+        this.detachScroll?.();
+        this.sections.clear();
+        this.outOfServiceSection = null;
         this.container.innerHTML = '';
         
         this._createTopBar();
@@ -5060,6 +5030,11 @@ const MenuManager = {
         spacer.style.height = '15px';
         spacer.id = 'menu-spacer';
         this.container.appendChild(spacer);
+        const status = document.createElement('p');
+        status.className = 'menu-network-status';
+        status.setAttribute('role', 'status');
+        this.container.append(status);
+        this._updateContextMessage();
         
         this._insertLinesInBatches(this._getSortedLines(), busesByLineAndDestination);
     },
@@ -5091,6 +5066,7 @@ const MenuManager = {
             this._updateStatistics();
             this._buildBusIndex();
             this._renderOutOfServiceSection();
+            this._groupNetworkLines();
         }
     },
     
@@ -5264,7 +5240,7 @@ const MenuManager = {
                         vehicleLabel,
                         parkNumber: bus.parkNumber,
                         bus,
-                        searchText: `${line} ${destination} ${vehicleLabel}`.toLowerCase()
+                        searchText: normalizedSearch(`${lineName[line] || rawId(line)} ${networkName(networkOf(line))} ${destination} ${vehicleLabel}`)
                     });
                 });
             });
@@ -5317,20 +5293,22 @@ const MenuManager = {
 
     _calculateScore(item, query) {
         let score = 0;
-        
-        if (item.line.toLowerCase() === query) score += 100;
+        const line = normalizedSearch(lineName[item.line] || rawId(item.line));
+        const name = normalizedSearch(networkName(networkOf(item.line)));
+        if (name.includes(query)) score += 20;
+        if (line === query) score += 100;
         if (item.destination.toLowerCase() === query) score += 80;
         if (item.vehicleLabel.toLowerCase() === query) score += 90;
         
-        if (item.line.toLowerCase().startsWith(query)) score += 50;
+        if (line.startsWith(query)) score += 50;
         if (item.destination.toLowerCase().startsWith(query)) score += 40;
         if (item.vehicleLabel.toLowerCase().startsWith(query)) score += 45;
         
-        if (item.line.toLowerCase().includes(query)) score += 30;
+        if (line.includes(query)) score += 30;
         if (item.destination.toLowerCase().includes(query)) score += 25;
         if (item.vehicleLabel.toLowerCase().includes(query)) score += 28;
         
-        if (this._fuzzyMatch(item.line, query)) score += 15;
+        if (this._fuzzyMatch(line, query)) score += 15;
         if (this._fuzzyMatch(item.destination, query)) score += 12;
         if (this._fuzzyMatch(item.vehicleLabel, query)) score += 13;
         
@@ -5346,7 +5324,7 @@ const MenuManager = {
         }
         
         const matchCount = [
-            item.line.toLowerCase().includes(query),
+            line.includes(query),
             item.destination.toLowerCase().includes(query),
             item.vehicleLabel.toLowerCase().includes(query)
         ].filter(Boolean).length;
@@ -5446,7 +5424,7 @@ const MenuManager = {
                 font-weight: 600;
                 font-size: 16px;
             `;
-            lineTitle.textContent = `${t('line')} ${lineName[line] || line}`;
+            lineTitle.textContent = [networkName(networkOf(line)), `${t('line')} ${lineName[line] || rawId(line)}`].join(' · ');
             
             const vehicleCount = document.createElement('div');
             vehicleCount.style.cssText = `
@@ -5648,8 +5626,10 @@ const MenuManager = {
 
     updateData(busesByLineAndDestination) {
         if (!this.isInitialized) return;
-        if (this.lineFrame != null) cancelAnimationFrame(this.lineFrame);
+        const interrupted = this.lineFrame != null;
+        if (interrupted) cancelAnimationFrame(this.lineFrame);
         this.lineFrame = null;
+        this._updateContextMessage();
 
         const newLines = new Set(Object.keys(busesByLineAndDestination));
         const currentLines = new Set(this.sections.keys());
@@ -5676,7 +5656,8 @@ const MenuManager = {
         this.busesByLineAndDestination = busesByLineAndDestination;
         this._updateStatistics();
         this._renderOutOfServiceSection();
-        
+        if (interrupted || newLines.size !== currentLines.size || [...newLines].some(line => !currentLines.has(line))) this._groupNetworkLines();
+
         if (this.cancelBusIndex) return;
         const refreshIndex = () => {
             this.cancelBusIndex = null;
@@ -5692,6 +5673,33 @@ const MenuManager = {
         }
     },
     
+    _updateContextMessage() {
+        const status = this.container.querySelector('.menu-network-status');
+        if (!status) return;
+        status.textContent = contextMessage('vehicles');
+        status.hidden = !status.textContent;
+    },
+
+    _groupNetworkLines() {
+        const target = document.getElementById('menu-main-content-wrapper') || this.container;
+        target.querySelectorAll('.menu-network-heading').forEach(heading => heading.remove());
+        if (visibleNetworkIds.size < 2) return;
+        let last;
+        for (const line of this._getSortedLines()) {
+            const section = this.sections.get(line)?.element;
+            if (!section) continue;
+            const id = networkOf(line);
+            if (id !== last) {
+                const heading = document.createElement('h2');
+                heading.className = 'menu-network-heading';
+                heading.textContent = networkName(id);
+                target.insertBefore(heading, this.outOfServiceSection?.element?.parentElement === target ? this.outOfServiceSection.element : null);
+                last = id;
+            }
+            target.insertBefore(section, this.outOfServiceSection?.element?.parentElement === target ? this.outOfServiceSection.element : null);
+        }
+    },
+
     _createTopBar() {
         const topBar = document.createElement('div');
         topBar.id = 'menu-top-bar';
@@ -5740,7 +5748,7 @@ const MenuManager = {
         const title = document.createElement('div');
         title.className = 'menu-title';
         title.id = 'menu-statistics';
-        title.textContent = t("network");
+        title.textContent = networkText("vehiclesInService");
         title.style.cssText = `font-size: 20px; font-weight: 500;`;
 
         const statsButton = document.createElement('div');
@@ -6013,14 +6021,14 @@ const MenuManager = {
         const id = isGhost ? markerOrId : markerOrId.id;
         const marker = isGhost ? null : markerOrId;
 
-        const vehicleLabel = marker?.vehicleData?.vehicle?.label || marker?.vehicleData?.vehicle?.id || id || 'inconnu';
+        const vehicleLabel = marker?.vehicleData?.vehicle?.label || marker?.vehicleData?.vehicle?.id || rawId(id) || 'inconnu';
         const displayLabel = vehicleLabel.toString()
             .replace('TCAR:Vehicle::', '')
             .replace(':LOC', '')
             .replace(/^(RLA|SUM|TCA)/, '')
             .padStart(3, '0');
 
-        const lastRouteId = marker?.line && marker.line !== 'Inconnu'
+        const lastRouteId = marker?.line && rawId(marker.line) !== 'Inconnu'
             ? marker.line
             : window.vehicleLastRoute?.[id];
         const lastLineName = lastRouteId ? (lineName[lastRouteId] || lastRouteId) : t('unknown_line');
@@ -6061,7 +6069,7 @@ const MenuManager = {
             z-index: 0;
             scale: 1.7;
         `;
-        backgroundContainer.innerHTML = getVehicleBrandHtmlLight(vehicleLabel);
+        backgroundContainer.innerHTML = getVehicleBrandHtmlLight(vehicleLabel, networkOf(id));
 
         const thumbnailImg = backgroundContainer.querySelector('.vehicle-thumbnaill');
         if (thumbnailImg) {
@@ -6137,6 +6145,7 @@ const MenuManager = {
             safeVibrate([50, 300, 50, 30, 50], true);
             soundsUX('MBF_Menu_VehicleSelect');
             if (marker) {
+                if (!map.hasLayer(marker)) map.addLayer(marker);
                 smoothFlyTo(marker.getLatLng(), 15);
                 marker.openPopup();
                 closeMenu();
@@ -6154,6 +6163,7 @@ const MenuManager = {
 
         const outOfServiceIds = Object.keys(window.vehicleServiceEnd || {})
             .filter(id => {
+                if (!visibleNetworkIds.has(networkOf(id))) return false;
                 const v = window.vehicleServiceEnd[id];
                 if (v === null || v === undefined || !Number.isFinite(Number(v))) return false;
                 const ageHours = (Date.now() / 1000 - Number(v)) / 3600;
@@ -6295,7 +6305,7 @@ const MenuManager = {
         const vehicleLabel = bus.vehicleData?.vehicle?.label || 
                             bus.vehicleData?.vehicle?.id || 
                             "Véhicule inconnu";
-        const vehicleBrandHtmlLight = getVehicleBrandHtmlLight(vehicleLabel);
+        const vehicleBrandHtmlLight = getVehicleBrandHtmlLight(vehicleLabel, marker._network);
         
         const backgroundContainer = document.createElement('div');
         backgroundContainer.className = 'background-thumbnail';
@@ -6663,7 +6673,7 @@ const MenuManager = {
         } else {
             const firstStopName = stopNameMap[filteredStops[0].stopId] || filteredStops[0].stopId;
             
-            if (line === 'Inconnu') {
+            if (rawId(line) === 'Inconnu') {
                 nextStopInfo = t("unknownline");
             } else {
                 nextStopInfo = firstStopName;
@@ -6715,14 +6725,14 @@ const MenuManager = {
 
         if (sameNumber) {
             statsElement.innerHTML = `
-                <div>${t("network")}</div>
+                <div>${networkText("vehiclesInService")}</div>
                 <div style="font-size: 12px; opacity: 0.8;">
                     ${totalLines} ${t('lines')} • ${totalVehicles} ${t('vehicles')}
                 </div>
             `;
         } else {
             statsElement.innerHTML = `
-                <div>${t("network")}</div>
+                <div>${networkText("vehiclesInService")}</div>
                 <div style="font-size: 12px; opacity: 0.8;">
                     ${activeLines}/${totalLines} ${t('lines')} • ${totalVehicles} ${t('vehicles')}
                 </div>
@@ -6732,6 +6742,9 @@ const MenuManager = {
     
     _getSortedLines() {
         return Object.keys(this.busesByLineAndDestination).sort((a, b) => {
+            const networkOrder = networkName(networkOf(a)).localeCompare(networkName(networkOf(b))) ||
+                String(networkOf(a)).localeCompare(String(networkOf(b)));
+            if (networkOrder) return networkOrder;
             const aIsFavorite = favoriteLines.has(a);
             const bIsFavorite = favoriteLines.has(b);
             
@@ -6761,8 +6774,8 @@ const MenuManager = {
                 return typeValue;
             };
             
-            const valueA = getSortKey(a);
-            const valueB = getSortKey(b);
+            const valueA = getSortKey(lineName[a] || rawId(a));
+            const valueB = getSortKey(lineName[b] || rawId(b));
             
             if (valueA !== valueB) {
                 return valueA - valueB;
@@ -6810,7 +6823,7 @@ const MenuManager = {
                     <path d="M3 3V21H21" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                     <path d="M7 16L11 10L15 13L20 7" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>`;
-            if (titleEl) titleEl.innerHTML = `<div>${t("network")}</div><div style="font-size:12px;opacity:.8;">${Object.keys(this.busesByLineAndDestination).length} ${t('lines')} • ${this._countTotalVehicles()} ${t('vehicles')}</div>`;
+            if (titleEl) titleEl.innerHTML = `<div>${networkText("vehiclesInService")}</div><div style="font-size:12px;opacity:.8;">${Object.keys(this.busesByLineAndDestination).length} ${t('lines')} • ${this._countTotalVehicles()} ${t('vehicles')}</div>`;
             const topBar = document.getElementById('menu-top-bar');
             if (topBar) {
                 topBar.classList.remove('topbar-anim-expand', 'topbar-anim-shrink');
@@ -6936,7 +6949,8 @@ const MenuManager = {
         let usbCount = 0, acCount = 0;
         markerPool.active.forEach((marker) => {
             const id = String(marker.vehicleData?.vehicle?.label || marker.vehicleData?.vehicle?.id || '');
-            if (!id) return;
+            const vehicleTypes = networkManager.entries.get(marker._network)?.vehicleTypes;
+            if (!id || !vehicleTypes) return;
             if (vehicleTypes['elec']?.has(id)) elecCount++;
             if (vehicleTypes['hybrid']?.has(id)) hybridCount++;
             if (vehicleTypes['gnv']?.has(id)) gnvCount++;
@@ -7556,6 +7570,7 @@ function updateMenu() {
     const busesByLineAndDestination = Object.create(null);
     
     markerPool.active.forEach((marker, id) => {
+        if (!visibleNetworkIds.has(marker._network)) return;
         const line = marker.line;
         const destination = marker.destination || "Inconnue";
         
@@ -7575,8 +7590,14 @@ function updateMenu() {
         });
     });
     
-    if (!MenuManager.isInitialized) {
-        MenuManager.generateInitialStructure(busesByLineAndDestination);
+    if (!window.isMenuShowed || MenuManager.container?.classList.contains('hidden') || !MenuManager.isInitialized) {
+        if (window.isMenuShowed && document.getElementById('menu').style.display === 'block') {
+            MenuManager.generateInitialStructure(busesByLineAndDestination);
+        } else {
+            MenuManager.busesByLineAndDestination = busesByLineAndDestination;
+            MenuManager._buildBusIndex();
+            MenuManager.needsRefresh = true;
+        }
     } else {
         MenuManager.updateData(busesByLineAndDestination);
     }
@@ -7584,21 +7605,33 @@ function updateMenu() {
 
 
 const favoriteLines = new Set();
+function readFavoriteList(key, id) {
+    try {
+        const legacy = id === 'palmbus' && key !== 'favoriteStops' ? localStorage.getItem(key) : null;
+        const values = JSON.parse(readNetworkPreference(key, id) ?? legacy ?? '[]');
+        return Array.isArray(values) ? values : [];
+    } catch { return []; }
+}
+
+function favoriteNetworkIds() {
+    return networkManager ? [...networkManager.entries.keys()] : [window.ACTIVE_NETWORK];
+}
+
 function loadFavoriteLines() {
     favoriteLines.clear();
-    try {
-        const legacy = window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteLines') : null;
-        const saved = readNetworkPreference('favoriteLines');
-        const values = JSON.parse(saved ?? legacy ?? '[]');
-        if (Array.isArray(values)) {
-            for (const id of values) if (typeof id === 'string') favoriteLines.add(id);
+    for (const id of favoriteNetworkIds()) {
+        for (const line of readFavoriteList('favoriteLines', id)) {
+            if (typeof line === 'string') favoriteLines.add(networkKey(id, line));
         }
-        if (saved === null && legacy !== null) writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
-    } catch (error) {
-        console.warn('Favoris de lignes illisibles', error);
     }
 }
-loadFavoriteLines();
+
+function saveFavoriteLines(line) {
+    const id = networkOf(line);
+    if (!id) return;
+    const favorites = [...favoriteLines].filter(value => networkOf(value) === id).map(rawId);
+    return writeNetworkPreference('favoriteLines', JSON.stringify(favorites), id);
+}
 
 const ANIMATION_CONFIG = {
     DURATION: 400,
@@ -7702,7 +7735,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         if (targetIndex === -1 || currentIndex === -1 || targetIndex === currentIndex) {
             await animateRemoveFavorite(button, lineSection, sections, positions, currentIndex, targetIndex);
             try {
-                if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+                if (epoch === networkEpoch) void saveFavoriteLines(line);
             } catch (error) {
                 console.error('Error saving favorite', error);
             }
@@ -7718,7 +7751,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         }
         
         try {
-            if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+            if (epoch === networkEpoch) void saveFavoriteLines(line);
         } catch (error) {
             console.error('Error saving favorite', error);
         }
@@ -7863,7 +7896,7 @@ function updateFavoriteState(button, line, isFavorite) {
     }
     
     try {
-        void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+        void saveFavoriteLines(line);
     } catch (error) {
         console.error('Error saving favorite', error);
     }
@@ -8148,22 +8181,18 @@ const predictionPreference = 'improvedVehiclePositions';
 let vehiclePrediction;
 
 function isVehiclePredictionEnabled() {
-    return runningPlugin?.options.positionPrediction !== false &&
-        (!runningPlugin || currentTransitSource().available('vehpos')) &&
-        (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
+    return (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
 }
 
 function applyVehiclePredictionPreference() {
     const enabled = isVehiclePredictionEnabled();
-    const unavailable = !!runningPlugin && (runningPlugin.options.positionPrediction === false || !currentTransitSource().available('vehpos'));
-    FluentSettingsMenu.setToggleValue(predictionPreference, enabled, unavailable);
+    FluentSettingsMenu.setToggleValue(predictionPreference, enabled);
     if (!map || enabled === Boolean(vehiclePrediction)) return;
     if (enabled) {
         const debug = new URLSearchParams(location.search);
         vehiclePrediction = {
             metrics: debug.has('debug') ? { ticks: 0, showPositions: debug.has('gps') || debug.has('positions'), traceId: debug.get('trace'), trace: [] } : null,
-            engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
-            rendering: new Set(), revision: transitCore?.revision, retryAt: 0, points: 0
+            engine: VehiclePrediction.createEngine(), rendering: new Set()
         };
     } else {
         clearVehiclePrediction();
@@ -8185,26 +8214,27 @@ function applyVehiclePredictionPreference() {
     if (openVehicleMarker) updateVehiclePopupPrediction(openVehicleMarker);
 }
 
-function resetPredictionGeometry(prediction, revision) {
-    if (prediction.revision === revision) return;
-    prediction.request?.abort();
-    prediction.request = null;
-    prediction.shapes.clear();
-    prediction.routes = new WeakMap();
-    prediction.points = 0;
-    prediction.retryAt = 0;
-    prediction.revision = revision;
+function predictionGeometry(entry) {
+    const revision = entry.core?.revision;
+    if (entry.predictionGeometry?.revision !== revision || !entry.predictionGeometry) {
+        entry.predictionGeometry?.request?.abort();
+        entry.predictionGeometry = { revision, shapes: new Map(), routes: new WeakMap(), points: 0, retryAt: 0 };
+    }
+    return entry.predictionGeometry;
 }
 
 function clearVehiclePrediction() {
     if (!vehiclePrediction) return;
-    vehiclePrediction.request?.abort();
+    for (const entry of networkManager?.entries.values() || []) {
+        entry.predictionGeometry?.request?.abort();
+        entry.predictionGeometry = null;
+    }
     pauseVehiclePredictionAnimation(vehiclePrediction);
     clearPredictionDiagnosticMarkers(vehiclePrediction);
     vehiclePrediction = null;
 }
 
-function loadPredictionShapes(prediction, needed) {
+function loadPredictionShapes(entry, prediction, needed) {
     // Keep geometry in use while making space for the current set of trips.
     for (const [id, entry] of prediction.shapes) {
         if (needed.has(id)) continue;
@@ -8217,12 +8247,11 @@ function loadPredictionShapes(prediction, needed) {
     const controller = new AbortController();
     const revision = prediction.revision;
     prediction.request = controller;
-    const epoch = networkEpoch;
-    currentTransitSource().batch('prediction_shapes', 'shape_id', ids, controller.signal).then(result => {
-        if (vehiclePrediction !== prediction || epoch !== networkEpoch || controller.signal.aborted) return;
+    entry.source.batch('prediction_shapes', 'shape_id', ids, controller.signal).then(result => {
+        if (entry.predictionGeometry !== prediction || controller.signal.aborted) return;
         if (result.revision !== revision) {
             prediction.retryAt = Date.now() + 30000;
-            scheduleTransportRender();
+            scheduleTransportRender(entry.id);
             return;
         }
         for (const id of ids) {
@@ -8232,22 +8261,22 @@ function loadPredictionShapes(prediction, needed) {
             prediction.shapes.set(id, shape ? { shape, points: rows.length } : null);
             if (shape) prediction.points += rows.length;
         }
-        scheduleTransportRender();
+        scheduleTransportRender(entry.id);
     }).catch(error => {
-        if (controller.signal.aborted || vehiclePrediction !== prediction) return;
+        if (controller.signal.aborted || entry.predictionGeometry !== prediction) return;
         prediction.retryAt = Date.now() + 30000;
         console.warn('Tracés de prédiction indisponibles', error);
-        scheduleTransportRender();
+        scheduleTransportRender(entry.id);
     }).finally(() => {
         if (prediction.request === controller) prediction.request = null;
     });
 }
 
-function predictionShapeStatus(prediction, journey, cached, tripId) {
+function predictionShapeStatus(entry, prediction, journey, cached, tripId) {
     const shapeId = journey.shapeId;
-    if (!transitCore && tripId) return staticTransportFailed ? 'GTFS statique indisponible' : 'chargement du GTFS statique';
-    if (transitCore && !transitCore.revision) return 'GTFS statique indisponible';
-    if (tripId && !cached) return journeyRetryAt > Date.now() ? 'horaires indisponibles' : 'chargement des horaires';
+    if (!entry.core && tripId) return entry.errors.has('core') ? 'GTFS statique indisponible' : 'chargement du GTFS statique';
+    if (entry.core && !entry.core.revision) return 'GTFS statique indisponible';
+    if (tripId && !cached) return entry.journeyRetryAt > Date.now() ? 'horaires indisponibles' : 'chargement des horaires';
     if (shapeId == null) return 'aucun tracé de course';
     if (prediction.shapes.has(shapeId)) return prediction.shapes.get(shapeId) ? null : 'tracé indisponible';
     return prediction.retryAt > Date.now() ? 'tracé indisponible' : 'chargement du tracé';
@@ -8266,15 +8295,15 @@ function predictionJourney(prediction, id, record) {
     return { descriptor, instance };
 }
 
-function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, identity, now) {
+function observeVehicleForPrediction(prediction, geometry, core, id, record, journey, staticJourney, shapeStatus, identity, now) {
     const existing = prediction.engine.get(id);
-    let shape = prediction.shapes.get(journey.shapeId)?.shape;
+    let shape = geometry.shapes.get(journey.shapeId)?.shape;
     let route;
     if (shape && staticJourney) {
-        route = prediction.routes.get(staticJourney);
+        route = geometry.routes.get(staticJourney);
         if (!route) {
-            route = VehiclePrediction.locateStops(shape, staticJourney.stops, transitCore.stops);
-            prediction.routes.set(staticJourney, route);
+            route = VehiclePrediction.locateStops(shape, staticJourney.stops, core.stops);
+            geometry.routes.set(staticJourney, route);
         }
     }
     let shapeId = journey.shapeId;
@@ -8284,7 +8313,7 @@ function observeVehicleForPrediction(prediction, id, record, journey, staticJour
     }
     return prediction.engine.update(id, {
         record, instance: identity.instance, trip: identity.descriptor, shape, shapeId, shapeStatus, route,
-        stops: journey.date ? journey.stops : null, stopCoordinates: transitCore?.stops, updateTimestamp: journey.updateTimestamp
+        stops: journey.date ? journey.stops : null, stopCoordinates: core.stops, updateTimestamp: journey.updateTimestamp
     }, now);
 }
 
@@ -8408,7 +8437,7 @@ function clearPredictionDiagnosticMarkers(prediction) {
 function updatePredictionDiagnosticMarkers(prediction, time, now) {
     const metrics = prediction.metrics;
     if (!metrics?.showPositions) return;
-    const marker = metrics.traceId ? markerPool.get(metrics.traceId) : openVehicleMarker;
+    const marker = metrics.traceId ? findMarkerByVehicleId(metrics.traceId) : openVehicleMarker;
     if (!marker || !map.hasLayer(marker)) {
         clearPredictionDiagnosticMarkers(prediction);
         return;
@@ -8440,7 +8469,7 @@ function updatePredictionDiagnosticMarkers(prediction, time, now) {
 function recordVehiclePositionTrace(marker, operation, previous = marker.getLatLng(), source = operation) {
     const prediction = vehiclePrediction;
     const metrics = prediction?.metrics;
-    if (!metrics || (metrics.traceId ? metrics.traceId !== marker.id : openVehicleMarker !== marker)) return;
+    if (!metrics || (metrics.traceId ? metrics.traceId !== marker.id && metrics.traceId !== marker._rawId : openVehicleMarker !== marker)) return;
     const state = prediction.engine.get(marker.id);
     const current = marker.getLatLng();
     const now = Date.now();
@@ -8481,12 +8510,13 @@ function recordVehiclePositionTrace(marker, operation, previous = marker.getLatL
 
 function vehiclePredictionTrace(id) {
     const metrics = vehiclePrediction?.metrics;
-    return metrics ? metrics.trace.filter(entry => entry.id === (id ?? metrics.traceId ?? openVehicleMarker?.id)) : [];
+    const target = id ?? metrics?.traceId ?? openVehicleMarker?.id;
+    return metrics ? metrics.trace.filter(entry => entry.id === target || (!networkOf(target) && rawId(entry.id) === target)) : [];
 }
 
 function vehiclePredictionDetails(vehicle) {
     const prediction = vehiclePrediction;
-    const marker = typeof vehicle === 'string' ? markerPool.get(vehicle) : vehicle;
+    const marker = typeof vehicle === 'string' ? findMarkerByVehicleId(vehicle) : vehicle;
     const id = marker?.id ?? vehicle;
     const state = prediction?.engine.get(id);
     if (!marker) return { enabled: Boolean(prediction), raw: state?.lastReceived };
@@ -8579,7 +8609,7 @@ function showTimeFeelsInfo() {
 
 function updateVehiclePopupPrediction(marker) {
     const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
-    if (badge) badge.hidden = !vehiclePrediction;
+    if (badge) badge.hidden = !vehiclePrediction || networkManager.entries.get(marker._network)?.plugin?.options.positionPrediction === false;
     paintPredictionDebug(marker);
 }
 
@@ -8625,7 +8655,11 @@ function tickTransportClock() {
         refreshVisiblePassages();
     }
     queuePredictionRender('horloge');
-    if (openVehicleMarker) updateVehiclePopupTimes(openVehicleMarker, now);
+    if (directoryUrl?.pathname.endsWith('/alerts.html')) updateNetworkDirectory();
+    if (openVehicleMarker) {
+        updateVehiclePopupTimes(openVehicleMarker, now);
+        updateVehicleAlert(openVehicleMarker, now);
+    }
     updateVisibleDepartureTimes(now);
 }
 
@@ -8655,9 +8689,12 @@ function updateVisibleDepartureTimes(now) {
 }
 
 function updateTripExpiry(now) {
-    const expiries = Transit.liveUpdates(transitFeed, now).map(update => update.timestamp + 90);
-    if (expiries.length && transitFeed.timestamp !== null) expiries.push(transitFeed.timestamp + 90);
-    tripExpiry = expiries.reduce((first, expiry) => Math.min(first, expiry), Infinity);
+    tripExpiry = Infinity;
+    for (const entry of networkManager?.entries.values() || []) {
+        const updates = Transit.liveUpdates(entry.trips, now);
+        for (const update of updates) tripExpiry = Math.min(tripExpiry, update.timestamp + 90);
+        if (updates.length && entry.trips.timestamp !== null) tripExpiry = Math.min(tripExpiry, entry.trips.timestamp + 90);
+    }
 }
 
 const MinimalPopupAnimationManager = {
@@ -8744,7 +8781,7 @@ function createOrUpdateMinimalTooltip(markerId, shouldShow) {
     const textColor = TextColorUtils.getOptimal(color);
     const vehicleLabel = (marker.vehicleData.vehicle.label || marker.vehicleData.vehicle.id || markerId)
         .replace('TCAR:Vehicle::', '').replace(':LOC', '').replace(/^(RLA|SUM|TCA)/, '').padStart(3, '0');
-    const model = getVehicleModel(vehicleLabel);
+    const model = getVehicleModel(vehicleLabel, marker._network);
     const hasThumbnail = Boolean(model?.thumbnail);
     const rotation = ((marker._bearing ?? 0) + 450) % 360;
     const destination = marker.destination || t('unknowndestination');
@@ -8888,7 +8925,7 @@ function getCorrespondencesForStop(stopId, currentLine) {
     const cluster = stopClustersById.get(stopId);
     const platforms = new Set(cluster?.stopIds || [stopId]);
     markerPool.active.forEach(marker => {
-        if (marker.line !== currentLine && marker.line !== 'Inconnu' &&
+        if (marker.line !== currentLine && rawId(marker.line) !== 'Inconnu' &&
             marker._nextStops?.some(stop => platforms.has(stop.stopId))) lines.add(marker.line);
     });
     return [...lines];
@@ -8907,46 +8944,26 @@ window.vehicleServiceEnd = window.vehicleServiceEnd || {};
 
 window.vehicleLastRoute = window.vehicleLastRoute || {};
 
-async function trackVehicleService(ids) {
-    if (runningPlugin) return;
-    if (!ids || ids.length === 0) return;
-    const epoch = networkEpoch;
-    try {
-        const res = await fetch(netPath('proxy-cors/track_vehicule.php'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids })
-        });
-        if (!res.ok) return;
-
-        const json = await res.json();
-        if (epoch !== networkEpoch) return;
-        if (json?.firstSeen) Object.assign(window.vehicleServiceSince, json.firstSeen);
-        if (json?.outOfService) Object.assign(window.vehicleServiceEnd, json.outOfService);
-        if (json?.lastRoute) Object.assign(window.vehicleLastRoute, json.lastRoute);
-    } catch (e) {
-        console.warn('Erreur lecture service véhicules', e);
-    }
-}
-
-async function fetchAllOutOfServiceVehicles() {
-    if (runningPlugin) return;
-    const epoch = networkEpoch;
-    try {
-        const res = await fetch(netPath('proxy-cors/track_vehicule.php'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}) 
-        });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (epoch !== networkEpoch) return;
-        if (json?.firstSeen) Object.assign(window.vehicleServiceSince, json.firstSeen);
-        if (json?.outOfService) Object.assign(window.vehicleServiceEnd, json.outOfService);
-        if (json?.lastRoute) Object.assign(window.vehicleLastRoute, json.lastRoute);
-    } catch (e) {
-        console.warn('Erreur lecture véhicules hors service', e);
-    }
+async function trackVehicleService(entry, ids) {
+    if (entry.plugin || !entry.source || ids?.length === 0 || entry.serviceRequest) return;
+    const source = entry.source;
+    entry.serviceRequest = Transit.limitedRequest(networkAsset(entry.id, 'proxy-cors/track_vehicule.php'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: source.signal,
+        body: JSON.stringify(ids ? { ids } : {})
+    }, 8000).then(({ data }) => {
+        if (entry.source !== source) return;
+        for (const [name, values] of [
+            ['vehicleServiceSince', data?.firstSeen], ['vehicleServiceEnd', data?.outOfService], ['vehicleLastRoute', data?.lastRoute]
+        ]) {
+            for (const [id, value] of Object.entries(values || {})) {
+                window[name][networkKey(entry.id, id)] = name === 'vehicleLastRoute' && value ? networkKey(entry.id, value) : value;
+            }
+        }
+    }).catch(error => {
+        if (error.name !== 'AbortError' && entry.source === source) console.warn('Service véhicules indisponible', entry.id, error);
+    }).finally(() => {
+        if (entry.source === source) entry.serviceRequest = null;
+    });
 }
 
 function formatServiceSince(vehicleId) {
@@ -8973,53 +8990,42 @@ function formatServiceSince(vehicleId) {
     return `${t("inservicesince")} ${dd}/${MM} ${timeText}.`;
 }
 
-let vehicleRequest;
-let positionSnapshot;
-let journeyRequest;
-let journeyRetryAt = 0;
-let staticTransportFailed = false;
 let transportRenderFrame;
+const dirtyVehicleNetworks = new Set();
+let renderAllNetworks = false;
 
-function fetchVehiclePositions() {
-    if (vehicleRequest) return vehicleRequest;
-    const epoch = networkEpoch;
-    const source = currentTransitSource();
-    vehicleRequest = source.realtime('vehpos', true).then(({ message, timing }) => {
-        if (epoch !== networkEpoch) return false;
-        const snapshot = Transit.acceptVehiclePositions(positionSnapshot, message, Date.now() / 1000, timing);
-        if (snapshot !== positionSnapshot) {
-            positionSnapshot = snapshot;
-            scheduleTransportRender();
-            void trackVehicleService([...snapshot.vehicles.values()].map(({ vehicle }) => vehicle.vehicle?.id).filter(Boolean));
-        }
-        void loadCurrentVehicleJourneys();
-        return true;
-    }).catch(error => {
-        if (epoch === networkEpoch) console.warn('Positions indisponibles', error);
-        return false;
-    }).finally(() => {
-        if (epoch === networkEpoch) vehicleRequest = null;
-    });
-    return vehicleRequest;
-}
-
-function scheduleTransportRender() {
+function scheduleTransportRender(id) {
+    if (id) dirtyVehicleNetworks.add(id);
+    else renderAllNetworks = true;
     if (transportRenderFrame != null || !map) return;
-    const epoch = networkEpoch;
     transportRenderFrame = requestAnimationFrame(() => {
         transportRenderFrame = null;
-        if (epoch !== networkEpoch) return;
-        try {
-            renderVehiclePositions();
-        } catch (error) {
-            console.warn('Rendu des véhicules indisponible', error);
+        const ids = renderAllNetworks ? [...networkManager.entries.keys()] : [...dirtyVehicleNetworks];
+        renderAllNetworks = false;
+        dirtyVehicleNetworks.clear();
+        if (localStorage.getItem(predictionPreference) === null && window.MBF_Auth.initialSettingsPending) return;
+        let associationsChanged = false;
+        for (const network of ids) {
+            const entry = networkManager.entries.get(network);
+            if (!entry?.live || !entry.positions) continue;
+            try {
+                associationsChanged = renderVehiclePositions(entry) || associationsChanged;
+            } catch (error) {
+                console.warn('Rendu des véhicules indisponible', network, error);
+            }
         }
+        updateLinesDisplay();
+        queuePredictionRender();
+        updateMenu();
+        updateMinimalPopupsGlobal();
+        openRequestedVehicle();
+        if (associationsChanged) refreshVisiblePassages();
     });
 }
 
-function vehicleTripUpdates(now) {
+function vehicleTripUpdates(feed, now) {
     const updates = new Map();
-    for (const update of Transit.liveUpdates(transitFeed, now)) {
+    for (const update of Transit.liveUpdates(feed, now)) {
         if (!updates.has(update.tripId)) updates.set(update.tripId, []);
         updates.get(update.tripId).push(update);
     }
@@ -9030,25 +9036,25 @@ function templateTripId(id, updates) {
     if (id) return updates.get(id)?.find(update => update.relationship === 'DUPLICATED')?.templateId || id;
 }
 
-async function loadCurrentVehicleJourneys() {
-    if (journeyRequest || !transitCore || !positionSnapshot || Date.now() < journeyRetryAt) return;
-    const epoch = networkEpoch;
-    const revision = transitCore.revision;
-    const source = currentTransitSource();
-    const updates = vehicleTripUpdates(Date.now() / 1000);
+async function loadCurrentVehicleJourneys(entry) {
+    if (entry.journeyRequest || !entry.core || !entry.positions || !entry.source || Date.now() < (entry.journeyRetryAt || 0)) return;
+    const revision = entry.core.revision;
+    const source = entry.source;
+    const staticJourneys = entry.journeys ||= new Map();
+    const updates = vehicleTripUpdates(entry.trips, Date.now() / 1000);
     const ids = new Set();
-    for (const { vehicle } of positionSnapshot.vehicles.values()) {
+    for (const { vehicle } of entry.positions.vehicles.values()) {
         const id = templateTripId(vehicle.trip?.tripId, updates);
         if (id && (!staticJourneys.has(id) || staticJourneys.get(id).until <= Date.now())) ids.add(id);
     }
     const batch = [...ids].slice(0, 250);
     if (!batch.length) return;
-    journeyRequest = source.batch('stop_times_by_trips', 'trip_id', batch).then(result => {
-        if (epoch !== networkEpoch || (revision && revision !== transitCore?.revision)) return;
+    entry.journeyRequest = source.batch('stop_times_by_trips', 'trip_id', batch).then(result => {
+        if (entry.source !== source || (revision && revision !== entry.core?.revision)) return;
         if (result.revision && revision && result.revision !== revision) {
             staticJourneys.clear();
-            journeyRetryAt = Date.now() + 30000;
-            scheduleTransportRender();
+            entry.journeyRetryAt = Date.now() + 30000;
+            scheduleTransportRender(entry.id);
             return;
         }
         const until = Date.now() + 300000;
@@ -9058,17 +9064,17 @@ async function loadCurrentVehicleJourneys() {
             staticJourneys.set(id, { data: data && (previous || data), until });
         }
         for (const id of staticJourneys.keys()) {
-            if (staticJourneys.size <= Math.max(1200, positionSnapshot?.vehicles.size || 0)) break;
+            if (staticJourneys.size <= Math.max(1200, entry.positions?.vehicles.size || 0)) break;
             if (!ids.has(id)) staticJourneys.delete(id);
         }
-        scheduleTransportRender();
+        scheduleTransportRender(entry.id);
     }).catch(error => {
-        if (epoch !== networkEpoch) return;
-        journeyRetryAt = Date.now() + 30000;
+        if (entry.source !== source) return;
+        entry.journeyRetryAt = Date.now() + 30000;
         console.warn('Horaires des véhicules indisponibles', error);
-        scheduleTransportRender();
+        scheduleTransportRender(entry.id);
     }).finally(() => {
-        if (epoch === networkEpoch) journeyRequest = null;
+        if (entry.source === source) entry.journeyRequest = null;
     });
 }
 
@@ -9370,6 +9376,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                 <div class="vehicle-main-content">
                     <div class="vehicle-popup-heading">
                         <div class="vehicle-popup-heading-text">
+                            <p class="vehicle-network-name">${escapeTransitHtml(networkName(networkOf(id)))}</p>
                             <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
                             <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
                         </div>
@@ -9417,6 +9424,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                 </div>
             </div>
 
+            <p class="vehicle-service-alert" hidden></p>
             <div class="stops-section" style="color: ${textColor};">
                 <div class="stops-header" id="popup-header-${escapeTransitHtml(id)}">${stopsHeaderText}</div>
                 <ul>
@@ -9433,26 +9441,26 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
 }
 
 
-function renderVehiclePositions() {
-    if (!positionSnapshot || (localStorage.getItem(predictionPreference) === null && window.MBF_Auth.initialSettingsPending)) return;
+function renderVehiclePositions(entry) {
     const now = Date.now() / 1000;
-    const updates = vehicleTripUpdates(now);
-    const core = transitCore || { stops: {}, timezone: Transit.timezone(null, window.ACTIVE_NETWORK) };
+    const updates = vehicleTripUpdates(entry.trips, now);
+    const core = entry.core || { stops: Object.create(null), timezone: Transit.timezone(null, entry.id) };
     const activeVehicleIds = new Set();
-    const prediction = vehiclePrediction;
+    const prediction = entry.plugin?.options.positionPrediction === false ? null : vehiclePrediction;
+    const geometry = prediction ? predictionGeometry(entry) : null;
     const neededShapes = prediction ? new Set() : null;
     const modelNow = prediction ? predictionTime(prediction) : now;
-    if (prediction) resetPredictionGeometry(prediction, core.revision);
     let awaitingJourneys = false;
     let vehicleAssociationsChanged = false;
-    positionSnapshot.vehicles.forEach((record, id) => {
+    entry.positions.vehicles.forEach((record, vehicleId) => {
+        const id = networkKey(entry.id, vehicleId);
         const { vehicle: position, latitude, longitude, timestamp } = record;
         if (!Transit.isFresh(timestamp, now)) return;
         const vehicle = { ...position, vehicle: { ...position.vehicle }, position: { ...position.position } };
         const tripId = vehicle.trip?.tripId;
         const identity = prediction ? predictionJourney(prediction, id, record) : null;
         const templateId = templateTripId(tripId, updates);
-        const cached = staticJourneys.get(templateId);
+        const cached = entry.journeys?.get(templateId);
         const journey = Transit.vehicleJourney(core, cached?.data, identity?.descriptor ?? vehicle.trip, updates, now,
             { vehicleId: vehicle.vehicle.id || null, positionTime: timestamp });
         if (journey.canceled) return;
@@ -9465,9 +9473,9 @@ function renderVehiclePositions() {
         let initial;
         if (prediction) {
             if (journey.shapeId) neededShapes.add(journey.shapeId);
-            const status = predictionShapeStatus(prediction, journey, cached, templateId);
+            const status = predictionShapeStatus(entry, geometry, journey, cached, templateId);
             if (status === 'chargement des horaires') awaitingJourneys = true;
-            const state = observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, identity, modelNow);
+            const state = observeVehicleForPrediction(prediction, geometry, core, id, record, journey, cached?.data, status, identity, modelNow);
             if (state.context.shape && state.context.shapeId) neededShapes.add(state.context.shapeId);
             if (!state.published) {
                 const displayed = old?.getLatLng();
@@ -9475,28 +9483,34 @@ function renderVehiclePositions() {
                     displayed && { latitude: displayed.lat, longitude: displayed.lng });
             }
         }
-        const vehicleOptionsBadges = getVehicleOptionsBadges(vehicle.vehicle.label || id);
-        const vehicleBrandHtml = getVehicleBrandHtml(vehicle.vehicle.label || id);
-        const line = journey.routeId || vehicle.trip?.routeId || 'Inconnu';
+        const parkNumber = vehicle.vehicle.label || vehicle.vehicle.id || vehicleId;
+        const vehicleOptionsBadges = getVehicleOptionsBadges(parkNumber, entry.id);
+        const vehicleBrandHtml = getVehicleBrandHtml(parkNumber, entry.id);
+        const routeId = journey.routeId || vehicle.trip?.routeId || 'Inconnu';
+        const line = networkKey(entry.id, routeId);
+        lineName[line] ||= routeId;
         const directionId = vehicle.trip?.directionId ?? (journey.directionId === '' ? undefined : journey.directionId);
-        if (vehicle.trip) vehicle.trip = { ...vehicle.trip, routeId: line, directionId: directionId == null ? undefined : Number(directionId) };
+        if (vehicle.trip) vehicle.trip = { ...vehicle.trip, routeId: line, tripId: tripId && networkKey(entry.id, tripId),
+            directionId: directionId == null ? undefined : Number(directionId) };
+        if (vehicle.stopId) vehicle.stopId = networkKey(entry.id, vehicle.stopId);
+        const stops = journey.stops.map(stop => ({ ...stop, stopId: networkKey(entry.id, stop.stopId) }));
         const reportedBearing = Transit.finiteNumber(vehicle.position.bearing);
         const bearing = reportedBearing !== null && reportedBearing >= 0 && reportedBearing < 360 ? reportedBearing : null;
         const lastStopName = journey.destination || 'Destination inconnue';
         const date = journey.date || vehicle.trip?.startDate;
         const startTime = journey.startTime ?? Transit.timeSeconds(vehicle.trip?.startTime);
         const instance = JSON.stringify([tripId, line, directionId, date, startTime]);
-        const matches = journey.stops.filter(stop => stop.stopId === vehicle.stopId);
+        const matches = stops.filter(stop => stop.stopId === vehicle.stopId);
         const observed = vehicle.currentStopSequence ?? (matches.length === 1 ? matches[0].sequence : null);
         const priorSequence = old?._journeyInstance === instance ? old._minimumSequence : null;
         const minimumSequence = Math.max(priorSequence ?? -Infinity, observed ?? -Infinity);
         if (!old || old._journeyInstance !== instance || old._minimumSequence !== minimumSequence) {
             vehicleAssociationsChanged = true;
         }
-        const filteredStops = Transit.vehicleUpcomingStops(journey.stops, vehicle, now, minimumSequence);
+        const filteredStops = Transit.vehicleUpcomingStops(stops, vehicle, now, minimumSequence);
 
-        const backgroundColor = lineColors[line] || runningPlugin?.network.routeColor || runningPlugin?.network.defaultColor || '#000000';
-        const configuredText = runningPlugin && transitCore?.routes[line]?.t;
+        const backgroundColor = lineColors[line] || entry.plugin?.network.routeColor || entry.plugin?.network.defaultColor || '#000000';
+        const configuredText = /^[a-f0-9]{6}$/i.test(core.routes?.[routeId]?.t || '') && core.routes[routeId].t;
         const textColor = configuredText ? '#' + configuredText : TextColorUtils.getOptimal(backgroundColor);
 
         const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
@@ -9517,8 +9531,8 @@ function renderVehiclePositions() {
         }
         const moved = old && marker._positionRecord !== record;
         Object.assign(marker, {
-            line, vehicleData: vehicle, destination: lastStopName, _positionTimestamp: timestamp,
-            _positionRecord: record, _journeyStops: journey.stops,
+            line, _network: entry.id, _rawId: vehicleId, vehicleData: vehicle, destination: lastStopName, _positionTimestamp: timestamp,
+            _positionRecord: record, _journeyStops: stops,
             _journeyInstance: instance, _journeyDate: date, _journeyStartTime: startTime,
             _minimumSequence: minimumSequence, _nextStops: filteredStops,
             _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing
@@ -9555,32 +9569,16 @@ function renderVehiclePositions() {
     });
 
 
-    for (const id of markerPool.active.keys()) {
+    for (const id of entry.markerIds || []) {
         if (!activeVehicleIds.has(id)) {
             vehicleAssociationsChanged = true;
             markerPool.release(id);
         }
     }
-    if (prediction) {
-        if (awaitingJourneys) void loadCurrentVehicleJourneys();
-        loadPredictionShapes(prediction, neededShapes);
-    }
-    if (!runningPlugin && !activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
-        window.noVehiclesPopupShown = true;
-        showFluentPopup({
-            title: 'My Bus Finder',
-            message: t('toastnobus'),
-            buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
-        });
-    } else if (activeVehicleIds.size) {
-        window.noVehiclesPopupShown = false;
-    }
-    updateLinesDisplay();
-    if (prediction) queuePredictionRender();
-    updateMenu();
-    updateMinimalPopupsGlobal();
-    openRequestedVehicle();
-    if (vehicleAssociationsChanged) refreshVisiblePassages();
+    entry.markerIds = activeVehicleIds;
+    if (awaitingJourneys) void loadCurrentVehicleJourneys(entry);
+    if (prediction) loadPredictionShapes(entry, geometry, neededShapes);
+    return vehicleAssociationsChanged;
 }
 
 let isMenuVisible = true;
@@ -9904,13 +9902,14 @@ let menuScroller = null;
             }
 
             isMenuVisible = true;
-            if (!MenuManager.isInitialized) updateMenu();
+            if (!MenuManager.isInitialized || MenuManager.needsRefresh) {
+                MenuManager.generateInitialStructure(MenuManager.busesByLineAndDestination || {});
+            }
             MenuManager._handleScrollAnimations();
 
         }
 
-        document.getElementById('bs-network-lines').onclick = runningPlugin && !currentTransitSource().available('vehpos')
-            ? () => showUpdatePopup('schedule.html') : showMenu;
+        document.getElementById('bs-network-lines').onclick = showMenu;
 
         const vehiclesMenu = document.getElementById('menu');
         vehiclesMenu.onanimationend = event => {
@@ -10748,8 +10747,10 @@ window.addEventListener('message', function(event) {
     }
 
     if (event.data.type === 'boutique') {
-        const boutiqueLink = globalSettings.boutique;
-        if (!window.boutiqueAvailable) {
+        const id = openVehicleMarker?._network || reportNetworkId;
+        const boutiqueLink = id ? __networksIndexCache?.groups?.flatMap(group => group.networks)
+            .find(network => network.id === id)?.settings?.linkboutique : globalSettings.boutique;
+        if (!/^https?:\/\//i.test(boutiqueLink || '')) {
             showFluentPopup({
                 title: t('noboutique'),
                 message: t('noboutiqueinfo'),
@@ -10883,132 +10884,6 @@ const contentCache = new LRUCache(50);
 const colorCache = new LRUCache(100);
 const textColorCache = new LRUCache(100);
 
-let workerInstance;
-let cancelWorkerJob;
-let tripRequest;
-
-function initWorker() {
-    if (workerInstance) return workerInstance;
-    try {
-        workerInstance = new Worker('worker.js');
-        return workerInstance;
-    } catch (error) {
-        console.warn('Worker horaires indisponible', error);
-    }
-}
-
-async function normalizeTripUpdates(payload, binary = false) {
-    const epoch = networkEpoch;
-    const fallback = async () => Transit.normalizeFeed(binary ? await Transit.decode(payload) : payload);
-    const worker = initWorker();
-    if (!worker) return fallback();
-    try {
-        return await new Promise((resolve, reject) => {
-            const finish = (error, feed) => {
-                clearTimeout(timer);
-                worker.onmessage = worker.onerror = null;
-                cancelWorkerJob = null;
-                if (error) reject(error);
-                else resolve(feed);
-            };
-            const timer = setTimeout(() => finish(new Error('Délai du worker dépassé')), 5000);
-            cancelWorkerJob = () => finish(new Error('Réseau changé'));
-            worker.onmessage = event => finish(event.data.error ? new Error(event.data.error) : null, event.data.feed);
-            worker.onerror = error => finish(new Error(error.message || 'Erreur worker'));
-            try {
-                worker.postMessage({ payload, binary });
-            } catch (error) {
-                finish(error);
-            }
-        });
-    } catch (error) {
-        if (workerInstance === worker) {
-            worker.terminate();
-            workerInstance = null;
-        }
-        if (epoch !== networkEpoch) throw error;
-        return fallback();
-    }
-}
-
-function fetchTripUpdates() {
-    if (tripRequest) return tripRequest;
-    const epoch = networkEpoch;
-    const source = currentTransitSource();
-    const request = runningPlugin
-        ? source.realtime().then(message => epoch === networkEpoch ? normalizeTripUpdates(message) : null)
-        : source.realtime('tripupdate', false, buffer => epoch === networkEpoch ? normalizeTripUpdates(buffer, true) : null);
-    tripRequest = request.then(feed => {
-        if (epoch !== networkEpoch) return false;
-        const now = Date.now() / 1000;
-        const snapshot = Transit.acceptTripUpdates(transitFeed, feed, now);
-        if (snapshot !== transitFeed) {
-            transitFeed = snapshot;
-            updateTripExpiry(now);
-            scheduleTransportRender();
-            refreshVisiblePassages();
-            void loadCurrentVehicleJourneys();
-        }
-        return true;
-    }).catch(error => {
-        if (epoch === networkEpoch) console.warn('Données de passages indisponibles', error);
-        return false;
-    }).finally(() => {
-        if (epoch === networkEpoch) tripRequest = null;
-    });
-    return tripRequest;
-}
-
-let transportPolls = [];
-
-async function refreshStaticTransport() {
-    const epoch = networkEpoch;
-    try {
-        const core = await currentTransitSource().core();
-        if (epoch !== networkEpoch) return false;
-        staticTransportFailed = false;
-        if (!transitCore || (core.revision && transitCore.revision !== core.revision)) {
-            staticJourneys.clear();
-            journeyRetryAt = 0;
-            resetStopMarkers();
-            await initializeGTFS();
-            if (epoch !== networkEpoch) return false;
-            gtfsInitialized = true;
-            if (runningPlugin) {
-                void loadGeoJsonLines();
-                if (!runningPlugin.network.map && !pluginPreference('mapPosition') && map.getZoom() < 6) {
-                    let south = 90, west = 180, north = -90, east = -180;
-                    for (const stop of Object.values(core.stops)) {
-                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) continue;
-                        south = Math.min(south, stop.lat);
-                        west = Math.min(west, stop.lon);
-                        north = Math.max(north, stop.lat);
-                        east = Math.max(east, stop.lon);
-                    }
-                    if (north >= south) map.fitBounds([[south, west], [north, east]], { padding: [24, 24], maxZoom: 13 });
-                    if (north >= south && map.getZoom() >= 6) map.setMinZoom(6);
-                }
-            }
-            scheduleTransportRender();
-            refreshVisiblePassages();
-            void loadCurrentVehicleJourneys();
-        }
-        if (gtfsInitialized && !window._stopMarkersLoaded) void loadBusStopMarkers();
-        return true;
-    } catch (error) {
-        if (epoch === networkEpoch) {
-            const staticTransportFailedBefore = staticTransportFailed;
-            staticTransportFailed = true;
-            if (runningPlugin && !transitCore && !staticTransportFailedBefore) {
-                toastBottomRight?.error?.('GTFS indisponible · ' + error.message);
-            }
-            console.warn('GTFS statique indisponible', error);
-            scheduleTransportRender();
-        }
-        return false;
-    }
-}
-
 let passagesRefreshQueued = false;
 function refreshVisiblePassages() {
     if (passagesRefreshQueued || document.hidden) return;
@@ -11027,35 +10902,18 @@ function refreshVisiblePassages() {
     });
 }
 
-function startFetchUpdates() {
-    applyVehiclePredictionPreference();
-    const source = currentTransitSource();
-    for (const poll of transportPolls) poll.stop();
-    clearInterval(transportClock);
-    transportPolls = [];
-    for (const [type, task] of [['tripupdate', fetchTripUpdates], ['vehpos', fetchVehiclePositions]]) {
-        if (!source.available(type)) continue;
-        const interval = source.interval(type, 4000);
-        transportPolls.push(Transit.createPoll(runningPlugin ? () => !document.hidden && task() : task,
-            interval, runningPlugin ? Math.max(interval, 60000) : 30000));
-    }
-    transportPolls.push(Transit.createPoll(refreshStaticTransport, 30000, 60000));
-    for (const poll of transportPolls) void poll.run();
-    transportClock = setInterval(tickTransportClock, 1000);
-}
-
 function renewVisibleTransportData() {
+    networkManager?.setHidden(document.hidden);
     if (document.hidden) {
         if (vehiclePrediction) pauseVehiclePredictionAnimation(vehiclePrediction);
         return;
     }
-    if (__isSwitchingNetwork || !map) return;
+    if (!map) return;
     tickTransportClock();
-    for (const poll of transportPolls) void poll.run();
     refreshVisiblePassages();
 }
 document.addEventListener('visibilitychange', renewVisibleTransportData);
-window.addEventListener('online', renewVisibleTransportData);
+window.addEventListener('online', () => networkManager?.refresh());
 window.addEventListener('pageshow', event => { if (event.persisted) renewVisibleTransportData(); });
 
 let navWindow = null;
@@ -11094,6 +10952,7 @@ function openVehicleNavigation(vehicleId, marker = markerPool.get(vehicleId)) {
 }
 
 function _startNavPositionBroadcast(vehicleId) {
+    networkManager?.pin('navigation', networkOf(vehicleId));
     if (navIntervalId) clearInterval(navIntervalId);
 
     navIntervalId = setInterval(() => {
@@ -11178,32 +11037,228 @@ async function _performLogout() {
 
 window.logoutUser = logoutUser;
 
+function registerMapNetworks() {
+    const official = MultiNetwork.officialEntries(__networksIndexCache);
+    if (!official.length) official.push({ id: 'palmbus', name: 'Palm Bus', region: 'Cannes Pays de Lérins',
+        location: MultiNetwork.mapPosition(globalSettings.view), alerts: true });
+    networkManager.register([...official, ...MultiNetwork.customEntries(window.PluginAccount.state.entries, NetworkPlugins)]);
+}
+
+function updateMapNetworkContext() {
+    const { lat, lng } = map.getCenter();
+    const bounds = map.getBounds();
+    networkManager.setView({ lat, lng, zoom: map.getZoom(), south: bounds.getSouth(), west: bounds.getWest(),
+        north: bounds.getNorth(), east: bounds.getEast() });
+}
+
+function requireEnabledNetwork(id) {
+    const entry = networkManager?.entries.get(id);
+    if (entry && networkManager.enabled(entry)) return entry;
+    toastBottomRight?.error?.(entry ? 'Ce réseau est désactivé dans Mes réseaux.' : 'Ce réseau est indisponible.');
+    return null;
+}
+
+function updateNetworkContext(context) {
+    visibleNetworkIds = new Set(context.networks.map(entry => entry.id));
+    for (const entry of networkManager.entries.values()) {
+        if (!entry.live) continue;
+        mountNetworkStatic(entry);
+        if (entry.id === explicitNetwork && entry.clusters?.length) queueMicrotask(() => centerDiscoveredNetwork(entry));
+        if (!entry.plugin && entry.positions && !entry.models) void loadVehicleModels(entry);
+    }
+    window._stopClusters = context.networks.flatMap(entry => entry.clusters || []);
+    _refreshBottomSheetGreeting();
+    const status = document.getElementById('map-network-status');
+    status.textContent = contextMessage();
+    status.hidden = !status.textContent;
+    updateNetworkDirectory();
+    refreshAlertDemand();
+    if (networkSettingsView) networkSettingsView();
+    updateLinesDisplay();
+    updateMenu();
+    refreshVisiblePassages();
+
+    const nearbyReports = context.networks.filter(entry => !entry.plugin && entry.location)
+        .sort((a, b) => distanceToNetwork(a) - distanceToNetwork(b));
+    reportNetworkId = nearbyReports[0]?.id;
+    document.getElementById('bs-report-section').hidden = !reportNetworkId;
+    const reportedNetworks = new Set(nearbyReports.map(entry => entry.id));
+    if (reportNetworks.size !== reportedNetworks.size || [...reportedNetworks].some(id => !reportNetworks.has(id))) {
+        reportNetworks = reportedNetworks;
+        if (reportNetworks.size) startReportsListener();
+        else stopReportsListener();
+    }
+    const attribution = context.networks.map(entry => entry.plugin?.metadata.attribution).filter(Boolean).join(' · ');
+    if (attribution !== mapNetworkAttribution) {
+        if (mapNetworkAttribution) map.attributionControl?.removeAttribution(escapeTransitHtml(mapNetworkAttribution));
+        if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
+        mapNetworkAttribution = attribution;
+    }
+}
+
+let reportNetworkId;
+let reportNetworks = new Set();
+let mapNetworkAttribution;
+let networkMapTimer;
+let mapVisitNetwork;
+let lastSavedMapPosition;
+
+function saveVisitedNetworkPosition() {
+    const center = map.getCenter().wrap();
+    const zoom = map.getZoom();
+    const position = JSON.stringify({ center: [center.lat, center.lng], zoom });
+    if (lastSavedMapPosition?.position === position && lastSavedMapPosition.id === mapVisitNetwork) return;
+    lastSavedMapPosition = { position, id: mapVisitNetwork };
+    localStorage.setItem('unifiedMapPosition', position);
+    clearTimeout(pluginMapWrite);
+    const id = mapVisitNetwork;
+    if (!visibleNetworkIds.has(id)) return;
+    if (NetworkPlugins.customId(id)) {
+        pluginMapWrite = setTimeout(() => {
+            if (visibleNetworkIds.has(id) && networkManager.entries.get(id)?.record.enabled) {
+                void writeNetworkPreference('mapPosition', position, id);
+            }
+        }, 1400);
+    } else writeNetworkPreference('mapPosition', position, id);
+}
+
+function distanceToNetwork(entry) {
+    return map.getCenter().distanceTo([entry.location.latitude, entry.location.longitude]);
+}
+
+function centerDiscoveredNetwork(entry) {
+    if (explicitNetwork !== entry.id || !entry.live || !entry.clusters?.length) return;
+    explicitNetwork = null;
+    const bounds = L.latLngBounds(entry.clusters.map(stop => [stop.lat, stop.lon]));
+    map.fitBounds(bounds, { padding: [24, 24], maxZoom: 14, animate: false });
+    updateMapNetworkContext();
+    networkManager.pin('networkJump', null);
+}
+
+function networkDataChanged(kind, entry) {
+    if (kind === 'removed') {
+        const id = entry.id;
+        unmountNetworkStatic(entry);
+        removeRouteGeometry(entry);
+        entry.geometryRequest = entry.serviceRequest = entry.journeyRequest = null;
+        entry.journeys = entry.models = entry.vehicleTypes = entry.modelLookups = null;
+        entry.journeyRetryAt = entry.geometryRetryAt = 0;
+        entry.predictionGeometry?.request?.abort();
+        entry.predictionGeometry = null;
+        for (const markerId of entry.markerIds || []) markerPool.release(markerId);
+        entry.markerIds = null;
+        entry.nextServiceUpdate = 0;
+        selectedLines = selectedLines.filter(line => networkOf(line) !== id);
+        if (networkOf(selectedLine) === id) selectedLine = null;
+        for (const dictionary of [window.vehicleServiceSince, window.vehicleServiceEnd, window.vehicleLastRoute, lineName]) {
+            for (const key of Object.keys(dictionary)) if (networkOf(key) === id) delete dictionary[key];
+        }
+        queueMicrotask(() => {
+            const current = networkManager.entries.get(id);
+            if (current && networkManager.enabled(current)) {
+                if (current !== entry && current.source) {
+                    const frame = document.getElementById('webview-frame');
+                    if (frame.hasAttribute('src') && new URL(frame.src).searchParams.get('network') === id) frame.src = frame.src;
+                }
+                return;
+            }
+            const frameNetwork = new URL(document.getElementById('webview-frame').src || location.href).searchParams.get('network');
+            if (frameNetwork === id && document.getElementById('webview-frame').hasAttribute('src')) closeUpdatePopup();
+            if (networkOf(JSON.parse(document.getElementById('bs-stop-view')?.dataset.stopIds || '[]')[0]) === id) _restoreBottomSheetTitle();
+            if (networkOf(navVehicleId) === id) closeUpdatePopup();
+            if (networkOf(requestedVehicleId) === id) {
+                requestedVehicleId = null;
+                networkManager.pin('requestedVehicle', null);
+            }
+            if (explicitNetwork === id) {
+                explicitNetwork = null;
+                networkManager.pin('networkJump', null);
+            }
+        });
+        return;
+    }
+    if (kind === 'serviceAlerts') {
+        updateNetworkDirectory();
+        if (openVehicleMarker?._network === entry.id) updateVehicleAlert(openVehicleMarker);
+        return;
+    }
+    if (kind === 'core') {
+        if (entry.mountedCore?.revision !== entry.core.revision) entry.journeys?.clear();
+        if (entry.live) {
+            mountNetworkStatic(entry);
+            centerDiscoveredNetwork(entry);
+        }
+    } else if (kind === 'positions') {
+        const ids = [...entry.positions.vehicles.values()].map(({ vehicle }) => vehicle.vehicle?.id).filter(Boolean);
+        const time = Date.now();
+        if (time >= (entry.nextServiceUpdate || 0)) {
+            void trackVehicleService(entry, entry.nextServiceUpdate ? ids : undefined);
+            entry.nextServiceUpdate = time + 30000;
+        }
+        if (!entry.plugin && !entry.models) void loadVehicleModels(entry);
+    } else if (kind === 'trips') {
+        updateTripExpiry(Date.now() / 1000);
+        refreshVisiblePassages();
+    }
+    if (!entry.live) return;
+    if (kind !== 'error' && kind !== 'recovered') {
+        if (entry.positions?.vehicles.size || selectedLines.some(line => networkOf(line) === entry.id)) loadGeoJsonLines(entry);
+        void loadCurrentVehicleJourneys(entry);
+        scheduleTransportRender(entry.id);
+    }
+    const status = document.getElementById('map-network-status');
+    status.textContent = contextMessage();
+    status.hidden = !status.textContent;
+    updateNetworkDirectory();
+    MenuManager.container && MenuManager._updateContextMessage();
+}
+
 function main() {
-    if (runningPlugin && transportPolls.length) { renewVisibleTransportData(); return; }
+    if (networkManager) { networkManager.refresh(); return; }
     requestedVehicleId = getVehicleFromUrl();
-    mapEventHandlers.attach(window.mapInstance);
+    mapEventHandlers.attach(map);
     window.dispatchEvent(new Event('mbf-map-ready'));
     setupVehicleControls();
     modeSombre();
+    apparaitrelelogo();
     hideLoadingScreen();
-    void initializeApp();
-    void fetchAllOutOfServiceVehicles();
-    if (!runningPlugin) void loadGeoJsonLines();
-    const alerts = document.getElementById('bs-service-alerts');
-    if (alerts) alerts.hidden = !currentTransitSource().available('servicealerts');
-    const report = document.getElementById('bs-report-section');
-    if (report) report.hidden = !!runningPlugin;
-    const attribution = runningPlugin?.metadata.attribution;
-    if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
-    const epoch = networkEpoch;
-    void window.SettingsSyncReady.then(() => {
-        if (epoch !== networkEpoch) return;
-        scheduleTransportRender();
-        if (window.firebase && !runningPlugin) startReportsListener();
+    networkManager = MultiNetwork.create({
+        transport: Transit, storage: localStorage, onData: networkDataChanged, onContext: updateNetworkContext,
+        persistPreferences: value => window.MBF_Auth.saveSetting(MultiNetwork.preferencesKey, value)
     });
+    registerMapNetworks();
+    _refreshBottomSheetFavorites();
+    void Transit.request('networks/coverage.php', { cache: 'default' }, 6000)
+        .then(({ data }) => networkManager.applyCoverage(data)).catch(() => {});
+    loadFavoriteLines();
+    applyVehiclePredictionPreference();
+    networkManager.setHidden(document.hidden);
+    if (requestedVehicleId) networkManager.pin('requestedVehicle', networkOf(requestedVehicleId));
+    mapVisitNetwork = window.ACTIVE_NETWORK;
+    const initial = networkManager.entries.get(mapVisitNetwork);
+    if (initial?.plugin && !initial.location && map.getZoom() < 6) {
+        explicitNetwork = initial.id;
+        networkManager.pin('networkJump', initial.id);
+    }
+    map.on('moveend zoomend resize', () => {
+        clearTimeout(networkMapTimer);
+        networkMapTimer = setTimeout(() => {
+            updateMapNetworkContext();
+            saveVisitedNetworkPosition();
+        }, 100);
+    });
+    updateMapNetworkContext();
+    transportClock = setInterval(tickTransportClock, 1000);
+    void window.SettingsSyncReady.then(() => { if (map) scheduleTransportRender(); });
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
-    startFetchUpdates();
 }
+
+window.addEventListener('mbf-remote-setting-changed', ({ detail: { key } }) => {
+    if (key === MultiNetwork.preferencesKey) networkManager?.updatePreferences();
+});
+window.addEventListener('storage', ({ key }) => {
+    if (key === MultiNetwork.preferencesKey) networkManager?.updatePreferences();
+});
 
 // ==================== NETTOYAGE GLOBAL ====================
 window.addEventListener('pagehide', event => {
@@ -11213,16 +11268,17 @@ window.addEventListener('pagehide', event => {
     MenuManager.cleanup();
     stopReportsListener();
     networkEpoch++;
-    transitSource?.dispose();
-    _stopAllTimers();
+    networkManager?.dispose();
+    clearTimeout(networkMapTimer);
+    clearInterval(transportClock);
+    clearTimeout(pluginMapWrite);
+    removeMapThemeListener?.();
+    clearVehiclePrediction();
+    if (transportRenderFrame != null) cancelAnimationFrame(transportRenderFrame);
 
     resetStopMarkers();
     if (markerPool)     markerPool.clear();
     if (AnimationManager) AnimationManager.cancelAll();
-
-    cancelWorkerJob?.();
-    workerInstance?.terminate();
-    workerInstance = null;
 
     if (navIntervalId) {
         clearInterval(navIntervalId);
@@ -11247,7 +11303,6 @@ let startingNetwork = true;
 document.addEventListener('DOMContentLoaded', async () => {
     try {
         // The built-in default is safe to start while the catalogue loads.
-        if (window.ACTIVE_NETWORK === 'palmbus') void getSetvar();
         const index = await loadNetworksIndex().catch(error => {
             console.warn('Sélecteur de réseaux indisponible', error);
             return null;
@@ -11275,9 +11330,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             _updateNetworkChromeForSwitch(fallback);
             loadFavoriteLines();
         }
-        if (queuedNetworkSwitch && queuedNetworkSwitch.newId !== window.ACTIVE_NETWORK) return;
         await changeColorBkg();
-        if (queuedNetworkSwitch && queuedNetworkSwitch.newId !== window.ACTIVE_NETWORK) return;
         map = await initMap();
         main();
     } catch (error) {
@@ -11332,175 +11385,11 @@ async function loadNetworksIndex() {
 
 function selectNetwork(networkId) {
     requestedPlugin = null;
-    if (!networkId || (networkId === window.ACTIVE_NETWORK && !__isSwitchingNetwork && !startingNetwork)) {
-        closeNetworkSwitcher();
-        return;
-    }
     closeNetworkSwitcher();
-    softSwitchNetwork(networkId);
+    void softSwitchNetwork(networkId);
 }
 
-let __isSwitchingNetwork = false;
 let queuedNetworkSwitch;
-
-function showNetworkSwitchOverlay(targetNetworkId) {
-    const overlay = document.getElementById('network-switch-overlay');
-    if (!overlay) return;
-    overlay.classList.add('visible');
-    overlay.setAttribute('aria-hidden', 'false');
-}
-
-function hideNetworkSwitchOverlay() {
-    const overlay = document.getElementById('network-switch-overlay');
-    if (!overlay) return;
-    overlay.classList.remove('visible');
-    overlay.setAttribute('aria-hidden', 'true');
-}
-
-function _safe(fn) {
-    try { fn(); } catch (e) { console.warn('softSwitch cleanup step failed:', e); }
-}
-
-function _resetNetworkScopedState() {
-    _safe(() => stopReportsListener());
-    _safe(() => closeReportModal());
-
-    // Settings caches
-    globalSettings = {};
-    settingsCache = null;
-    settingsRequest = null;
-
-    // Vehicle models / types
-    for (const k of Object.keys(vehicleModels)) delete vehicleModels[k];
-    vehicleModelLookupCache.clear();
-    for (const k of Object.keys(vehicleTypes)) {
-        if (vehicleTypes[k] && typeof vehicleTypes[k].clear === 'function') {
-            vehicleTypes[k].clear();
-        }
-    }
-
-    // GTFS / lines / stops
-    geoJsonLines = [];
-    routeRenderer = null;
-    routeBoundsById.clear();
-    busStopLayers.length = 0;
-    selectedLines.length = 0;
-    allBusLines.length = 0;
-    stopIds.length = 0;
-    for (const k of Object.keys(busStopsByLine))   delete busStopsByLine[k];
-    for (const k of Object.keys(lineColors))       delete lineColors[k];
-    for (const k of Object.keys(lineName))         delete lineName[k];
-    for (const k of Object.keys(stopNameMap))      delete stopNameMap[k];
-    transitFeed = null;
-    positionSnapshot = null;
-    journeyRequest = null;
-    tripExpiry = Infinity;
-    passagesRefreshQueued = false;
-    openVehicleMarker = null;
-    transitCore = null;
-    transitSource = null;
-    staticJourneys = new Map();
-    journeyRetryAt = 0;
-    staticTransportFailed = false;
-    tripRequest = null;
-    vehicleRequest = null;
-    window._stopClusters = [];
-    window.nearbyVehiclesControlInstance = null;
-    window.nearbyVehiclesControl = null;
-    window.vehicleServiceSince = {};
-    window.vehicleServiceEnd = {};
-    window.vehicleLastRoute = {};
-    window.noVehiclesPopupShown = false;
-    window._nearestStopState.dismissed = false;
-
-    // Init flags
-    gtfsInitialized = false;
-    selectedLine = null;
-    HorairesCharges = false;
-    savedFilterState = null;
-    ligneselectionnee = false;
-    isMenuVisible = true;
-
-    // Locate state
-    locationMarker = null;
-    locationCircle = null;
-    isLocating = false;
-    if (watchId !== null && navigator.geolocation && navigator.geolocation.clearWatch) {
-        try { navigator.geolocation.clearWatch(watchId); } catch (_) {}
-    }
-    watchId = null;
-
-    const _sv = document.getElementById('bs-stop-view');
-    if (_sv) _sv.remove();
-    _restoreBottomSheetTitle({ refresh: false });
-    _hideNearestStopWidget();
-}
-
-function _stopAllTimers() {
-    removeMapThemeListener?.();
-    for (const poll of transportPolls) poll.stop();
-    transportPolls = [];
-    clearInterval(transportClock);
-    clearVehiclePrediction();
-    if (transportRenderFrame != null) cancelAnimationFrame(transportRenderFrame);
-    transportRenderFrame = null;
-    if (typeof navIntervalId !== 'undefined' && navIntervalId) {
-        clearInterval(navIntervalId); navIntervalId = null;
-    }
-    if (typeof vibrationTimeout !== 'undefined' && vibrationTimeout) {
-        clearTimeout(vibrationTimeout); vibrationTimeout = null;
-    }
-}
-
-function _runManagerCleanup() {
-    // Mirror the contract from window.addEventListener('beforeunload', ...)
-    if (typeof MinimalPopupAnimationManager !== 'undefined' && MinimalPopupAnimationManager.cleanup) {
-        _safe(() => MinimalPopupAnimationManager.cleanup());
-    }
-    if (typeof mapEventHandlers !== 'undefined' && mapEventHandlers.cleanup) {
-        _safe(() => mapEventHandlers.cleanup());
-    }
-    if (typeof markerPool !== 'undefined' && markerPool.clear) _safe(() => markerPool.clear());
-    if (typeof AnimationManager !== 'undefined' && AnimationManager.cancelAll) _safe(() => AnimationManager.cancelAll());
-
-    cancelWorkerJob?.();
-    workerInstance?.terminate();
-    workerInstance = null;
-
-    if (typeof contentCache !== 'undefined' && contentCache.clear)     _safe(() => contentCache.clear());
-    if (typeof colorCache !== 'undefined' && colorCache.clear)         _safe(() => colorCache.clear());
-    if (typeof textColorCache !== 'undefined' && textColorCache.clear) _safe(() => textColorCache.clear());
-    if (typeof TextColorUtils !== 'undefined' && TextColorUtils.clearCache) {
-        _safe(() => TextColorUtils.clearCache());
-    }
-}
-
-function _emptyMenuAndOverlays() {
-    const search = document.getElementById('bs-search-input');
-    if (search) search.value = '';
-    const results = document.getElementById('bs-search-results');
-    if (results) { results.replaceChildren(); results.style.display = 'none'; }
-    const clear = document.getElementById('bs-search-clear');
-    if (clear) clear.style.display = 'none';
-    const menuEl = document.getElementById('menu');
-    if (menuEl) {
-        menuEl.innerHTML = '';
-        menuEl.classList.add('hidden');
-        menuEl.style.display = 'none';
-    }
-    window.isMenuShowed = false;
-
-    // Ensure the map div is visible (state may have hidden it)
-    const mapDiv = document.getElementById('map');
-    if (mapDiv) {
-        mapDiv.classList.remove('hidden', 'hiddennotransition');
-        mapDiv.style.opacity = '1';
-    }
-
-    // Reset MenuManager so it rebuilds on next showMenu()
-    MenuManager.cleanup();
-}
-
 function _updateNetworkChromeForSwitch(newId) {
     // Update favicon / apple-touch-icon to new network's logo
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
@@ -11514,123 +11403,45 @@ function _updateNetworkChromeForSwitch(newId) {
     if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
 }
 
-async function softSwitchNetwork(newId, fromHistory = false, force = false) {
-    if (!NetworkPlugins.networkId(newId)) return;
-    const custom = NetworkPlugins.customId(newId);
-    const record = custom ? window.PluginAccount.find(newId) : null;
-    if (custom && !record?.enabled) return;
-    if (!custom && __networksIndexCache && !__networksIndexCache.groups.some(group => group.networks.some(net => net.id === newId))) return;
-    if (startingNetwork || __isSwitchingNetwork) {
-        queuedNetworkSwitch = { newId, fromHistory, force };
+async function softSwitchNetwork(id, fromHistory = false, refresh = false) {
+    if (!NetworkPlugins.networkId(id)) return;
+    if (!networkManager || startingNetwork) {
+        queuedNetworkSwitch = { id, fromHistory, refresh };
         return;
     }
-    if (newId === window.ACTIVE_NETWORK && !force) return;
-    __isSwitchingNetwork = true;
-
-    showNetworkSwitchOverlay(newId);
-
-    try {
-        networkEpoch++;
-        transitSource?.dispose();
-        const popup = document.getElementById('update-popup');
-        if (popup?.classList.contains('is-open')) closeUpdatePopup();
-        if (runningPlugin) {
-            clearTimeout(pluginMapWrite);
-            if (pluginMapPosition && window.PluginAccount.find(window.ACTIVE_NETWORK)?.enabled) {
-                void writeNetworkPreference('mapPosition', pluginMapPosition);
-            }
-            pluginMapPosition = null;
-        } else if (window.mapInstance) {
-            try {
-                const c = window.mapInstance.getCenter();
-                const z = window.mapInstance.getZoom();
-                localStorage.setItem(
-                    `mapPosition_${window.ACTIVE_NETWORK}`,
-                    JSON.stringify({ center: [c.lat, c.lng], zoom: z })
-                );
-            } catch (_) {}
-        }
-
-        _stopAllTimers();
-
-        _runManagerCleanup();
-        resetStopMarkers();
-
-        if (window.mapInstance) {
-            _safe(() => window.mapInstance.remove());
-            window.mapInstance = null;
-        }
-        const mapDiv = document.getElementById('map');
-        if (mapDiv) {
-            mapDiv.innerHTML = '';
-            if (mapDiv._leaflet_id) delete mapDiv._leaflet_id;
-        }
-
-        _resetNetworkScopedState();
-        _emptyMenuAndOverlays();
-
-        runningPlugin = record?.plugin;
-        window.ACTIVE_NETWORK = newId;
-        window.NETWORK_BASE = custom ? '' : 'networks/' + newId;
-        localStorage.setItem('activeNetwork', newId);
-        loadFavoriteLines();
-        if (!fromHistory) {
-            const url = new URL(location.href);
-            url.searchParams.set('network', newId);
-            url.searchParams.delete('vehicle');
-            history.pushState({ network: newId }, '', url);
-        }
-
-        _updateNetworkChromeForSwitch(newId);
-        await changeColorBkg();
-        map = await initMap();
-        if (custom && !window.PluginAccount.find(newId)?.enabled) {
-            if (!queuedNetworkSwitch || NetworkPlugins.customId(queuedNetworkSwitch.newId)) {
-                queuedNetworkSwitch = { newId: __networksIndexCache?.default || 'palmbus' };
-            }
-            return;
-        }
-        main();
-        _refreshBottomSheetGreeting();
-        _refreshBottomSheetFavorites(true);
-        const mapmonde = document.getElementById('map');
-        mapmonde.classList.add('appearnotransition');
-
-
-    } catch (err) {
-        console.error('softSwitchNetwork failed:', err);
-        if (typeof toastBottomRight !== 'undefined') {
-            toastBottomRight.error?.('Échec du changement de réseau, rechargement…');
-        }
-        setTimeout(() => window.location.reload(), 600);
-    } finally {
-        // Slight delay so the new map has time to paint before we fade
-        hideNetworkSwitchOverlay();
-        __isSwitchingNetwork = false;
-        switchToQueuedNetwork();
+    const entry = requireEnabledNetwork(id);
+    if (!entry) return;
+    mapVisitNetwork = id;
+    if (refresh) networkManager.refresh();
+    if (!fromHistory) {
+        const url = new URL(location.href);
+        url.searchParams.set('network', id);
+        url.searchParams.delete('vehicle');
+        history.pushState({ network: id }, '', url);
     }
+    if (entry.location) {
+        const { latitude, longitude, zoom } = entry.location;
+        map.setView([latitude, longitude], Math.max(11, zoom));
+    } else if (entry.clusters?.length) {
+        map.fitBounds(L.latLngBounds(entry.clusters.map(stop => [stop.lat, stop.lon])), { padding: [24, 24], maxZoom: 14 });
+    } else {
+        explicitNetwork = id;
+        networkManager.pin('networkJump', id);
+    }
+    updateMapNetworkContext();
 }
+
 function switchToQueuedNetwork() {
     if (!queuedNetworkSwitch) return;
-    const next = queuedNetworkSwitch;
+    const { id, fromHistory, refresh } = queuedNetworkSwitch;
     queuedNetworkSwitch = null;
-    void softSwitchNetwork(next.newId, next.fromHistory, next.force);
+    void softSwitchNetwork(id, fromHistory, refresh);
 }
 window.softSwitchNetwork = softSwitchNetwork;
 history.replaceState({ ...history.state, network: window.ACTIVE_NETWORK }, '', location.href);
 window.addEventListener('popstate', event => {
     const network = event.state?.network || new URLSearchParams(location.search).get('network');
-    if (!network) return;
-    if (NetworkPlugins.customId(network) && !window.PluginAccount.find(network)?.enabled) {
-        const fallback = __networksIndexCache?.default || 'palmbus';
-        const url = new URL(location.href);
-        url.searchParams.set('network', fallback);
-        url.searchParams.delete('vehicle');
-        history.replaceState({ network: fallback }, '', url);
-        void softSwitchNetwork(fallback, true);
-    } else {
-        void softSwitchNetwork(network, true);
-    }
+    if (network) void softSwitchNetwork(network, true);
 });
 
 function _hexToRgb(hex) {
@@ -11669,143 +11480,314 @@ function _applyAccentToModal(rootEl, accentHex) {
     rootEl.style.setProperty('--ns-accent-softer', `rgba(${rgb.r},${rgb.g},${rgb.b},0.04)`);
 }
 
-function closeNetworkSwitcher() {
-    const overlay = document.getElementById('network-switcher-overlay');
-    if (!overlay) return;
-    // Animate out, then remove. Mirrors the in-app popup hide pattern.
-    overlay.classList.add('closing');
-    overlay.classList.remove('visible');
-    soundsUX('MBF_SelectedVehicle_DoorClose');
-    setTimeout(() => {
-        if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-        if (typeof __nsEscHandler === 'function') {
-            document.removeEventListener('keydown', __nsEscHandler);
-            __nsEscHandler = null;
-        }
-    }, 280);
+let networkSettingsView;
+let directoryUrl;
+let directoryRenderKey;
+const networkLabels = {
+    vehiclesInService: 'Véhicules en service', myNetworks: 'Mes réseaux', noEnabled: 'Aucun réseau activé. Gérez vos réseaux pour les afficher.',
+    zoomForNetworks: 'Zoomez pour consulter les véhicules et les horaires.', networksDisabled: 'Les réseaux de cette zone sont désactivés.',
+    noNetworkHere: 'Aucun réseau ne dessert cette zone.', networkLoading: 'Chargement des données…',
+    networkUnavailable: 'Données momentanément indisponibles', noVehiclesHere: 'Aucun véhicule en service dans cette zone.'
+};
+function networkText(key) {
+    return i18n.translations?.[key] || networkLabels[key] || key;
+}
+const normalizedSearch = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+function contextMessage(view = 'map') {
+    if (!networkManager) return 'Chargement des réseaux…';
+    const { wide, area, networks, enabled } = networkManager.context;
+    if (!enabled) return networkText('noEnabled');
+    if (wide) return networkText('zoomForNetworks');
+    if (!networks.length) {
+        if (networkManager.context.discovering) return networkText('networkLoading');
+        return networkText(area.length ? 'networksDisabled' : 'noNetworkHere');
+    }
+    const failed = networks.filter(entry => entry.errors.size);
+    if (failed.length) return networkText('networkUnavailable') + ' · ' + failed.map(entry => entry.name).join(', ');
+    if (networks.some(entry => !entry.core || (view === 'vehicles' && entry.source?.available('vehpos') && !entry.positions))) {
+        return networkText('networkLoading');
+    }
+    if (view === 'vehicles' && ![...markerPool.active.values()].some(marker => visibleNetworkIds.has(marker._network))) {
+        return networkText('noVehiclesHere');
+    }
+    return '';
 }
 
-let __nsEscHandler = null;
-
-async function openNetworkSwitcher() {
-    const existing = document.getElementById('network-switcher-overlay');
-    if (existing) existing.remove();
-
-    let index;
-    try {
-        index = await loadNetworksIndex();
-    } catch (err) {
-        console.error('Network switcher: cannot load networks-index.json', err);
-        if (typeof toastBottomRight !== 'undefined') {
-            toastBottomRight.error?.('Liste des réseaux indisponible.');
-        }
-        return;
+function refreshAlertDemand() {
+    if (!networkManager) return;
+    const entries = new Set();
+    if (directoryUrl?.pathname.endsWith('/alerts.html')) {
+        for (const entry of networkManager.context.networks) if (entry.alerts) entries.add(entry.id);
     }
+    if (openVehicleMarker) entries.add(openVehicleMarker._network);
+    networkManager.observeAlerts([...entries]);
+}
 
-    soundsUX('MBF_SelectedVehicle_DoorOpen');
+function updateVehicleAlert(marker, now = Date.now() / 1000) {
+    const label = marker.getPopup()?.getElement()?.querySelector('.vehicle-service-alert');
+    if (!label) return;
+    const entry = networkManager.entries.get(marker._network);
+    const trip = marker.vehicleData?.trip;
+    const stops = new Set(marker._journeyStops.map(stop => rawId(stop.stopId)));
+    const alerts = Transit.activeServiceAlerts(entry?.serviceAlerts, now).filter(([, alert]) =>
+        alert.informedEntity?.some(target =>
+            (!target.routeId || target.routeId === rawId(marker.line)) &&
+            (!target.trip?.tripId || target.trip.tripId === rawId(trip?.tripId)) &&
+            (!target.trip?.routeId || target.trip.routeId === rawId(marker.line)) &&
+            (!target.stopId || stops.has(target.stopId)) &&
+            (target.routeId || target.trip || target.stopId)));
+    const titles = alerts.map(([, alert]) => Transit.localizedAlertText(alert.headerText, i18n.currentLang)).filter(Boolean);
+    label.textContent = titles.join(' · ');
+    label.hidden = !titles.length;
+}
 
-    const overlay = document.createElement('div');
-    overlay.id = 'network-switcher-overlay';
-    overlay.className = 'ns-modal-overlay';
+function openNetworkDirectory(url) {
+    directoryUrl = url;
+    directoryRenderKey = null;
+    document.getElementById('network-directory-back').hidden = true;
+    const popup = document.getElementById('update-popup');
+    const frame = document.getElementById('webview-frame');
+    frame.removeAttribute('src');
+    frame.hidden = true;
+    networkManager?.pin('webview', null);
+    document.getElementById('network-directory').hidden = false;
+    popup.classList.remove('closepop');
+    popup.classList.add('is-open');
+    updateNetworkDirectory();
+    refreshAlertDemand();
+}
 
-    const modal = document.createElement('div');
-    modal.className = 'ns-modal';
-    _applyAccentToModal(modal, window.colorbkg);
+function updateNetworkDirectory() {
+    if (!directoryUrl) return;
+    const alerts = directoryUrl.pathname.endsWith('/alerts.html');
+    const entries = (networkManager?.context.networks || []).filter(entry => !alerts || entry.alerts);
+    const host = document.getElementById('network-directory');
+    const message = contextMessage();
+    const summaries = new Map();
+    if (alerts) for (const entry of entries) summaries.set(entry.id,
+        Transit.activeServiceAlerts(entry.serviceAlerts, Date.now() / 1000).map(([id, alert]) =>
+            [networkKey(entry.id, id), Transit.localizedAlertText(alert.headerText, i18n.currentLang)]).filter(([, header]) => header));
+    const signature = JSON.stringify([alerts, message, entries.map(entry => [entry.id, entry.core?.revision,
+        !!entry.core, entry.errors.has('serviceAlerts'), summaries.get(entry.id)])]);
+    if (directoryRenderKey === signature) return;
+    directoryRenderKey = signature;
+    const query = host.querySelector('input')?.value || '';
+    const focus = host.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+    host.replaceChildren();
+    const heading = document.createElement('h2');
+    heading.textContent = alerts ? 'Perturbations' : t('schedule');
+    host.append(heading);
+    if (message || !entries.length) {
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.textContent = message || 'Aucun flux de perturbations dans cette zone.';
+        host.append(status);
+    }
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Rechercher un réseau ou une ligne';
+    search.setAttribute('aria-label', search.placeholder);
+    search.value = query;
+    const list = document.createElement('div');
+    if (!alerts && entries.length) host.append(search);
+    const rows = [];
+    for (const entry of entries) {
+        const section = document.createElement('section');
+        const title = document.createElement('h3');
+        title.textContent = entry.name;
+        const overview = document.createElement('button');
+        overview.type = 'button';
+        overview.className = 'ns-item';
+        overview.textContent = alerts ? 'Voir les perturbations' : 'Toutes les lignes et les favoris';
+        const open = route => {
+            const url = new URL(directoryUrl);
+            url.searchParams.set('network', entry.id);
+            if (route) url.searchParams.set('route', route);
+            directoryUrl = null;
+            showUpdatePopup(url.href);
+        };
+        overview.onclick = () => open();
+        section.append(title, overview);
+        list.append(section);
+        const lines = [];
+        if (alerts) {
+            const titles = summaries.get(entry.id);
+            const details = document.createElement('ul');
+            for (const [id, header] of titles) {
+                const item = document.createElement('li');
+                item.dataset.alert = id;
+                item.textContent = header;
+                details.append(item);
+            }
+            if (titles.length) section.append(details);
+            else {
+                const status = document.createElement('p');
+                status.textContent = entry.errors.has('serviceAlerts') ? networkText('networkUnavailable') :
+                    entry.serviceAlerts ? 'Aucune perturbation active.' : networkText('networkLoading');
+                section.append(status);
+            }
+        } else {
+            const sorted = Object.entries(entry.core?.routes || {}).sort(([id, a], [other, b]) =>
+                (a.s || a.l || id).localeCompare(b.s || b.l || other, undefined, { numeric: true }));
+            // The legacy timetable provides line, destination, stop and date filters for the whole network.
+            const lineList = document.createElement('div');
+            lineList.className = 'network-directory-lines';
+            section.append(lineList);
+            for (const [id, route] of sorted) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'ns-item network-directory-line';
+                const number = document.createElement('span');
+                number.textContent = route.s || id;
+                const color = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#444444';
+                number.style.backgroundColor = color;
+                number.style.color = /^[a-f0-9]{6}$/i.test(route.t || '') ? '#' + route.t : getTextColor(color);
+                button.append(number, document.createTextNode(route.l || ''));
+                button.onclick = () => open(id);
+                lineList.append(button);
+                lines.push([button, normalizedSearch([route.s, route.l, id].join(' '))]);
+            }
+        }
+        rows.push({ section, lines, name: normalizedSearch(entry.name + ' ' + entry.region) });
+    }
+    search.oninput = () => {
+        const value = normalizedSearch(search.value);
+        for (const { section, lines, name } of rows) {
+            const matchesNetwork = name.includes(value);
+            for (const [line, label] of lines) line.hidden = !matchesNetwork && !label.includes(value);
+            section.hidden = !matchesNetwork && lines.every(([line]) => line.hidden);
+        }
+    };
+    host.append(list);
+    if (query) search.oninput();
+    if (focus) search.focus({ preventScroll: true });
+}
 
-    const header = document.createElement('div');
+function closeNetworkSwitcher() {
+    const dialog = document.getElementById('network-switcher-overlay');
+    dialog?.close();
+}
+
+const changingPlugins = new Set();
+async function setNetworkActivation(entries, value) {
+    networkManager.setOfficial(entries.filter(entry => !entry.plugin).map(entry => entry.id), value);
+    const account = window.PluginAccount;
+    const changes = entries.filter(entry => entry.record && account.state.status === 'synced' &&
+        !changingPlugins.has(entry.id) && networkManager.enabled(entry) !== value);
+    for (const entry of changes) {
+        changingPlugins.add(entry.id);
+        networkManager.setCustom(entry.id, value);
+    }
+    await Promise.all(changes.map(async entry => {
+        try { await account.change(entry.record, value); }
+        catch (error) {
+            networkManager.setCustom(entry.id, undefined);
+            toastBottomRight?.error?.(error.message);
+        } finally {
+            changingPlugins.delete(entry.id);
+            networkSettingsView?.();
+        }
+    }));
+}
+
+function openNetworkSwitcher() {
+    if (!networkManager || document.getElementById('network-switcher-overlay')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'network-switcher-overlay';
+    dialog.className = 'ns-modal network-settings';
+    _applyAccentToModal(dialog, window.colorbkg);
+    const header = document.createElement('header');
     header.className = 'ns-header';
-    header.innerHTML = `
-        <h2>${t("choose_network")}</h2>
-        <p>${t("network_switcher_info")}</p>
-    `;
-
+    const heading = document.createElement('h2');
+    heading.id = 'network-settings-title';
+    heading.textContent = networkText('myNetworks');
+    header.append(heading);
+    dialog.setAttribute('aria-labelledby', 'network-settings-title');
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Rechercher un réseau ou une zone';
+    search.setAttribute('aria-label', search.placeholder);
     const body = document.createElement('div');
     body.className = 'ns-body';
-
-    const customNetworks = window.PluginAccount.state.entries.filter(record => record.enabled).map(({ plugin }) => ({
-        id: NetworkPlugins.runtimeId(plugin.id), name: plugin.metadata.name,
-        region: [plugin.network.city, plugin.network.region, plugin.network.country].filter(Boolean).join(' · '),
-        plugin
-    }));
-    const groups = [
-        { label: 'Réseaux officiels', networks: [] }, ...index.groups,
-        { label: 'Mes réseaux personnalisés', networks: customNetworks }
-    ];
-    let stagger = 0;
-    const STEP = 35; 
-
-    groups.forEach(group => {
-        const label = document.createElement('div');
-        label.className = 'ns-group-label';
-        label.textContent = group.label;
-        body.appendChild(label);
-
-        (group.networks || []).forEach(net => {
-            const isActive = net.id === window.ACTIVE_NETWORK;
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'ns-item ripple-container' + (isActive ? ' active' : '');
-            item.style.animationDelay = `${stagger}ms`;
-            stagger += STEP;
-
-            item.innerHTML = `
-                <div class="ns-item-text">
-                    <div class="ns-item-name">
-                        ${escapeTransitHtml(net.name)}${net.nightly ? ' <span class="ns-nightly">nightly</span>' : ''}
-                    </div>
-                    <div class="ns-item-region">${escapeTransitHtml(net.region)}</div>
-                </div>
-                ${isActive
-                    ? `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M5 12L10 17L20 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-                    : `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`}
-            `;
-
-            if (net.plugin) item.prepend(NetworkStudio.badge(net.plugin));
-            item.addEventListener('click', () => {
-                if (isActive) { closeNetworkSwitcher(); return; }
-                safeVibrate?.(15);
-                selectNetwork(net.id);
-            });
-
-            body.appendChild(item);
-        });
-    });
-
-    const manage = document.createElement('button');
-    manage.type = 'button';
-    manage.className = 'ns-item ripple-container';
-    manage.textContent = 'Gérer mes réseaux personnalisés';
-    manage.onclick = () => { closeNetworkSwitcher(); NetworkStudio.open(); };
-    body.appendChild(manage);
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'ns-close-btn ripple-container';
-    closeBtn.setAttribute('aria-label', 'Fermer');
-    closeBtn.innerHTML = `
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
-            <path d="M6 6L18 18M6 18L18 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-        </svg>
-    `;
-    closeBtn.addEventListener('click', closeNetworkSwitcher);
-
-    modal.appendChild(header);
-    modal.appendChild(body);
-    modal.appendChild(closeBtn);
-    overlay.appendChild(modal);
-
-    overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) closeNetworkSwitcher();
-    });
-
-    __nsEscHandler = (e) => {
-        if (e.key === 'Escape') closeNetworkSwitcher();
+    const actions = document.createElement('div');
+    actions.className = 'network-settings-actions';
+    const button = (label, action) => {
+        const element = document.createElement('button');
+        element.type = 'button';
+        element.className = 'ns-item';
+        element.textContent = label;
+        element.onclick = action;
+        return element;
     };
-    document.addEventListener('keydown', __nsEscHandler);
-
-    document.body.appendChild(overlay);
-
-    requestAnimationFrame(() => {
-        overlay.classList.add('visible');
-    });
+    actions.append(button('Tout activer', () => setNetworkActivation([...networkManager.entries.values()], true)),
+        button('Tout désactiver', () => setNetworkActivation([...networkManager.entries.values()], false)));
+    const close = button('Fermer', closeNetworkSwitcher);
+    const studio = button('Gérer les réseaux personnalisés', () => { closeNetworkSwitcher(); NetworkStudio.open(); });
+    header.append(search, actions);
+    dialog.append(header, body, studio, close);
+    let previous;
+    networkSettingsView = () => {
+        const entries = [...networkManager.entries.values()];
+        const signature = JSON.stringify([search.value, window.PluginAccount.state.status,
+            entries.map(entry => [entry.id, entry.name, networkManager.enabled(entry), changingPlugins.has(entry.id)])]);
+        if (signature === previous) return;
+        previous = signature;
+        const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
+        body.replaceChildren();
+        const query = normalizedSearch(search.value);
+        let count = 0;
+        for (const custom of [false, true]) {
+            const matches = entries.filter(entry => !!entry.plugin === custom &&
+                normalizedSearch(entry.name + ' ' + entry.region).includes(query));
+            if (!matches.length) continue;
+            count += matches.length;
+            const title = document.createElement('h3');
+            title.className = 'ns-group-label';
+            title.textContent = custom ? 'Réseaux personnalisés' : 'Réseaux officiels';
+            body.append(title);
+            for (const entry of matches) {
+                const row = document.createElement('div');
+                row.className = 'ns-item network-setting-row';
+                const logo = entry.plugin ? NetworkStudio.badge(entry.plugin) : document.createElement('img');
+                if (entry.logo) {
+                    logo.alt = '';
+                    logo.width = logo.height = 30;
+                    logo.loading = 'lazy';
+                    logo.src = entry.logo;
+                    logo.onerror = () => { logo.hidden = true; };
+                }
+                const identity = document.createElement('div');
+                identity.className = 'ns-item-text';
+                const name = document.createElement('strong');
+                name.textContent = entry.name;
+                const region = document.createElement('small');
+                region.className = 'ns-item-region';
+                region.textContent = entry.region;
+                identity.append(name, region);
+                const toggle = document.createElement('input');
+                toggle.type = 'checkbox';
+                toggle.setAttribute('role', 'switch');
+                toggle.setAttribute('aria-label', 'Afficher ' + entry.name);
+                toggle.dataset.network = entry.id;
+                toggle.checked = networkManager.enabled(entry);
+                toggle.disabled = !!entry.record && (changingPlugins.has(entry.id) || window.PluginAccount.state.status !== 'synced');
+                toggle.onchange = () => void setNetworkActivation([entry], toggle.checked);
+                const center = button('Centrer', () => selectNetwork(entry.id));
+                center.disabled = !toggle.checked;
+                row.append(logo, identity, center, toggle);
+                body.append(row);
+                if (focused === entry.id) toggle.focus({ preventScroll: true });
+            }
+        }
+        if (!count) body.textContent = 'Aucun réseau trouvé.';
+    };
+    search.oninput = networkSettingsView;
+    dialog.addEventListener('close', () => { networkSettingsView = null; dialog.remove(); }, { once: true });
+    dialog.addEventListener('click', event => { if (event.target === dialog) closeNetworkSwitcher(); });
+    document.body.append(dialog);
+    networkSettingsView();
+    dialog.showModal();
 }
 
 window.openNetworkSwitcher  = openNetworkSwitcher;
@@ -12220,7 +12202,7 @@ function _wireBottomSheetButtons() {
             return;
         }
 
-        const q = query.toLowerCase().trim();
+        const q = normalizedSearch(query);
         const results = [];
 
         if (MenuManager?.allBuses?.length) {
@@ -12254,10 +12236,17 @@ function _wireBottomSheetButtons() {
             results.push(...stopResults.slice(0, 5));
         }
 
-        if (runningPlugin && transitCore) {
+        if (networkManager) {
             const lines = Object.entries(transitCore.routes).filter(([id, route]) =>
-                [id, route.s, route.l].some(value => value?.toLowerCase().includes(q))).slice(0, 5);
+                visibleNetworkIds.has(networkOf(id)) && [rawId(id), route.s, route.l, networkName(networkOf(id))]
+                    .some(value => normalizedSearch(value).includes(normalizedSearch(q)))).slice(0, 5);
             lines.forEach(([id, route]) => results.push({ id, route, type: 'line' }));
+        }
+        if (networkManager) {
+            const query = normalizedSearch(q);
+            const matches = [...networkManager.entries.values()].filter(entry =>
+                networkManager.enabled(entry) && normalizedSearch(entry.name + ' ' + entry.region).includes(query)).slice(0, 5);
+            matches.forEach(entry => results.push({ entry, type: 'network' }));
         }
         if (!results.length) {
             bsSearchResults.innerHTML = `
@@ -12280,14 +12269,27 @@ function _wireBottomSheetButtons() {
         });
 
         bsSearchResults.innerHTML = '';
+        for (const { entry } of results.filter(item => item.type === 'network')) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'bs-result-item ns-item';
+            row.textContent = [entry.name, entry.region].filter(Boolean).join(' · ');
+            row.onclick = () => {
+                bsSearchInput.value = '';
+                bsSearchClear.style.display = 'none';
+                bsSearchResults.style.display = 'none';
+                void softSwitchNetwork(entry.id);
+            };
+            bsSearchResults.append(row);
+        }
         for (const { id, route } of lineItems) {
             const row = document.createElement('div');
             row.className = 'mbf-search-line';
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'bs-result-item ns-item';
-            button.textContent = [route.s || id, route.l].filter(Boolean).join(' · ');
-            button.onclick = () => showUpdatePopup('schedule.html?' + new URLSearchParams({ route: id }));
+            button.textContent = [route.s || rawId(id), route.l, networkName(networkOf(id))].filter(Boolean).join(' · ');
+            button.onclick = () => showUpdatePopup('schedule.html?' + new URLSearchParams({ network: networkOf(id), route: rawId(id) }));
             const favorite = document.createElement('button');
             favorite.type = 'button';
             favorite.className = 'bs-result-item ns-item';
@@ -12299,7 +12301,7 @@ function _wireBottomSheetButtons() {
             paint();
             favorite.onclick = () => {
                 if (!favoriteLines.delete(id)) favoriteLines.add(id);
-                const saved = writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+                const saved = saveFavoriteLines(id);
                 paint();
                 void saved?.then(paint);
             };
@@ -12341,7 +12343,7 @@ function _wireBottomSheetButtons() {
                             ${escapeTransitHtml(cluster.name)}
                         </div>
                         <div style="font-size:11px; color:rgba(255,255,255,0.45); margin-top:1px;">
-                            ${cluster.stopIds.length} quai${cluster.stopIds.length > 1 ? 's' : ''}
+                            ${escapeTransitHtml(networkName(cluster.network))} · ${cluster.stopIds.length} quai${cluster.stopIds.length > 1 ? 's' : ''}
                         </div>
                     </div>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
@@ -12391,7 +12393,7 @@ function _wireBottomSheetButtons() {
                 lineEl.innerHTML = `
                     <div style="font-size:11px; opacity:0.55; color:white;
                                 margin-bottom:4px; padding:0 4px;">
-                        ${t('breadcrumb_lines')} ${escapeTransitHtml(lname)}
+                        ${t('breadcrumb_lines')} ${escapeTransitHtml(lname)} · ${escapeTransitHtml(networkName(networkOf(line)))}
                     </div>`;
 
                 items.slice(0, 3).forEach(item => {
@@ -12421,6 +12423,7 @@ function _wireBottomSheetButtons() {
                         if (!marker) return;
                         safeVibrate?.([50, 30, 50], true);
                         soundsUX('MBF_Menu_VehicleSelect');
+                        if (!map.hasLayer(marker)) map.addLayer(marker);
                         map.setView(marker.getLatLng(), 15);
                         marker.openPopup();
                         BottomSheet.collapse();
@@ -12470,19 +12473,16 @@ function _wireBottomSheetButtons() {
 function _refreshBottomSheetGreeting() {
     const sub = document.getElementById('bs-network-name');
     if (!sub) return;
-    sub.hidden = !runningPlugin;
-    sub.textContent = runningPlugin?.metadata.name || '';
+    const names = networkManager?.context.networks.map(entry => entry.name) || [];
+    sub.hidden = names.length < 1;
+    sub.textContent = names.join(' · ');
 }
 
 function getFavoriteSchedules() {
-    const raw = readNetworkPreference('favoriteSchedules') ??
-        (window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteSchedules') : null);
-    try {
-        const values = JSON.parse(raw || '[]');
-        return Array.isArray(values) ? values.filter(item => item?.routeId && item?.stopId) : [];
-    } catch (error) {
-        return [];
-    }
+    return favoriteNetworkIds().flatMap(id => readFavoriteList('favoriteSchedules', id)
+        .filter(item => item?.routeId && item?.stopId)
+        .map(item => ({ ...item, network: id, routeId: networkKey(id, item.routeId), stopId: networkKey(id, item.stopId),
+            stopIds: Array.isArray(item.stopIds) ? item.stopIds.map(stop => networkKey(id, stop)) : undefined })));
 }
 
 function _animateBsHeight(targetHeight, durationMs = 380) {
@@ -12547,7 +12547,7 @@ function _withBsHeightAnimation(fn, threshold = 12) {
  * detecte si un routeid est une ligne de nuit (ex: N10, N20, N21…)
  */
 function _isNightLine(routeId) {
-    const name = lineName[routeId] || routeId;
+    const name = lineName[routeId] || rawId(routeId);
     return /^N\d+/i.test(name.trim());
 }
 
@@ -12555,11 +12555,11 @@ function _isNightLine(routeId) {
  *pr une ligne de jour (ex : 10), retourne le routeid de la ligne de nuit (ex : N10) si elle existe
  */
 function _getNightCounterpart(routeId) {
-    const dayName = lineName[routeId] || routeId;
+    const dayName = lineName[routeId] || rawId(routeId);
     // cheche dans toutes les lignes connues une ligne dont le nom = N + dayname
     const nightName = 'N' + dayName.trim();
     const found = Object.entries(lineName).find(([rid, lname]) =>
-        lname.trim().toUpperCase() === nightName.toUpperCase()
+        networkOf(rid) === networkOf(routeId) && lname.trim().toUpperCase() === nightName.toUpperCase()
     );
     return found ? found[0] : null;
 }
@@ -12568,12 +12568,12 @@ function _getNightCounterpart(routeId) {
  * pr une ligne de nuit (ex : N10), retourne le routeId de la ligne de jour (ex : 10)
  */
 function _getDayCounterpart(routeId) {
-    const nightName = lineName[routeId] || routeId;
+    const nightName = lineName[routeId] || rawId(routeId);
     const match = nightName.match(/^N(\d+)/i);
     if (!match) return null;
     const dayName = match[1];
     const found = Object.entries(lineName).find(([rid, lname]) =>
-        lname.trim() === dayName
+        networkOf(rid) === networkOf(routeId) && lname.trim() === dayName
     );
     return found ? found[0] : null;
 }
@@ -12725,7 +12725,7 @@ function _showNearestStopSkeleton() {
 }
 
 function _refreshBottomSheetFavorites(withAnimation = false) {
-    if (document.getElementById('bs-vehicle-options-panel')) return;
+    if (!networkManager || document.getElementById('bs-vehicle-options-panel')) return;
     if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') return;
     const doRefresh = () => {
     const section = document.getElementById('bs-favorites-section');
@@ -12761,7 +12761,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                             <circle cx="12" cy="10" r="3"/>
                             <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
                         </svg>
-                        <span>${escapeTransitHtml(fav.stopName)}</span>
+                        <span>${escapeTransitHtml(fav.stopName)} · ${escapeTransitHtml(networkName(fav.network))}</span>
                     </div>
                 </div>
                 <div class="bs-fav-card-body">
@@ -12774,7 +12774,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                 safeVibrate?.([30], true);
                 soundsUX?.('MBF_Popup');
                 if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
-                openStopInBottomSheet(fav.stopIds, fav.stopName);
+                openStopInBottomSheet(fav.stopIds, fav.stopName, true);
             });
 
             list.appendChild(card);
@@ -12783,7 +12783,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                 const timesEl = card.querySelector('.bs-fav-times');
                 if (!timesEl || !card.isConnected) return;
 
-                const groups = Object.values(passages).filter(group => group.routeId !== 'Inconnu');
+                const groups = Object.values(passages).filter(group => rawId(group.routeId) !== 'Inconnu');
                 timesEl.replaceChildren();
                 if (!groups.length) {
                     timesEl.innerHTML = `<span class="bs-fav-no-data">${t('nodepartures')}</span>`;
@@ -12866,7 +12866,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                                     18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                         </svg>
                         <span style="font-size:16px; font-weight:700; color:${textColor};">
-                            ${t('line')} ${escapeTransitHtml(lineLbl)}
+                            ${t('line')} ${escapeTransitHtml(lineLbl)} · ${escapeTransitHtml(networkName(favorite.network))}
                         </span>
                     </div>
                     <div style="display:flex; align-items:center; gap:5px; opacity:0.8;">
@@ -12915,7 +12915,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                 soundsUX('MBF_Popup');
                 const cluster = findStopCluster(clusterStopIds);
                 if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
-                openStopInBottomSheet(clusterStopIds, favorite.stopName || stopName);
+                openStopInBottomSheet(clusterStopIds, favorite.stopName || stopName, true);
             });
 
             list.appendChild(card);
@@ -13040,14 +13040,15 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
 }
 
 function _getStopFavorites() {
-    try {
-        const values = JSON.parse(readNetworkPreference('favoriteStops') || '[]');
-        return Array.isArray(values) ? values.filter(item => Array.isArray(item?.stopIds) && item.stopIds.length) : [];
-    } catch { return []; }
+    return favoriteNetworkIds().flatMap(id => readFavoriteList('favoriteStops', id)
+        .filter(item => Array.isArray(item?.stopIds) && item.stopIds.length)
+        .map(item => ({ ...item, network: id, stopIds: item.stopIds.map(stop => networkKey(id, stop)) })));
 }
 
-function _saveStopFavorites(favs) {
-    void writeNetworkPreference('favoriteStops', JSON.stringify(favs));
+function _saveStopFavorites(favs, id) {
+    const values = favs.filter(item => networkOf(item.stopIds[0]) === id)
+        .map(({ network, ...item }) => ({ ...item, stopIds: item.stopIds.map(rawId) }));
+    void writeNetworkPreference('favoriteStops', JSON.stringify(values), id);
 }
 
 function _isStopFavorite(stopIdArr) {
@@ -13073,14 +13074,20 @@ function _toggleStopFavorite(stopIdArr, stopName, btn) {
         if (typeof soundsUX === 'function') soundsUX('MBF_SettingOn');
     }
 
-    _saveStopFavorites(favs);
+    _saveStopFavorites(favs, networkOf(stopIdArr[0]));
     safeVibrate?.([30], true);
     _refreshBottomSheetFavorites(true);
 }
 
 let stopViewSelection = 0;
 
-async function openStopInBottomSheet(stopIds, stopName) {
+let stopToLocate;
+async function openStopInBottomSheet(stopIds, stopName, locate = false) {
+    const ids = Array.isArray(stopIds) ? stopIds : [stopIds];
+    const id = networkOf(ids[0]);
+    if (!requireEnabledNetwork(id)) return;
+    stopToLocate = locate && !findStopCluster(ids) ? ids : null;
+    networkManager.pin('stop', id);
     safeVibrate?.([30], true);
     soundsUX('MBF_Popup');
     _hideNearestStopWidget();
@@ -13151,7 +13158,6 @@ async function openStopInBottomSheet(stopIds, stopName) {
 
     if (content) content.scrollTop = 0;
 
-    const ids = Array.isArray(stopIds) ? stopIds : [stopIds];
     const stopContext = JSON.stringify([...ids].sort());
     if (stopView.dataset.context !== stopContext) expandedDepartureGroups.clear();
     stopView.dataset.context = stopContext;
@@ -13187,27 +13193,47 @@ function openDepartureVehicle(departure) {
     if (!marker || marker !== departure.marker || marker._journeyInstance !== departure.markerInstance ||
         !markerMatchesDeparture(marker, departure, now) ||
         (departure.stopSequence != null && departure.stopSequence < marker._minimumSequence) ||
-        Transit.minutesUntil(departure.time, now) === null || !map.hasLayer(marker)) return;
+        Transit.minutesUntil(departure.time, now) === null) return;
+    if (!map.hasLayer(marker)) map.addLayer(marker);
     map.setView(marker.getLatLng(), 15);
     marker.openPopup();
     BottomSheet.collapse();
 }
 
 async function _collectStopDepartures(stopIds, routeId, destinationId, directionId) {
-    const epoch = networkEpoch;
-    const feed = transitFeed;
-    const { core, routes } = await currentTransitSource().forStops(stopIds, routeId, feed);
-    if (epoch !== networkEpoch) return [];
+    const byNetwork = new Map();
+    for (const stop of stopIds) {
+        const [id, raw] = splitNetworkKey(stop);
+        if (!id || (routeId && id !== networkOf(routeId))) continue;
+        if (!byNetwork.has(id)) byNetwork.set(id, []);
+        byNetwork.get(id).push(raw);
+    }
+    const results = await Promise.allSettled([...byNetwork].map(([id, stops]) =>
+        collectNetworkDepartures(id, stops, rawId(routeId), destinationId, directionId)));
+    if (results.length === 1 && results[0].status === 'rejected') throw results[0].reason;
+    return results.flatMap(result => result.status === 'fulfilled' ? result.value : []).sort((a, b) => a.time - b.time);
+}
+
+async function collectNetworkDepartures(id, stopIds, routeId, destinationId, directionId) {
+    const entry = networkManager?.entries.get(id);
+    const source = entry?.source;
+    if (!entry?.live || !source) return [];
+    const feed = entry.trips;
+    const { core, routes } = await source.forStops(stopIds, routeId, feed);
+    if (entry.source !== source || !entry.live) return [];
     const markerByTrip = new Map();
-    for (const marker of markerPool.active.values()) {
-        const trip = marker.vehicleData?.trip;
+    for (const markerId of entry.markerIds || []) {
+        const marker = markerPool.get(markerId);
+        const trip = marker?.vehicleData?.trip;
         if (!trip?.tripId) continue;
         if (!markerByTrip.has(trip.tripId)) markerByTrip.set(trip.tripId, []);
         markerByTrip.get(trip.tripId).push(marker);
     }
     const now = Date.now() / 1000;
     return Transit.collectDepartures(core, routes, stopIds, { routeId, destinationId, directionId, feed, now })
-        .flatMap(departure => {
+        .flatMap(data => {
+            const departure = { ...data, routeId: networkKey(id, data.routeId), tripId: networkKey(id, data.tripId),
+                stopId: networkKey(id, data.stopId) };
             const matches = markerByTrip.get(departure.tripId)?.filter(marker => markerMatchesDeparture(marker, departure, now));
             const match = matches?.length === 1 ? matches[0] : null;
             if (match && departure.stopSequence != null && departure.stopSequence < match._minimumSequence) return [];
@@ -13373,7 +13399,11 @@ function _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColo
 
     }
 
-    void writeNetworkPreference('favoriteSchedules', JSON.stringify(favs));
+    const id = networkOf(routeId);
+    const values = favs.filter(item => networkOf(item.routeId) === id).map(({ network, ...item }) => ({
+        ...item, routeId: rawId(item.routeId), stopId: rawId(item.stopId), stopIds: item.stopIds?.map(rawId)
+    }));
+    void writeNetworkPreference('favoriteSchedules', JSON.stringify(values), id);
     safeVibrate?.([30], true);
     _refreshBottomSheetFavorites(true);
 }
@@ -13389,7 +13419,7 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
     }
 
     const sortedRoutes = Object.entries(byRoute)
-        .filter(([routeId]) => routeId !== 'Inconnu')
+        .filter(([routeId]) => rawId(routeId) !== 'Inconnu')
         .sort(([, a], [, b]) => {
         const aNext = Math.min(...a.map(e => e.times[0]?.time ?? Infinity));
         const bNext = Math.min(...b.map(e => e.times[0]?.time ?? Infinity));
@@ -13528,6 +13558,13 @@ async function _refreshBottomSheetStopView(initial = false) {
     const stopView = document.getElementById('bs-stop-view');
     if (!stopView || stopView.style.display === 'none') return;
     const selection = stopViewSelection;
+    if (stopToLocate) {
+        const cluster = findStopCluster(stopToLocate);
+        if (cluster) {
+            stopToLocate = null;
+            smoothFlyTo([cluster.lat, cluster.lon], 17);
+        }
+    }
     if (stopRefresh?.selection === selection) {
         stopRefresh.pending = true;
         return;
@@ -13553,6 +13590,8 @@ async function _refreshBottomSheetStopView(initial = false) {
 
 function _restoreBottomSheetTitle({ refresh = true } = {}) {
     ++stopViewSelection;
+    stopToLocate = null;
+    networkManager?.pin('stop', null);
     expandedDepartureGroups.clear();
     _withBsHeightAnimation(() => {
         document.getElementById('bottom-sheet').dataset.stopView = 'false';
@@ -13611,7 +13650,8 @@ function _displayFavTimes(container, departures, favorite) {
 
 function openFavoriteSchedule(favorite) {
     if (!favorite?.routeId || !favorite.stopId) return;
-    const query = new URLSearchParams({ route: favorite.routeId, stop: favorite.stopId });
+    const query = new URLSearchParams({ network: favorite.network || networkOf(favorite.routeId) || window.ACTIVE_NETWORK,
+        route: rawId(favorite.routeId), stop: rawId(favorite.stopId) });
     if (favorite.destinationId) query.set('destination', favorite.destinationId);
     if (favorite.directionId != null) query.set('direction', favorite.directionId);
     showUpdatePopup('schedule.html?' + query);
@@ -13652,9 +13692,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.addEventListener('message', (event) => {
     if (event.origin === location.origin && event.source === document.getElementById('webview-frame')?.contentWindow &&
-        event.data?.action === 'favoriteChanged' && event.data.network === window.ACTIVE_NETWORK &&
-        !runningPlugin && Array.isArray(event.data.favorites)) {
-        localStorage.setItem('favoriteSchedules_' + window.ACTIVE_NETWORK, JSON.stringify(event.data.favorites));
+        event.data?.action === 'favoriteChanged' && networkManager?.entries.get(event.data.network)?.live &&
+        !NetworkPlugins.customId(event.data.network) && Array.isArray(event.data.favorites)) {
+        writeNetworkPreference('favoriteSchedules', JSON.stringify(event.data.favorites), event.data.network);
         _refreshBottomSheetFavorites();
     }
 });
@@ -13662,7 +13702,7 @@ window.addEventListener('message', (event) => {
 
 
 (function initSnapEdgeZoom() {
-    const MIN_ZOOM  = 6;
+    const MIN_ZOOM  = 2;
     const MAX_ZOOM  = 19;
     const SENS      = 0.032;
     const SMOOTH_MS = 180;
@@ -13976,7 +14016,7 @@ function _findNearestVehicleForReport(latlng, maxMeters = 80) {
         if (d < bestDist) {
             bestDist = d;
             best = {
-                routeId: m.line && m.line !== 'Inconnu' ? m.line : null,
+                routeId: networkOf(m.line) === reportNetworkId && rawId(m.line) !== 'Inconnu' ? rawId(m.line) : null,
                 label: String(m.vehicleData?.vehicle?.label || m.vehicleData?.vehicle?.id || id)
                     .replace('TCAR:Vehicle::', '').replace(':LOC', '')
             };
@@ -14009,9 +14049,10 @@ function _reportPopupHtml(id, d) {
 
     let lineBadge = '';
     if (d.routeId) {
-        const color = lineColors[d.routeId] || '#444';
+        const routeId = networkKey(d.network, d.routeId);
+        const color = lineColors[routeId] || '#444';
         lineBadge = `<span class="rpt-line-badge" style="background:${color};color:${getTextColor(color)};">
-            ${_escapeHtml(lineName[d.routeId] || d.routeId)}</span>`;
+            ${_escapeHtml(lineName[routeId] || d.routeId)}</span>`;
     }
 
     let imageHtml = '';
@@ -14146,13 +14187,14 @@ function stopReportsListener() {
 
 function startReportsListener(attempt = 0) {
     stopReportsListener();
-    if (runningPlugin) return;
+    const networks = reportNetworks;
+    if (!networks.size) return;
 
     const db = _reportsDb();
     if (!db || !window.mapInstance) {
         if (attempt < 20) {
             const epoch = networkEpoch;
-            setTimeout(() => { if (epoch === networkEpoch) startReportsListener(attempt + 1); }, 500);
+            setTimeout(() => { if (epoch === networkEpoch && networks === reportNetworks) startReportsListener(attempt + 1); }, 500);
         }
         return;
     }
@@ -14164,13 +14206,11 @@ function startReportsListener(attempt = 0) {
     }
     window._reportsLayer = L.layerGroup().addTo(m);
 
-    const net = window.ACTIVE_NETWORK;
-
     window._reportsUnsub = db.collection('reports')
         .where('expiresAt', '>', firebase.firestore.Timestamp.now())
         .onSnapshot(
             (snap) => {
-                if (net !== window.ACTIVE_NETWORK) return;
+                if (networks !== reportNetworks) return;
                 snap.docChanges().forEach(change => {
                     const id = change.doc.id;
                     const d = change.doc.data();
@@ -14179,7 +14219,7 @@ function startReportsListener(attempt = 0) {
                     const forbidden = containsForbiddenReportContent(d.note);
                     const flagged = (d.abuseCount || 0) >= REPORT_ABUSE_HIDE_THRESHOLD;
 
-                    if (change.type === 'removed' || d.network !== net || expired || !allowedType || forbidden || flagged) {
+                    if (change.type === 'removed' || !networks.has(d.network) || expired || !allowedType || forbidden || flagged) {
                         _removeReportMarker(id);
                         return;
                     }
@@ -14284,7 +14324,7 @@ async function deleteReport(reportId) {
 window.deleteReport = deleteReport;
 
 async function submitReport({ type, note, position, imageB64 = null }) {
-    if (runningPlugin) return false;
+    if (!reportNetworkId) return false;
     const uid = window.MBF_Auth?.currentUid;
     if (!uid) { _requireLoginForReport(); return { ok: false }; }
 
@@ -14344,7 +14384,7 @@ async function submitReport({ type, note, position, imageB64 = null }) {
         lat: position.lat,
         lng: position.lng,
         accuracy: Math.round(position.accuracy || 0),
-        network: window.ACTIVE_NETWORK,
+        network: reportNetworkId,
         uid,
         authorName: _getReportAuthorName(),
         likedBy: [uid],
@@ -14397,7 +14437,7 @@ function closeReportModal() {
 }
 
 function openReportModal(presetType = null) {
-    if (runningPlugin) return;
+    if (!reportNetworkId) return;
     if (document.getElementById('rpt-overlay')) return;
 
     if (!window.MBF_Auth?.isLoggedIn) {
@@ -15060,7 +15100,7 @@ async function submitAbuseReport(reportId, { reason, comment }) {
         reason,
         comment: String(comment || '').trim().slice(0, ABUSE_COMMENT_MAX),
         reportType: entry.data.type || null,
-        network: window.ACTIVE_NETWORK,
+        network: reportNetworkId,
         createdAt: TS.now()
     });
     batch.update(reportRef, { abuseCount: FV.increment(weight) });

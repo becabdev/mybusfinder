@@ -17,4 +17,6 @@ zestbus/proxy-cors/siriconverter/gtfs-realtime-bindings
 zou-express/proxy-cors/siriconverter/gtfs-realtime-bindings
 zou-proximite/proxy-cors/siriconverter/gtfs-realtime-bindings
 .claude
-tests/
+tests/*
+!tests/multi-network.test.cjs
+!tests/multi-network-browser.cjs

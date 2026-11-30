@@ -41,6 +41,7 @@
     <script defer src="network-plugins.js"></script>
     <script defer src="network-plugin-gtfs.js"></script>
     <script defer src="transit.js"></script>
+    <script defer src="multi-network.js"></script>
     <script defer src="network-plugin-source.js"></script>
     <script defer src="network-plugin-account.js"></script>
     <script defer src="network-studio.js"></script>
@@ -177,8 +178,8 @@
       <button id="bs-settings-icon" class="bs-icon-btn" title="Paramètres" aria-label="Paramètres">
         <i class="ti ti-settings" aria-hidden="true"></i>
       </button>
-      <button id="bs-switch-network" class="bs-icon-btn" title="Changer de réseau" aria-label="Changer de réseau">
-        <i class="ti ti-arrows-exchange" aria-hidden="true"></i>
+      <button id="bs-switch-network" class="bs-icon-btn" title="Mes réseaux" aria-label="Mes réseaux" data-i18n-aria="myNetworks">
+        <i class="ti ti-map-2" aria-hidden="true"></i>
       </button>
       <button onclick="window.location.href='https://www.buymeacoffee.com/mybusfinder'" id="bs-donate-icon" class="bs-icon-btn-ignoreboutonsimportants" title="Faire un don" aria-label="Faire un don">
         <i class="ti ti-heart" aria-hidden="true"></i>
@@ -200,7 +201,7 @@
     </button>
     <button type="button" id="bs-network-lines" class="bs-tile">
       <img src="src/bus.png" alt="" width="26" height="26">
-      <span data-i18n="network">Réseau</span>
+      <span data-i18n="vehiclesInService">Véhicules en service</span>
     </button>
     <button type="button" id="bs-service-alerts" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
       <img src="src/newspaper.png" alt="" width="26" height="26">
@@ -266,7 +267,9 @@
                     <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                 </svg>
             </button>
-            <iframe id="webview-frame" src="" frameborder="0"></iframe>
+            <button type="button" id="network-directory-back" class="ns-item" hidden data-i18n="networksInArea">Réseaux de la zone</button>
+            <div id="network-directory" hidden></div>
+            <iframe id="webview-frame" src="" frameborder="0" title="My Bus Finder"></iframe>
         </div>
     </div>
                 
@@ -333,66 +336,9 @@
     </picture>
 </div>
 
-<div id="network-switch-overlay" aria-hidden="true">
-    <div class="ns-card">
-        <div class="ns-progress"><span></span></div>
-    </div>
-</div>
-<style>
-    #network-switch-overlay {
-        position: fixed; inset: 0; z-index: 99999;
-        background: rgba(8,10,18,0.92);
-        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-        display: flex; align-items: center; justify-content: center;
-        opacity: 0; pointer-events: none;
-        transition: opacity 0.32s ease;
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-        color: white;
-    }
-    #network-switch-overlay.visible {
-        opacity: 1; pointer-events: auto;
-    }
-    #network-switch-overlay .ns-card {
-        display: flex; flex-direction: column; align-items: center; gap: 18px;
-        padding: 28px 32px;
-        transform: translateY(8px); opacity: 0;
-        transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.4s ease;
-    }
-    #network-switch-overlay.visible .ns-card {
-        transform: translateY(0); opacity: 1;
-    }
-    #network-switch-overlay .ns-card img {
-        width: 84px; height: 84px;
-        object-fit: contain;
-        border-radius: 18px;
-        background: rgba(255,255,255,0.06);
-        padding: 10px;
-        animation: ns-pulse 1.6s ease-in-out infinite;
-    }
-    #network-switch-overlay .ns-progress {
-        width: 200px; height: 3px;
-        background: rgba(255,255,255,0.08);
-        border-radius: 999px; overflow: hidden;
-    }
-    #network-switch-overlay .ns-progress span {
-        display: block; height: 100%; width: 40%;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.85), transparent);
-        animation: ns-slide 1.4s ease-in-out infinite;
-    }
-    #network-switch-overlay .ns-text {
-        font-size: 13px;
-        opacity: 0.7;
-        letter-spacing: 0.04em;
-    }
-    @keyframes ns-pulse {
-        0%, 100% { transform: scale(1); opacity: 1; }
-        50% { transform: scale(0.95); opacity: 0.85; }
-    }
-    @keyframes ns-slide {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(350%); }
-    }
-</style>
+<div id="map-network-status" role="status" hidden></div>
+
+
 
 
 </html>

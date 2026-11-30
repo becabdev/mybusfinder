@@ -254,9 +254,8 @@
         return null;
     }
     function embeddedSource(id) {
-        if (!customId(id)) return scope.Transit.createSource(id);
         const shared = host()?.activeSource?.(id);
-        if (!shared) return null;
+        if (!shared) return customId(id) ? null : scope.Transit.createSource(id);
         // A timetable or alerts view can be closed independently of the shared network.
         const controller = new AbortController();
         const abort = () => {

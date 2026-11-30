@@ -1,0 +1,363 @@
+// Run with MBF_BROWSER=/path/to/chromium node tests/multi-network-browser.cjs.
+// Uses local, colliding GTFS fixtures and Chromium's debugging pipe.
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { createServer } = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: pause } = require('node:timers/promises');
+const protobuf = require('../src/defer/protobuf.js');
+const MultiNetwork = require('../app/multi-network.js');
+
+const root = path.resolve(__dirname, '..');
+const baseline = process.env.MBF_BASELINE_ROOT;
+const type = protobuf.parse(fs.readFileSync(path.join(root, 'app/gtfs-realtime.proto'), 'utf8')).root.lookupType('transit_realtime.FeedMessage');
+const fixtureRows = [
+    ['palmbus', 'Palm Bus', [43.550, 7.020], '0074A9'],
+    ['lignesdazur', 'Lignes d’Azur', [43.556, 7.034], 'BA532D'],
+    ['reseauastuce', 'Réseau Astuce', [49.445, 1.105], '427349']
+];
+const fleetSize = 80;
+const media = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css',
+    '.json': 'application/json', '.png': 'image/png', '.wav': 'audio/wav' };
+const replies = new Map();
+const requestLog = [];
+let configuration;
+let failNice = false;
+
+function scheduleTime(epoch) {
+    return new Date(epoch * 1000).toISOString().slice(11, 19);
+}
+
+function loadFixture() {
+    const epoch = Math.floor(Date.now() / 1000);
+    const serviceDate = new Date(epoch * 1000).toISOString().slice(0, 10).replaceAll('-', '');
+    const networks = [];
+    for (const [id, name, [lat, lon], color] of fixtureRows) {
+        const routes = { R: { s: '12', l: name + ' Ligne principale', c: color } };
+        const stops = {
+            A: { n: name + ' Alpha', lat, lon },
+            B: { n: name + ' Beta', lat, lon: lon + 0.012 },
+            C: { n: name + ' Terminus', lat, lon: lon + 0.022 }
+        };
+        for (let i = 0; i < 1500; i++) {
+            stops['P' + i] = { n: name + ' Point ' + i, lat: lat + (i % 30) / 1700, lon: lon + (i % 47) / 1800 };
+        }
+        const core = { timezone: 'UTC', routes, stops, calendar: {}, calendarDates: { [serviceDate]: { added: ['S'] } } };
+        const coordinates = [[lat, lon], [lat, lon + 0.012], [lat, lon + 0.022]];
+        const visits = coordinates.map((_, index) => ({
+            stop_id: ['A', 'B', 'C'][index], stop_sequence: index + 1, departure_time: scheduleTime(epoch + 120 + index * 210)
+        }));
+        const trips = Array.from({ length: fleetSize }, (_, i) => ({
+            trip_id: 'T' + i, route_id: 'R', service_id: 'S', direction_id: '0', trip_headsign: name + ' Terminus', shape_id: 'S'
+        }));
+        const base = '/app/networks/' + id;
+        const batch = Object.fromEntries(trips.map(trip => [trip.trip_id, { trip, stops: visits, frequencies: [] }]));
+        const route = { trips, stopTimes: Object.fromEntries(trips.map(trip => [trip.trip_id, visits])), frequencies: {} };
+        for (const [operation, value] of Object.entries({
+            core, route, stop_times_by_trips: batch, stop_journeys: { R: route }, prediction_shapes: { S: coordinates }
+        })) {
+            replies.set(base + '/proxy-cors/proxy_gtfs.php?action=' + operation, () => [200, value, 'application/json', 'fixture']);
+        }
+        replies.set(base + '/proxy-cors/proxy_geojson.php', () => [200, { type: 'FeatureCollection', features: [{
+            type: 'Feature', properties: { route_id: 'R' },
+            geometry: { type: 'LineString', coordinates: coordinates.map(([y, x]) => [x, y]) }
+        }] }]);
+        replies.set(base + '/setvar/vehicules/index.php', () => [200, []]);
+        replies.set(base + '/proxy-cors/track_vehicule.php', () => [200, {}]);
+        const feeds = {};
+        for (const kind of ['vehpos', 'tripupdate', 'servicealerts']) {
+            feeds[kind] = 'https://example.org/' + id + '/' + kind;
+            replies.set(base + '/proxy-cors/proxy_' + kind + '.php', () => {
+                if (failNice && id === 'lignesdazur' && kind === 'vehpos') return [503, {}];
+                const now = Math.floor(Date.now() / 1000);
+                const entities = trips.map((trip, index) => {
+                    const descriptor = { tripId: trip.trip_id, routeId: 'R', startDate: serviceDate, directionId: 0 };
+                    return kind === 'vehpos' ? { id: 'E' + index, vehicle: {
+                        trip: descriptor, vehicle: { id: 'V' + index, label: 'Bus ' + index }, timestamp: now - 2,
+                        position: { latitude: lat + index / 100000, longitude: lon + ((now - epoch) * 8 + index) / 100000, speed: 8, bearing: 90 }
+                    } } : { id: 'E' + index, tripUpdate: {
+                        trip: descriptor, timestamp: now,
+                        stopTimeUpdate: [{ stopId: 'B', stopSequence: 2, departure: { time: epoch + 400, delay: 60 } }]
+                    } };
+                });
+                const entity = kind === 'servicealerts' ? [{ id: 'E0', alert: {
+                    informedEntity: [{ routeId: 'R' }], headerText: { translation: [{ text: 'Alerte ' + name, language: 'fr' }] }
+                } }] : entities;
+                const message = type.fromObject({ header: { gtfsRealtimeVersion: '2.0', timestamp: now }, entity });
+                return [200, Buffer.from(type.encode(message).finish()), 'application/x-protobuf'];
+            });
+        }
+        networks.push({ id, name, region: name, settings: { networkname: id, theme: { maincolor: '#' + color },
+            map: { defaultzoom: '[' + lat + ', ' + lon + '], 14' }, proxy: feeds } });
+    }
+    configuration = { default: 'palmbus', groups: [{ label: 'Réseaux de test', networks }] };
+    replies.set('/app/networks-index.json', () => [200, configuration]);
+    replies.set('/app/networks/coverage.php', () => [200, {}]);
+}
+loadFixture();
+
+const accountFixture = `
+(() => {
+    const user = { uid: 'account-fixture', displayName: 'Compte de test', email: 'fixture@example.org' };
+    const listeners = new Set();
+    const snapshots = settings => ({ exists: true, data: () => ({ settings }) });
+    window.accountWrites = [];
+    window.applyAccountSettings = settings => listeners.forEach(listener => listener(snapshots(settings)));
+    const firestore = () => ({
+        collection(name) {
+            const empty = { metadata: { fromCache: false, hasPendingWrites: false }, docs: [], docChanges: () => [] };
+            const emptyCollection = { where: () => emptyCollection, limit: () => emptyCollection, onSnapshot(...args) {
+                const listener = typeof args[0] === 'function' ? args[0] : args[1];
+                queueMicrotask(() => listener(empty));
+                return () => {};
+            } };
+            if (name !== 'users') return { ...emptyCollection, doc: () => ({ collection: () => emptyCollection }) };
+            return { doc: () => ({
+                get: async () => snapshots({}),
+                onSnapshot(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+                set: async data => accountWrites.push(data),
+                update: async () => {}
+            }) };
+        }
+    });
+    firestore.Timestamp = { now: () => ({ toMillis: () => Date.now() }) };
+    firestore.FieldValue = { serverTimestamp: Date.now };
+    window.firebase = { apps: [], initializeApp() { this.apps.push({}); }, firestore,
+        auth: () => ({ currentUser: user, onAuthStateChanged(listener) { queueMicrotask(() => listener(user)); return () => {}; } })
+    };
+})();
+`;
+replies.set('/fake-firebase/firebase-app-compat.js', () => [200, Buffer.from(accountFixture), 'application/javascript']);
+for (const part of ['auth', 'firestore']) {
+    replies.set('/fake-firebase/firebase-' + part + '-compat.js', () => [200, Buffer.alloc(0), 'application/javascript']);
+}
+
+const server = createServer((req, res) => {
+    req.resume();
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const useBaseline = url.pathname.startsWith('/baseline/');
+    const pathname = useBaseline ? url.pathname.slice('/baseline'.length) : url.pathname;
+    const file = pathname === '/app/' ? '/app/index.html' : pathname;
+    const operation = pathname + (url.searchParams.has('action') ? '?action=' + url.searchParams.get('action') : '');
+    const hit = replies.get(operation);
+    const respond = ([status, value, contentType = 'application/json', revision]) => {
+        const data = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
+        requestLog.push({ pathname, operation, size: data.length });
+        res.writeHead(status, { 'Content-Type': contentType, 'Content-Length': data.length, 'Cache-Control': 'no-store',
+            ...(revision ? { 'X-GTFS-Revision': revision } : {}) });
+        res.end(data);
+    };
+    if (hit) {
+        if (pathname.includes('lignesdazur') && operation.endsWith('=core')) {
+            setTimeout(() => { if (!res.destroyed) respond(hit()); }, 450);
+        } else respond(hit());
+        return;
+    }
+    if (pathname.endsWith('defaultzoom.txt')) {
+        return respond([200, Buffer.from('[43.55, 7.02], 14'), 'text/plain']);
+    }
+    const original = useBaseline && baseline && path.join(baseline, file);
+    const target = original && fs.existsSync(original) ? original : path.join(root, file);
+    fs.readFile(target, (error, data) => {
+        if (error) return respond([404, {}]);
+        if (file === '/app/index.html' && url.searchParams.has('account-fixture')) {
+            data = Buffer.from(data.toString().replace('https://www.gstatic.com/firebasejs/10.13.0/', '/fake-firebase/'));
+        }
+        respond([200, data, media[path.extname(file)] || 'application/octet-stream']);
+    });
+});
+
+async function run() {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mbf-multinetwork-'));
+    const browser = spawn(process.env.MBF_BROWSER || 'chromium', [
+        '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
+        '--disable-background-networking', '--remote-debugging-pipe', '--user-data-dir=' + profile, 'about:blank'
+    ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const pending = new Map();
+    const errors = new Map();
+    let seq = 0, incoming = '';
+    browser.once('error', error => { for (const op of pending.values()) op.reject(error); });
+    browser.stdio[4].on('data', chunk => {
+        incoming += chunk;
+        let delimiter;
+        while ((delimiter = incoming.indexOf('\0')) >= 0) {
+            const message = JSON.parse(incoming.slice(0, delimiter));
+            incoming = incoming.slice(delimiter + 1);
+            const operation = pending.get(message.id);
+            if (operation) {
+                pending.delete(message.id);
+                if (message.error) operation.reject(new Error(message.error.message));
+                else operation.resolve(message.result);
+            }
+            if (message.method === 'Runtime.exceptionThrown') errors.get(message.sessionId)?.push(message.params.exceptionDetails);
+        }
+    });
+    function call(method, params = {}, sessionId) {
+        return new Promise((resolve, reject) => {
+            if (browser.exitCode !== null) return reject(new Error('Chromium exited'));
+            pending.set(++seq, { resolve, reject });
+            browser.stdio[3].write(JSON.stringify({ id: seq, method, params, sessionId }) + '\0');
+        });
+    }
+    async function tab(prefix, mobile, extraQuery = '') {
+        const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+        const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+        const send = (method, params) => call(method, params, sessionId);
+        const exceptions = [];
+        errors.set(sessionId, exceptions);
+        await send('Page.enable');
+        await send('Runtime.enable');
+        await send('Network.enable');
+        await send('Performance.enable');
+        await send('Network.setBlockedURLs', { urls: ['https://*'] });
+        if (mobile) {
+            await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+            await send('Emulation.setCPUThrottlingRate', { rate: 4 });
+        }
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+            localStorage.setItem('termsconds20261130.1', 'true');
+            localStorage.setItem('premiereUtilisation', 'true');
+            localStorage.setItem('isStandardView', 'true');
+            localStorage.setItem('preferredLanguage', 'fr');
+            localStorage.setItem('improvedVehiclePositions', 'true');
+            window.longTasks = [];
+            new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => entry.duration)))
+                .observe({ type: 'longtask', buffered: true });
+        ` });
+        await send('Page.navigate', { url: origin + prefix + '/app/?network=palmbus' + extraQuery });
+        const evaluate = async expression => {
+            const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+            if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+            return result.value;
+        };
+        async function expect(condition) {
+            for (let i = 0; i < 180; i++) {
+                if (await evaluate('Boolean(' + condition + ')').catch(() => false)) return;
+                await pause(70);
+            }
+            throw new Error(condition + '\n' + JSON.stringify(exceptions));
+        }
+        return { send, evaluate, expect, exceptions, close: () => call('Target.closeTarget', { targetId }) };
+    }
+    async function metrics(browserTab, offset) {
+        const { metrics: data } = await browserTab.send('Performance.getMetrics');
+        const values = Object.fromEntries(data.map(item => [item.name, item.value]));
+        const transport = requestLog.slice(offset).filter(item =>
+            item.pathname.startsWith('/app/networks/') && item.pathname.endsWith('.php'));
+        return {
+            readyMs: Math.round(await browserTab.evaluate('performance.now()')),
+            jsHeapMB: Number((values.JSHeapUsedSize / 1048576).toFixed(2)),
+            taskMs: Math.round(values.TaskDuration * 1000),
+            transportRequests: transport.length,
+            transportBytes: transport.reduce((total, item) => total + item.size, 0),
+            longTasks: await browserTab.evaluate('longTasks.length')
+        };
+    }
+    const deadline = setTimeout(() => browser.kill('SIGKILL'), 55000);
+    try {
+        if (baseline) {
+            const offset = requestLog.length;
+            const old = await tab('/baseline', false);
+            await old.expect(`markerPool.active.size >= ${fleetSize} && gtfsInitialized &&
+                markerPool.get('V0')?._journeyStops.length > 1 && geoJsonLines.length`);
+            console.log('baseline, one network', await metrics(old, offset));
+            await old.close();
+        }
+        const offset = requestLog.length;
+        const app = await tab('', false);
+        const { evaluate, expect } = app;
+        const key = (id, raw) => JSON.stringify(MultiNetwork.key(id, raw));
+        await expect('markerPool.active.size === ' + fleetSize * 2);
+        assert.equal(requestLog.slice(offset).some(req => req.pathname.includes('reseauastuce') && req.pathname.includes('/proxy_')), false);
+        await evaluate('window.initialMap = map; void 0');
+        await expect(`markerPool.get(${key('palmbus', 'V0')})._journeyStops.length > 1 &&
+            markerPool.get(${key('lignesdazur', 'V0')})._journeyStops.length > 1`);
+        await expect('geoJsonLines.length === 2');
+        console.log('current, two networks', await metrics(app, offset));
+        assert(await evaluate(`lineColors[${key('palmbus', 'R')}] !== lineColors[${key('lignesdazur', 'R')}]`));
+        assert(await evaluate(`stopNameMap[${key('palmbus', 'B')}] !== stopNameMap[${key('lignesdazur', 'B')}]`));
+        await expect(`vehiclePrediction.engine.get(${key('palmbus', 'V0')}) &&
+            vehiclePrediction.engine.get(${key('lignesdazur', 'V0')}) &&
+            networkManager.entries.get('palmbus').predictionGeometry.shapes.get('S')?.shape &&
+            networkManager.entries.get('lignesdazur').predictionGeometry.shapes.get('S')?.shape`);
+        await evaluate("document.getElementById('bs-network-lines').click()");
+        await expect("document.querySelectorAll('.menu-network-heading').length === 2");
+        await evaluate("closeMenu(); showUpdatePopup('alerts.html')");
+        await expect("document.querySelectorAll('#network-directory [data-alert]').length === 2");
+        await evaluate("closeUpdatePopup(); showUpdatePopup('schedule.html')");
+        await expect("document.querySelectorAll('#network-directory .network-directory-line').length === 2");
+        await evaluate("document.querySelector('#network-directory .network-directory-line').click()");
+        await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#destinations-view.active, #stops-view.active')");
+        await evaluate("map.setView([49.445, 1.105], 14, { animate: false }); void 0");
+        await expect("visibleNetworkIds.size === 1 && visibleNetworkIds.has('reseauastuce')");
+        assert(await evaluate("map === initialMap && document.getElementById('webview-frame').hasAttribute('src')"));
+        await evaluate("document.getElementById('network-directory-back').click()");
+        await expect("document.querySelector('#network-directory h3')?.textContent === 'Réseau Astuce'");
+        await evaluate(`closeUpdatePopup(); openFavoriteSchedule({ network: 'palmbus', routeId: ${key('palmbus', 'R')},
+            stopId: ${key('palmbus', 'B')}, destinationId: 'C', directionId: '0' })`);
+        await expect("new URL(document.getElementById('webview-frame').src).searchParams.get('network') === 'palmbus'");
+        await evaluate("closeUpdatePopup(); map.setView([43.55, 7.02], 14); openNetworkSwitcher(); void 0");
+        await expect("document.querySelector('dialog.network-settings')?.open");
+        await evaluate("document.querySelector('[data-network=lignesdazur][role=switch]').click()");
+        await expect(`!visibleNetworkIds.has('lignesdazur') && !markerPool.has(${key('lignesdazur', 'V0')})`);
+        failNice = true;
+        await evaluate("document.querySelector('[data-network=lignesdazur][role=switch]').click(); closeNetworkSwitcher()");
+        await expect(`networkManager.entries.get('lignesdazur').errors.has('positions') &&
+            markerPool.has(${key('palmbus', 'V0')})`);
+        assert(await evaluate('map === initialMap'));
+        failNice = false;
+        await evaluate('networkManager.refresh()');
+        await expect(`markerPool.has(${key('lignesdazur', 'V0')})`);
+        await evaluate("map.setView([20, 0], 4); void 0");
+        await expect('networkManager.context.wide && markerPool.active.size === 0 && geoJsonLines.length === 0');
+        await app.send('HeapProfiler.collectGarbage');
+        const unloaded = await metrics(app, offset);
+        for (let i = 0; i < 6; i++) {
+            await evaluate("map.setView([49.445, 1.105], 13); map.setView([43.55, 7.02], 14); void 0");
+            await expect('markerPool.active.size === ' + fleetSize * 2);
+            await evaluate("map.setView([20, 0], 4); void 0");
+            await expect('networkManager.context.wide && !markerPool.active.size && !vehiclePrediction.engine.get(networkKey("palmbus","V0"))');
+        }
+        await app.send('HeapProfiler.collectGarbage');
+        const cycled = await metrics(app, offset);
+        console.log('unloaded JS heap before and after six cycles', unloaded.jsHeapMB, cycled.jsHeapMB, 'MB');
+        await evaluate("map.setView([20, 0], 15); void 0");
+        await expect("!networkManager.context.wide && !networkManager.context.area.length");
+        await evaluate("networkManager.setOfficial([...networkManager.entries.keys()], false)");
+        await expect('!networkManager.context.enabled');
+        await app.send('Page.reload');
+        await expect("networkManager?.context.enabled === 0 && map");
+        await evaluate("localStorage.removeItem(MultiNetwork.preferencesKey); networkManager.updatePreferences()");
+        assert.equal(app.exceptions.length, 0, JSON.stringify(app.exceptions));
+        await app.close();
+
+        const mobile = await tab('', true);
+        await mobile.expect('markerPool.active.size === ' + fleetSize * 2);
+        await mobile.evaluate('openNetworkSwitcher()');
+        await mobile.expect("document.querySelector('.network-settings')?.getBoundingClientRect().width < 390");
+        console.log('mobile layout', await mobile.evaluate(`({ width: innerWidth, dialogWidth: Math.round(document.querySelector('.network-settings').getBoundingClientRect().width) })`));
+        assert.equal(mobile.exceptions.length, 0, JSON.stringify(mobile.exceptions));
+        await mobile.close();
+
+        const account = await tab('', false, '&account-fixture');
+        await account.expect("MBF_Auth.isLoggedIn && PluginAccount.state.status === 'synced' && networkManager");
+        await account.evaluate("networkManager.setOfficial(['palmbus'], false)");
+        await account.expect("accountWrites.some(write => JSON.parse(write.settings.officialNetworkActivation || '{}').palmbus === false)");
+        await account.evaluate("applyAccountSettings({officialNetworkActivation: JSON.stringify({ lignesdazur: false })})");
+        await account.expect("networkManager.enabled(networkManager.entries.get('palmbus')) && !networkManager.enabled(networkManager.entries.get('lignesdazur'))");
+        assert.equal(account.exceptions.length, 0, JSON.stringify(account.exceptions));
+        await account.close();
+        console.log('Browser scenarios passed on desktop, mobile Chromium emulation and a mocked account.');
+    } finally {
+        clearTimeout(deadline);
+        browser.kill();
+        await pause(200);
+        fs.rmSync(profile, { recursive: true, force: true });
+    }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());

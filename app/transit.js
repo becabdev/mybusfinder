@@ -249,6 +249,7 @@
             });
         }
         if (!validateSnapshot(latest, previous?.order, now)) {
+            if (!previous) return previous;
             // Some publishers reuse the header timestamp while individual GPS observations advance.
             let advanced;
             for (const [id, position] of vehicles) {
@@ -264,6 +265,28 @@
             if (old?.identity === position.identity && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
         }
         return { order: latest, vehicles };
+    }
+
+    function acceptServiceAlerts(previous, message, now) {
+        const time = timestamp(message.header.timestamp);
+        if (message.header.incrementality === 1) throw new Error('Flux d’alertes différentiel');
+        if (!validateSnapshot(time, previous?.time, now, 600)) return previous;
+        const entities = new Map();
+        for (const entity of message.entity) {
+            if (entity.alert && !entity.isDeleted) entities.set(entity.id, entity.alert);
+        }
+        return { time, entities };
+    }
+
+    function activeServiceAlerts(snapshot, now) {
+        if (!snapshot || !isFresh(snapshot.time, now, 600)) return [];
+        return [...snapshot.entities].filter(([, alert]) => !alert.activePeriod?.length ||
+            alert.activePeriod.some(period => now >= (timestamp(period.start) ?? 0) && now < (timestamp(period.end) ?? Infinity)));
+    }
+
+    function localizedAlertText(translated, lang) {
+        const entries = translated?.translation?.filter(item => item.text?.trim()) || [];
+        return (entries.find(item => item.language?.split('-')[0] === lang) || entries[0])?.text.trim() || '';
     }
 
     function minutesUntil(time, now) {
@@ -730,6 +753,37 @@
         }
     }
 
+    const requestQueue = [];
+    let activeRequests = 0;
+
+    function limitedRequest(url, options = {}, timeout) {
+        const signal = options.signal;
+        if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
+        return new Promise((resolve, reject) => {
+            const item = { url, options, timeout, resolve, reject, cancel: () => {
+                const index = requestQueue.indexOf(item);
+                if (index === -1) return;
+                requestQueue.splice(index, 1);
+                reject(new DOMException('Opération annulée', 'AbortError'));
+            } };
+            signal?.addEventListener('abort', item.cancel, { once: true });
+            requestQueue.push(item);
+            drainRequests();
+        });
+    }
+
+    function drainRequests() {
+        while (activeRequests < 8 && requestQueue.length) {
+            const { url, options, timeout, resolve, reject, cancel } = requestQueue.shift();
+            options.signal?.removeEventListener('abort', cancel);
+            activeRequests++;
+            request(url, options, timeout).then(resolve, reject).finally(() => {
+                activeRequests--;
+                drainRequests();
+            });
+        }
+    }
+
     let feedMessage;
     async function decode(buffer) {
         if (!feedMessage) {
@@ -743,12 +797,55 @@
         return data;
     }
 
-    function createSource(network, plugin) {
+    let tripWorker;
+    let nextTripJob = 0;
+    const tripWorkerJobs = new Map();
+
+    function normalizeBinaryTrips(buffer, signal) {
+        const local = () => decode(buffer).then(normalizeFeed);
+        if (typeof Worker !== 'function' || signal.aborted) return local();
+        if (!tripWorker) {
+            try { tripWorker = new Worker('worker.js'); }
+            catch { return local(); }
+            tripWorker.onmessage = ({ data }) => {
+                const job = tripWorkerJobs.get(data.id);
+                if (!job) return;
+                if (data.error) job.finish(null, new Error(data.error));
+                else job.finish(data.feed);
+            };
+            tripWorker.onerror = () => {
+                tripWorker?.terminate();
+                tripWorker = null;
+                for (const job of tripWorkerJobs.values()) job.fallback();
+            };
+        }
+        return new Promise((resolve, reject) => {
+            const id = ++nextTripJob;
+            const finish = (feed, error) => {
+                if (!tripWorkerJobs.delete(id)) return;
+                signal.removeEventListener('abort', abort);
+                clearTimeout(timeout);
+                if (error) reject(error); else resolve(feed);
+            };
+            const abort = () => finish(null, new DOMException('Opération annulée', 'AbortError'));
+            const fallback = () => local().then(feed => finish(feed), error => finish(null, error));
+            const timeout = setTimeout(fallback, 8000);
+            tripWorkerJobs.set(id, { finish, fallback });
+            signal.addEventListener('abort', abort, { once: true });
+            // Retain the original for retries and concurrent viewers of a shared feed.
+            const payload = buffer.slice(0);
+            try { tripWorker.postMessage({ id, payload, binary: true }, [payload]); }
+            catch { void fallback(); }
+        });
+    }
+
+    function createSource(network, plugin, feeds) {
         const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
         const cache = new Map();
+        const realtimeCache = new Map();
         const controller = new AbortController();
         const adapter = plugin && scope.PluginTransit.create(plugin, controller.signal);
-        const available = type => !plugin || !!scope.NetworkPlugins.feedFor(plugin, type);
+        const available = type => plugin ? !!scope.NetworkPlugins.feedFor(plugin, type) : feeds?.[type] !== null;
         const interval = (type, official) => plugin ? (scope.NetworkPlugins.feedFor(plugin, type)?.refreshInterval ?? 60) * 1000 : official;
         let revision = null;
         let generation = 0;
@@ -758,6 +855,7 @@
         controller.signal.addEventListener('abort', () => {
             for (const { reject } of pending.splice(0)) reject(abortError());
             cache.clear();
+            realtimeCache.clear();
         }, { once: true });
 
         function json(query, options) {
@@ -780,7 +878,7 @@
                 requests++;
                 const { query, options, resolve, reject } = pending.shift();
                 const cache = options?.method === 'POST' ? 'no-store' : 'no-cache';
-                request(base + 'proxy_gtfs.php?' + query, { cache, ...options, signal: controller.signal }, 45000)
+                limitedRequest(base + 'proxy_gtfs.php?' + query, { cache, ...options, signal: controller.signal }, 45000)
                     .then(resolve, reject).finally(() => { requests--; drain(); });
             }
         }
@@ -883,10 +981,36 @@
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
         function realtime(type = 'tripupdate', withTiming = false, decoder = decode) {
+            if (controller.signal.aborted) return Promise.reject(abortError());
             if (adapter) return adapter.realtime(type, withTiming);
-            return request(base + 'proxy_' + type + '.php', { binary: true, withTiming, signal: controller.signal }, 10000)
-                .then(async result => withTiming ? { message: await decoder(result.buffer), timing: result.timing } : decoder(result));
+            const feed = feeds?.[type] || type;
+            const proxy = feeds?.vehpos === feed ? 'vehpos' : type;
+            let entry = realtimeCache.get(feed);
+            if (!entry || (!entry.pending && Date.now() - entry.at >= 2000)) {
+                entry = { pending: true };
+                entry.promise = limitedRequest(base + 'proxy_' + proxy + '.php', {
+                    binary: true, withTiming: true, signal: controller.signal
+                }, 10000).then(result => {
+                    entry.at = Date.now();
+                    return result;
+                }).catch(error => {
+                    if (realtimeCache.get(feed) === entry) realtimeCache.delete(feed);
+                    throw error;
+                }).finally(() => { entry.pending = false; });
+                realtimeCache.set(feed, entry);
+            }
+            return entry.promise.then(async ({ buffer, timing }) => {
+                const message = await (decoder === decode ? (entry.decoded ||= decode(buffer)) : decoder(buffer));
+                return withTiming ? { message, timing } : message;
+            });
         }
+        function tripUpdates() {
+            if (adapter || (feeds?.tripupdate && feeds.tripupdate === feeds.vehpos)) {
+                return realtime('tripupdate').then(normalizeFeed);
+            }
+            return realtime('tripupdate', false, buffer => normalizeBinaryTrips(buffer, controller.signal));
+        }
+
         function batch(action, parameter, ids, signal) {
             if (adapter) {
                 if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
@@ -894,20 +1018,29 @@
             }
             const body = new URLSearchParams();
             for (const id of ids) body.append(parameter + '[]', id);
-            return request(base + 'proxy_gtfs.php?action=' + action, { method: 'POST', body, signal: signal || controller.signal }, 8000);
+            const abort = new AbortController();
+            const cancel = () => abort.abort();
+            if (signal?.aborted || controller.signal.aborted) cancel();
+            signal?.addEventListener('abort', cancel, { once: true });
+            controller.signal.addEventListener('abort', cancel, { once: true });
+            return limitedRequest(base + 'proxy_gtfs.php?action=' + action, { method: 'POST', body, signal: abort.signal }, 8000)
+                .finally(() => {
+                    signal?.removeEventListener('abort', cancel);
+                    controller.signal.removeEventListener('abort', cancel);
+                });
         }
         function geometry() {
-            return adapter ? adapter.query('geometry') : request(base + 'proxy_geojson.php', { signal: controller.signal });
+            return adapter ? adapter.query('geometry') : limitedRequest(base + 'proxy_geojson.php', { cache: 'default', signal: controller.signal });
         }
-        return { core, route, forStops, realtime, batch, geometry, available, interval,
+        return { core, route, forStops, realtime, tripUpdates, batch, geometry, available, interval,
             signal: controller.signal, dispose: () => controller.abort() };
     }
 
     const Transit = {
         REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
-        vehicleJourney, vehicleUpcomingStops, request, direction, minutesUntil, lastPassengerStop,
-        acceptTripUpdates, acceptVehiclePositions, validateSnapshot, createPoll
+        vehicleJourney, vehicleUpcomingStops, request, limitedRequest, direction, minutesUntil, lastPassengerStop,
+        acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = Transit;
     else scope.Transit = Transit;

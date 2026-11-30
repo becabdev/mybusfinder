@@ -246,6 +246,18 @@ function gtfsBuild($zipPath, $path) {
         }
     }
 
+    $coverage = [];
+    foreach (array_keys($stopRoutes) as $id) {
+        $stop = $stops[$id];
+        if (($stop['type'] !== '' && $stop['type'] !== '0') ||
+            !is_numeric($stop['lat']) || !is_numeric($stop['lon'])) continue;
+        $lat = (float)$stop['lat'];
+        $lon = (float)$stop['lon'];
+        if (abs($lat) > 90 || abs($lon) > 180) continue;
+        if ($lon === 180.0) $lon = -180.0;
+        $coverage[(int)floor($lat / 0.05) * 10000 + (int)floor($lon / 0.05)] = true;
+    }
+    gtfsWrite($path . '/coverage.json', gtfsJson(array_keys($coverage)));
     gtfsWrite($path . '/routes.json', gtfsJson((object)$routes));
     gtfsWrite($path . '/stops.json', gtfsJson((object)$stops));
     gtfsWrite($path . '/core.json', gtfsJson([
