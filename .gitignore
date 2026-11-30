@@ -20,12 +20,4 @@ zou-proximite/proxy-cors/siriconverter/gtfs-realtime-bindings
 tests/*
 !tests/multi-network.test.cjs
 !tests/multi-network-browser.cjs
-
-# My Bus Finder Store
-/functions/plugin-store/node_modules/
-/functions/plugin-store/shared/
-/functions/plugin-store/.env.local
-!tests/plugin-store.test.cjs
-!tests/plugin-store-emulator.cjs
-!tests/plugin-store-browser.cjs
 docs/*

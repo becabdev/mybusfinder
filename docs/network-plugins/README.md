@@ -61,19 +61,7 @@ Une seule écoute par compte synchronise la liste. Une installation lit les 20 e
 
 Avant activation sur BecabConnect, fusionnez le bloc `match /mbfPluginAccounts/{uid}/networks/{slot}` de l’[exemple de règles](firestore.rules) dans le ruleset réel. Vérifiez l’absence de règles générales qui accorderaient un droit plus large sur le même chemin, puis testez les règles combinées sur un projet de préproduction. Le fichier fourni seul est adapté à l’émulateur des plugins. Il ne contient pas les droits des collections existantes. Si BecabConnect implémente la suppression d’un compte, incluez la suppression récursive de `mbfPluginAccounts/{uid}` dans ce flux, y compris les sous-collections.
 
-Le [Store communautaire](STORE.md) publie des copies distinctes des manifestes privés, conserve les versions et permet de les installer depuis BecabConnect. Le guide couvre les fonctions Firebase, les index, les règles et la mise en production.
-
-### Accès au Store depuis Nightly
-
-Le Store autorise par défaut `https://mybusfinder.fr`, `https://www.mybusfinder.fr` et `https://nightly.mybusfinder.fr`. Si `MBF_STORE_ORIGINS` est déjà défini dans `functions/plugin-store/.env` ou `functions/plugin-store/.env.<projet>`, ajoutez l’origine Nightly à la liste avant le déploiement. Pour les émulateurs, vérifiez aussi `functions/plugin-store/.env.local` s’il existe.
-
-Après la fusion et le déploiement des règles et index BecabConnect, déployez le codebase du Store.
-
-```sh
-firebase deploy --config firebase.store.json --project mybusfinder-becabdev --only functions:mbf-store
-```
-
-Le prévol HTTP `OPTIONS` envoyé depuis Nightly doit répondre `204` avec `Access-Control-Allow-Origin: https://nightly.mybusfinder.fr`. Si l’URL de la fonction renvoie `404`, vérifiez le projet, la région et le nom de la fonction déployée.
+Un catalogue public, des signatures, des mises à jour automatiques ou des liens d’installation exigeraient un protocole de confiance et de publication indépendant des installations privées v1.
 
 ## Tests locaux
 

@@ -7,11 +7,8 @@
     const MAX_PREF = 24000;
     const SLOT = /^(?:[0-9]|1[0-9])$/;
     const INSTANCE = /^[0-9a-f-]{36}$/;
-    const STORE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-    const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
     const conflict = () => new Error('Ce réseau a changé sur un autre appareil. Rouvrez-le avant de réessayer.');
     const missing = () => new Error('Ce réseau personnalisé est indisponible sur ce compte.');
-    const usable = record => record?.enabled === true && (!record.store || record.storeStatus === 'available');
 
     function safePreference(key, value) {
         if (!PREFS.includes(key) || typeof value !== 'string' || value.length > MAX_PREF) throw new Error('Préférence réseau trop volumineuse ou inconnue.');
@@ -60,24 +57,17 @@
         if (!SLOT.test(slot) || !data || !Number.isSafeInteger(data.revision) || data.revision < 1 ||
             typeof data.enabled !== 'boolean' || typeof data.instance !== 'string' || !INSTANCE.test(data.instance)) throw new Error('Enregistrement réseau invalide');
         const plugin = validate(data.manifest);
-        const store = data.store;
-        if (Object.hasOwn(data, 'store') && (!store || !STORE_ID.test(store.id) || store.version !== plugin.pluginVersion ||
-            !customId(runtimeId(store.sourceId)) || (store.previous != null &&
-                (!VERSION.test(store.previous) || store.previous.length > 24)))) throw new Error('Référence Store invalide');
         const preferences = {};
         for (const key of PREFS) {
             if (typeof data.preferences?.[key] !== 'string') continue;
             try { preferences[key] = safePreference(key, data.preferences[key]); } catch { /* Ignore an invalid individual preference. */ }
         }
         return { slot, plugin, enabled: data.enabled, instance: data.instance, revision: data.revision, preferences,
-            ...(store ? { store: { id: store.id, version: store.version, sourceId: store.sourceId, previous: store.previous } } : {}),
             updatedAt: data.updatedAt?.toMillis?.() ?? null };
     }
 
     function create(onChange) {
         let uid, db, timestamp, reference, unsubscribe, finishSnapshotWait, ready = Promise.resolve();
-        let stopSafety, safetyKey, safetyGeneration = 0;
-        const safety = new Map();
         let state = { status: 'guest', entries: [], problems: [] };
         const pending = new Map();
 
@@ -87,51 +77,10 @@
             onChange(state, previous);
         }
 
-        function withSafety(entries) {
-            return entries.map(record => {
-                if (!record.store) return record;
-                const storeStatus = safety.get(record.store.id) || 'checking';
-                return record.storeStatus === storeStatus ? record : { ...record, storeStatus };
-            });
-        }
-
-        function watchSafety(entries, documentId) {
-            const ids = [...new Set(entries.flatMap(record => record.store ? [record.store.id] : []))].sort();
-            const key = ids.join(',');
-            if (safetyKey === key) return;
-            safetyKey = key;
-            const generation = ++safetyGeneration;
-            stopSafety?.();
-            stopSafety = null;
-            for (const id of safety.keys()) if (!ids.includes(id)) safety.delete(id);
-            if (!ids.length || !documentId) return;
-            const notify = next => {
-                if (generation !== safetyGeneration) return;
-                for (const [id, status] of next) safety.set(id, status);
-                const entries = withSafety(state.entries);
-                if (entries.some((record, index) => record !== state.entries[index])) publish({ ...state, entries });
-            };
-            stopSafety = db.collection('mbfStoreAvailability').where(documentId(), 'in', ids).limit(MAX_PLUGINS)
-                .onSnapshot({ includeMetadataChanges: true }, snapshot => {
-                    if (snapshot.metadata.fromCache) return;
-                    const next = new Map(ids.map(id => [id, 'unavailable']));
-                    for (const doc of snapshot.docs) {
-                        const blocked = doc.data().blocked;
-                        if (typeof blocked === 'boolean') next.set(doc.id, blocked ? 'blocked' : 'available');
-                    }
-                    notify(next);
-                }, () => notify(ids.map(id => [id, safety.get(id) === 'blocked' ? 'blocked' : 'unavailable'])));
-        }
-
-        function connect(userId, database, serverTimestamp, documentId) {
+        function connect(userId, database, serverTimestamp) {
             if (userId === uid && database === db && state.status !== 'error') return;
             unsubscribe?.();
             unsubscribe = null;
-            stopSafety?.();
-            stopSafety = null;
-            ++safetyGeneration;
-            safetyKey = null;
-            safety.clear();
             finishSnapshotWait?.();
             pending.clear();
             uid = userId;
@@ -171,8 +120,7 @@
                             problems.push({ slot: doc.id, message: error.message });
                         }
                     }
-                    watchSafety(entries, documentId);
-                    publish({ status: snapshot.metadata.fromCache ? 'offline' : 'synced', entries: withSafety(entries), problems });
+                    publish({ status: snapshot.metadata.fromCache ? 'offline' : 'synced', entries, problems });
                     finish();
                 }, error => {
                     if (reference === collection && uid === userId) {
@@ -207,7 +155,6 @@
             const manifest = validate(plugin);
             const context = account();
             if (base && manifest.id !== base.plugin.id) throw new Error('L’identifiant d’un réseau installé est fixe.');
-            if (base?.store) throw new Error('Ce réseau se met à jour depuis le Store.');
             const makeInstance = crypto.randomUUID();
             await context.db.runTransaction(async transaction => {
                 if (uid !== context.uid) throw missing();
@@ -232,9 +179,6 @@
 
         async function change(base, enabled, remove = false) {
             const context = account();
-            if (!remove && enabled && base.store && base.storeStatus !== 'available') {
-                throw new Error('Ce réseau est suspendu ou sa vérification de sécurité est indisponible.');
-            }
             const ref = context.reference.doc(base.slot);
             await context.db.runTransaction(async transaction => {
                 const current = checked(await transaction.get(ref), base);
@@ -270,7 +214,7 @@
         async function savePreference(id, key, value) {
             const context = account();
             const record = find(id);
-            if (!usable(record)) throw missing();
+            if (!record?.enabled) throw missing();
             value = safePreference(key, value);
             let settings = pending.get(id);
             if (!settings) pending.set(id, settings = new Map());
@@ -328,7 +272,7 @@
         } };
     }
 
-    const api = { create, decode, safePreference, usable, host, embeddedSource };
+    const api = { create, decode, safePreference, host, embeddedSource };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.PluginAccounts = api;
 })(globalThis);
