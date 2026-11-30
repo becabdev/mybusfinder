@@ -356,6 +356,22 @@ async function run() {
         assert(await evaluate("document.getElementById('bs-search-results').textContent.includes('Bus 0')"));
         await evaluate("document.getElementById('bs-search-clear').click()");
 
+        assert(await evaluate(`(() => {
+            const first = markerPool.get(${key('palmbus', 'V0')});
+            const second = markerPool.get(${key('palmbus', 'V1')});
+            const icon = marker => marker.getElement().querySelector('linearGradient').id;
+            return !first.getPopup() && !second.getPopup() && first.options.icon === second.options.icon &&
+                icon(first) !== icon(second) &&
+                first.getElement().querySelector('.marker-arrow-path').getAttribute('stroke') === 'url(#' + icon(first) + ')';
+        })()`));
+        await evaluate(`void markerPool.get(${key('palmbus', 'V0')}).fire('click', { originalEvent: {} })`);
+        await expect(`markerPool.get(${key('palmbus', 'V0')}).isPopupOpen()`);
+        await evaluate(`void markerPool.get(${key('palmbus', 'V0')}).fire('click', { originalEvent: {} })`);
+        await expect(`!markerPool.get(${key('palmbus', 'V0')}).getPopup()`);
+        await evaluate(`void markerPool.get(${key('palmbus', 'V0')}).fire('keypress', { originalEvent: { keyCode: 13 } })`);
+        await expect(`markerPool.get(${key('palmbus', 'V0')}).isPopupOpen()`);
+        await evaluate(`void markerPool.get(${key('palmbus', 'V0')}).closePopup()`);
+
         const popupColors = await evaluate(`(() => {
             const entry = networkManager.entries.get('palmbus');
             const marker = markerPool.get(${key('palmbus', 'V0')});

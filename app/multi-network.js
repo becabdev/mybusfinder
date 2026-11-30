@@ -314,6 +314,8 @@
             const time = now();
             let next = Infinity;
             const queue = [];
+            const pinned = new Set(pins.values());
+            const longitudeScale = Math.cos(view.lat * Math.PI / 180);
             for (const entry of entries.values()) {
                 if (!entry.source) {
                     if (enabled(entry) && !context.wide && entry.plugin && entry.discoveryAt > time) next = Math.min(next, entry.discoveryAt);
@@ -328,10 +330,23 @@
                     const job = entry.jobs.get(name);
                     if (job.pending) continue;
                     if (job.next > time) next = Math.min(next, job.next);
-                    else queue.push({ entry, name, job, priority: entry.live ? (name === 'core' ? 0 : 1) : 2 });
+                    else {
+                        const starting = job.next === 0 && !entry[name] && (name === 'core' || name === 'positions');
+                        const priority = entry.live ? (starting ? 0 : 1) : 2;
+                        const location = entry.location;
+                        let distance = Infinity;
+                        if (priority === 0) {
+                            if (pinned.has(entry.id)) distance = -1;
+                            else if (location) distance = Math.hypot(location.latitude - view.lat,
+                                wrap(location.longitude - view.lng) * longitudeScale);
+                        }
+                        queue.push({ entry, name, job, priority, distance });
+                    }
                 }
             }
-            queue.sort((a, b) => a.priority - b.priority || a.job.next - b.job.next);
+            // Start the closest networks' positions and metadata together, even with many slow static feeds.
+            queue.sort((a, b) => a.priority - b.priority || a.job.next - b.job.next || a.distance - b.distance ||
+                Number(b.name === 'positions') - Number(a.name === 'positions'));
             for (const { entry, name, job } of queue.slice(0, maxParallel - running)) task(entry, name, job);
             if (next < Infinity && running < maxParallel) {
                 timer = setTimeout(() => {

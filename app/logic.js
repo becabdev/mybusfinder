@@ -1954,6 +1954,14 @@ let VehicleMapMarker;
 function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
+            onAdd(activeMap) {
+                this.options.icon = vehicleIcon(this._lineColor);
+                return L.Marker.prototype.onAdd.call(this, activeMap);
+            },
+            openPopup(latlng) {
+                if (this._map && !this.getPopup()) this.bindPopup(L.popup());
+                return L.Marker.prototype.openPopup.call(this, latlng);
+            },
             setLatLng(position) {
                 const stats = this._predictionStats;
                 if (!vehiclePrediction?.metrics || !stats) return L.Marker.prototype.setLatLng.call(this, position);
@@ -1977,8 +1985,14 @@ function createVehicleMapMarker(latitude, longitude) {
                 return this;
             }
         });
+        Object.defineProperties(VehicleMapMarker.prototype, {
+            _journeyStops: { get() {
+                return this._resolvedJourney.journey.stops.map(stop => ({ ...stop, stopId: networkKey(this._network, stop.stopId) }));
+            } },
+            _nextStops: { get() { return upcomingVehicleStops(this); } }
+        });
     }
-    return new VehicleMapMarker([latitude, longitude]);
+    return new VehicleMapMarker([latitude, longitude]).on(vehicleMarkerEvents);
 }
 
 // Keep one Leaflet marker for each active vehicle.
@@ -3392,10 +3406,22 @@ const TextColorUtils = {
 // ==================== FIN TEXT COLOR UTILS ====================
 
 
-function createVehicleIcon(color, marker) {
+let VehicleDivIcon;
+
+function vehicleIcon(color) {
+    const existing = vehicleIconCache.get(color);
+    if (existing) return existing;
+    VehicleDivIcon ||= L.DivIcon.extend({
+        createIcon(oldIcon) {
+            const icon = L.DivIcon.prototype.createIcon.call(this, oldIcon);
+            const id = 'vehicle-arrow-' + L.stamp(icon);
+            icon.querySelector('linearGradient').id = id;
+            icon.querySelector('.marker-arrow-path').setAttribute('stroke', 'url(#' + id + ')');
+            return icon;
+        }
+    });
     const lighterColor = adjustBrightness(color, 30);
     const darkerColor = adjustBrightness(color, -20);
-    const gradientId = 'vehicle-arrow-' + L.stamp(marker);
 
     const markerHtmlStyles = `
         background: linear-gradient(135deg, ${lighterColor} 0%, ${color} 50%, ${darkerColor} 100%);
@@ -3411,7 +3437,6 @@ function createVehicleIcon(color, marker) {
         border: 2px solid white;
         transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         cursor: pointer;
-        will-change: all;
     `;
 
     const arrowSvg = `
@@ -3421,7 +3446,6 @@ function createVehicleIcon(color, marker) {
             height: 16px;
             left: calc(50% - 2px);
             top: calc(50% - 8px);
-            will-change: all;
             transform-origin: 2px 50%;
             transform: rotate(-90deg);
             transition: var(--mbf-arrow-transition, all 0.4s cubic-bezier(0.4, 0, 0.2, 1));"
@@ -3447,7 +3471,7 @@ function createVehicleIcon(color, marker) {
             />
             
             <defs>
-                <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+                <linearGradient x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" style="stop-color:${lighterColor};stop-opacity:1" />
                     <stop offset="100%" style="stop-color:${darkerColor};stop-opacity:1" />
                 </linearGradient>
@@ -3455,7 +3479,6 @@ function createVehicleIcon(color, marker) {
             <path 
                 d="M8 4 L16 12 L8 20"
                 fill="none"
-                stroke="url(#${gradientId})"
                 stroke-width="3"
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -3464,7 +3487,7 @@ function createVehicleIcon(color, marker) {
         </svg>
     `;
 
-    return L.divIcon({
+    const icon = new VehicleDivIcon({
         className: "my-custom-pin-enhanced",
         iconAnchor: [0, 0],
         popupAnchor: [0, -5],
@@ -3474,9 +3497,10 @@ function createVehicleIcon(color, marker) {
                     ${arrowSvg}
                 </span>
             </div>
-        `
+        `.replace(/>\s+</g, '><').trim()
     });
-    
+    vehicleIconCache.set(color, icon);
+    return icon;
 }
 
 function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._displayBearing ?? marker._bearing : marker._bearing) {
@@ -3502,58 +3526,71 @@ function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._disp
     }
 }
 
-function bindVehiclePopup(marker) {
-    marker.bindPopup(L.popup());
-    marker.on({
-        add() {
-            markerPool.mounted.add(marker);
-            updateVehicleBearing(marker);
-            recordVehiclePositionTrace(marker, 'ajout à la carte');
-            queuePredictionRender();
-        },
-        remove() {
-            markerPool.mounted.delete(marker);
-            recordVehiclePositionTrace(marker, 'retrait de la carte');
-            marker._bearingIcon = marker._bearingPointer = marker._paintedBearingPointer = null;
-            vehiclePrediction?.rendering.delete(marker);
-            removeMinimalTooltip(marker);
-        },
-        move() { marker.minimalPopup?.setLatLng(marker.getLatLng()); },
-        popupopen(event) {
-            openVehicleMarker = marker;
+function openVehiclePopupFromEvent(event) {
+    // Leaflet adds its native click and keyboard handlers when the popup is bound.
+    if (!this._map || this.getPopup() || (event.type === 'keypress' && event.originalEvent?.keyCode !== 13)) return;
+    this.bindPopup(L.popup());
+    this._openPopup(event);
+}
+
+const vehicleMarkerEvents = {
+    add() {
+        markerPool.mounted.add(this);
+        updateVehicleBearing(this);
+        recordVehiclePositionTrace(this, 'ajout à la carte');
+        queuePredictionRender();
+    },
+    remove() {
+        markerPool.mounted.delete(this);
+        recordVehiclePositionTrace(this, 'retrait de la carte');
+        this.options.icon = L.Marker.prototype.options.icon;
+        this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = null;
+        vehiclePrediction?.rendering.delete(this);
+        removeMinimalTooltip(this);
+    },
+    move() { this.minimalPopup?.setLatLng(this.getLatLng()); },
+    click: openVehiclePopupFromEvent,
+    keypress: openVehiclePopupFromEvent,
+    popupopen(event) {
+        openVehicleMarker = this;
+        queueMicrotask(() => {
+            if (openVehicleMarker === this) networkManager?.pin('vehicle', this._network);
+            refreshAlertDemand();
+        });
+        removeMinimalTooltip(this);
+        safeVibrate([50]);
+        soundsUX('MBF_VehicleOpen');
+        const consulted = parseInt(localStorage.getItem('mbf_vehicles_consulted') || '0', 10);
+        localStorage.setItem('mbf_vehicles_consulted', String(consulted + 1));
+        renderVehiclePopup(this, Date.now() / 1000, true);
+        queuePredictionRender();
+        event.popup._contentNode?.parentElement?.classList.remove('hide');
+        event.popup._contentNode?.parentElement?.classList.add('show');
+        saveAndFilterSingleLine(this.line);
+    },
+    popupclose(event) {
+        if (openVehicleMarker === this) {
+            if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
+            openVehicleMarker = null;
             queueMicrotask(() => {
-                if (openVehicleMarker === marker) networkManager?.pin('vehicle', marker._network);
+                if (!openVehicleMarker) networkManager?.pin('vehicle', null);
                 refreshAlertDemand();
             });
-            removeMinimalTooltip(marker);
-            safeVibrate([50]);
-            soundsUX('MBF_VehicleOpen');
-            const consulted = parseInt(localStorage.getItem('mbf_vehicles_consulted') || '0', 10);
-            localStorage.setItem('mbf_vehicles_consulted', String(consulted + 1));
-            renderVehiclePopup(marker, Date.now() / 1000, true);
-            queuePredictionRender();
-            event.popup._contentNode?.parentElement?.classList.remove('hide');
-            event.popup._contentNode?.parentElement?.classList.add('show');
-            saveAndFilterSingleLine(marker.line);
-        },
-        popupclose(event) {
-            if (openVehicleMarker === marker) {
-                if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
-                openVehicleMarker = null;
-                queueMicrotask(() => {
-                    if (!openVehicleMarker) networkManager?.pin('vehicle', null);
-                    refreshAlertDemand();
-                });
-                restoreFilterState();
-            }
-            safeVibrate([50]);
-            soundsUX('MBF_VehicleClose');
-            event.popup._contentNode?.parentElement?.classList.remove('show');
-            event.popup._contentNode?.parentElement?.classList.add('hide');
-            updateMinimalPopupsGlobal();
+            restoreFilterState();
         }
-    });
-}
+        safeVibrate([50]);
+        soundsUX('MBF_VehicleClose');
+        event.popup._contentNode?.parentElement?.classList.remove('show');
+        event.popup._contentNode?.parentElement?.classList.add('hide');
+        updateMinimalPopupsGlobal();
+        queueMicrotask(() => {
+            if (this.getPopup() === event.popup && !this.isPopupOpen()) {
+                this.unbindPopup();
+                this._popupAppearance = this._lastStopsHeader = this._lastNextStopsHTML = null;
+            }
+        });
+    }
+};
 
 function shouldRenderMarker(marker) {
     const zoom = map.getZoom();
@@ -3584,6 +3621,10 @@ const additionalCSS = `
 .my-custom-pin-enhanced {
     background: transparent !important;
     border: none !important;
+}
+
+.leaflet-marker-icon.my-custom-pin-enhanced.leaflet-interactive {
+    will-change: auto;
 }
 
 .marker-container {
@@ -3736,22 +3777,24 @@ function findStopCluster(ids) {
 
 function createStopViewport(activeMap, clusters) {
     const cellSize = 0.025;
-    const index = new Map();
     const cell = coordinate => Math.floor(coordinate / cellSize);
     const key = (lat, lon) => lat + ':' + lon;
-    for (const cluster of clusters) {
-        const id = key(cell(cluster.lat), cell(cluster.lon));
-        if (!index.has(id)) index.set(id, []);
-        index.get(id).push(cluster);
-    }
-
-    if (!activeMap.getPane('stopsPane')) {
-        activeMap.createPane('stopsPane').style.zIndex = 450;
-    }
-    const renderer = L.canvas({ pane: 'stopsPane', padding: 0.5 });
-    const layer = L.layerGroup();
     const layers = new Map();
-    let buffered, frame;
+    let index, renderer, layer, buffered, frame;
+
+    function prepareStops() {
+        if (!index) {
+            index = new Map();
+            for (const cluster of clusters) {
+                const id = key(cell(cluster.lat), cell(cluster.lon));
+                if (!index.has(id)) index.set(id, []);
+                index.get(id).push(cluster);
+            }
+        }
+        if (!activeMap.getPane('stopsPane')) activeMap.createPane('stopsPane').style.zIndex = 450;
+        renderer ??= L.canvas({ pane: 'stopsPane', padding: 0.5 });
+        layer ??= L.layerGroup();
+    }
 
     function addStop(cluster) {
         const center = [cluster.lat, cluster.lon];
@@ -3785,6 +3828,7 @@ function createStopViewport(activeMap, clusters) {
             }
             return;
         }
+        if (!layer) prepareStops();
         const bounds = activeMap.getBounds();
         if (buffered?.contains(bounds.pad(0.1))) return;
         buffered = bounds.pad(0.5);
@@ -3822,10 +3866,12 @@ function createStopViewport(activeMap, clusters) {
     return () => {
         activeMap.off('move zoomend resize', schedule);
         if (frame != null) cancelAnimationFrame(frame);
-        layer.clearLayers();
-        layers.clear();
-        activeMap.removeLayer(layer);
-        activeMap.removeLayer(renderer);
+        if (layer) {
+            layer.clearLayers();
+            layers.clear();
+            activeMap.removeLayer(layer);
+            activeMap.removeLayer(renderer);
+        }
     };
 }
 
@@ -4113,7 +4159,7 @@ async function loadVehicleModels(entry) {
             entry.modelLookups?.clear();
             scheduleTransportRender(network);
         }
-        const { data } = await Transit.limitedRequest(networkAsset(network, 'setvar/vehicules/index.php'), { signal }, 8000);
+        const { data } = await Transit.limitedRequest(networkAsset(network, 'setvar/vehicules/index.php'), { signal, background: true }, 8000);
         const files = Array.isArray(data) ? data.filter(file => typeof file === 'string' && /^[a-z0-9_-]+\.txt$/i.test(file)) : [];
         if (cached && files.length === Object.keys(cached.models).length &&
             files.every(file => Object.hasOwn(cached.models, file.slice(0, -4)))) return;
@@ -4138,7 +4184,7 @@ async function loadVehicleModels(entry) {
 
 async function loadVehicleModelFileOptimized(entry, fileName, signal) {
     try {
-        const { data: content } = await Transit.limitedRequest(networkAsset(entry.id, `setvar/vehicules/${fileName}`), { signal, text: true }, 8000);
+        const { data: content } = await Transit.limitedRequest(networkAsset(entry.id, `setvar/vehicules/${fileName}`), { signal, text: true, background: true }, 8000);
         if (signal.aborted) return;
         const lines = content.split('\n')
             .map(line => line.trim())
@@ -6673,8 +6719,7 @@ const MenuManager = {
     
     _getBusInfo(marker) {
         const line = marker.line;
-        const filteredStops = Transit.vehicleUpcomingStops(marker._journeyStops || [], marker.vehicleData || {},
-            Date.now() / 1000, marker._minimumSequence);
+        const filteredStops = upcomingVehicleStops(marker, Date.now() / 1000);
 
         let nextStopInfo = '';
         let terminusInfo = '';
@@ -7589,8 +7634,7 @@ function currentVehicleMenuData() {
         (line[destination] ||= []).push({
             parkNumber: marker.id,
             vehicle: marker,
-            vehicleData: marker.vehicleData,
-            nextStops: marker._nextStops || []
+            vehicleData: marker.vehicleData
         });
     }
     vehicleMenuData = grouped;
@@ -8948,11 +8992,18 @@ function createOrUpdateMinimalTooltip(markerId, shouldShow) {
 function getCorrespondencesForStop(stopId, currentLine) {
     const lines = new Set();
     const cluster = stopClustersById.get(stopId);
-    const platforms = new Set(cluster?.stopIds || [stopId]);
-    markerPool.active.forEach(marker => {
-        if (marker.line !== currentLine && rawId(marker.line) !== 'Inconnu' &&
-            marker._nextStops?.some(stop => platforms.has(stop.stopId))) lines.add(marker.line);
-    });
+    const platforms = new Map();
+    for (const id of cluster?.stopIds || [stopId]) {
+        const [network, raw] = splitNetworkKey(id);
+        if (!platforms.has(network)) platforms.set(network, new Set());
+        platforms.get(network).add(raw);
+    }
+    for (const marker of markerPool.active.values()) {
+        const stops = platforms.get(marker._network);
+        if (!stops || marker.line === currentLine || lines.has(marker.line) || rawId(marker.line) === 'Inconnu') continue;
+        if (Transit.vehicleServesUpcomingStop(marker._resolvedJourney.journey.stops, marker._positionRecord.vehicle,
+            marker._stopsAt, marker._minimumSequence, marker._observedSequence, stops)) lines.add(marker.line);
+    }
     return [...lines];
 }
 
@@ -8973,7 +9024,7 @@ async function trackVehicleService(entry, ids) {
     if (entry.plugin || !entry.source || ids?.length === 0 || entry.serviceRequest) return;
     const source = entry.source;
     entry.serviceRequest = Transit.limitedRequest(networkAsset(entry.id, 'proxy-cors/track_vehicule.php'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: source.signal,
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: source.signal, background: true,
         body: JSON.stringify(ids ? { ids } : {})
     }, 8000).then(({ data }) => {
         if (entry.source !== source) return;
@@ -9035,6 +9086,7 @@ function scheduleTransportRender(id) {
             if (!entry?.live || !entry.positions) continue;
             try {
                 associationsChanged = renderVehiclePositions(entry) || associationsChanged;
+                if (entry.positions.vehicles.size) loadGeoJsonLines(entry);
             } catch (error) {
                 console.warn('Rendu des véhicules indisponible', network, error);
             }
@@ -9156,8 +9208,8 @@ function buildVehiclePopupStops(marker, now) {
         5: t('replacement'), 6: t('duplicated'), 7: t('deleted'), 8: t('newvec')
     };
     const scheduleRelationshipText = scheduleRelationshipMap[vehicle.trip?.scheduleRelationship ?? 0] || '';
-    const filteredStops = Transit.vehicleUpcomingStops(marker._journeyStops, vehicle, now, marker._minimumSequence);
-    const origin = marker._journeyStops[0];
+    const filteredStops = upcomingVehicleStops(marker, now);
+    const origin = marker._resolvedJourney.journey.stops[0];
     const wait = Transit.minutesUntil(origin?.departureTime, now);
     const terminusWait = filteredStops[0]?.atStop && filteredStops[0]?.sequence === origin?.sequence &&
         wait !== null && wait <= 30 ? wait <= 1 ? 'imminent' : wait + ' min' : null;
@@ -9333,7 +9385,7 @@ function buildVehiclePopupStops(marker, now) {
 
     let stopsListHTML = '';
     if (filteredStops.length > 0) {
-        stopsListHTML = filteredStops.map(stop => {
+        stopsListHTML = filteredStops.map((stop, index) => {
             const timeLeftText = stop.atStop ? 'À l’arrêt' : stop.remaining === null ? '—' :
                 stop.remaining <= 1 ? t('imminent') : stop.remaining + ' min';
             const timeLabel = stop.atStop ? timeLeftText :
@@ -9341,8 +9393,7 @@ function buildVehiclePopupStops(marker, now) {
             const stopName = stopNameMap[stop.stopId] || stop.stopId;
             const stopAction = escapeTransitHtml('openStopFromPopup(' + JSON.stringify(stop.stopId) + ',' + JSON.stringify(stopName) + ')');
 
-            const stopIndexInFiltered = filteredStops.indexOf(stop);
-            const corresLines = stopIndexInFiltered < 1 ? getCorrespondencesForStop(stop.stopId, line) : [];
+            const corresLines = index === 0 ? getCorrespondencesForStop(stop.stopId, line) : [];
             const corresHTML = corresLines.length > 0
                 ? `<div style="display:flex; gap:4px; flex-wrap:wrap; justify-content: right;">
                     ${corresLines.map(rid => {
@@ -9518,6 +9569,13 @@ function sameVehicleSchedule(a, b) {
         a.scheduleRelationship === b.scheduleRelationship);
 }
 
+function upcomingVehicleStops(marker, now = marker._stopsAt) {
+    const stops = Transit.vehicleUpcomingStops(marker._resolvedJourney.journey.stops, marker._positionRecord.vehicle,
+        now, marker._minimumSequence, marker._observedSequence);
+    for (const stop of stops) stop.stopId = networkKey(marker._network, stop.stopId);
+    return stops;
+}
+
 function renderVehiclePositions(entry) {
     const now = Date.now() / 1000;
     const updates = vehicleTripUpdates(entry.trips, now);
@@ -9573,21 +9631,18 @@ function renderVehiclePositions(entry) {
         if (vehicle.trip) vehicle.trip = { ...vehicle.trip, routeId: line, tripId: tripId && networkKey(entry.id, tripId),
             directionId: directionId == null ? undefined : Number(directionId) };
         if (vehicle.stopId) vehicle.stopId = networkKey(entry.id, vehicle.stopId);
-        const stops = old && journey === prior?.journey ? old._journeyStops :
-            journey.stops.map(stop => ({ ...stop, stopId: networkKey(entry.id, stop.stopId) }));
         const reportedBearing = Transit.finiteNumber(vehicle.position.bearing);
         const bearing = reportedBearing !== null && reportedBearing >= 0 && reportedBearing < 360 ? reportedBearing : null;
         const lastStopName = journey.destination || 'Destination inconnue';
         const date = journey.date || vehicle.trip?.startDate;
         const startTime = journey.startTime ?? Transit.timeSeconds(vehicle.trip?.startTime);
         const instance = JSON.stringify([tripId, line, directionId, date, startTime]);
-        const observed = Transit.observedStopSequence(stops, vehicle);
+        const observed = Transit.observedStopSequence(journey.stops, position);
         const priorSequence = old?._journeyInstance === instance ? old._minimumSequence : null;
         const minimumSequence = Math.max(priorSequence ?? -Infinity, observed ?? -Infinity);
         if (!old || old._journeyInstance !== instance || old._minimumSequence !== minimumSequence) {
             vehicleAssociationsChanged = true;
         }
-        const filteredStops = Transit.vehicleUpcomingStops(stops, vehicle, now, minimumSequence, observed);
 
         const backgroundColor = lineColors[line] || entry.plugin?.network.routeColor || entry.plugin?.network.defaultColor || '#000000';
 
@@ -9604,28 +9659,26 @@ function renderVehiclePositions(entry) {
         const moved = old && marker._positionRecord !== record;
         Object.assign(marker, {
             line, _network: entry.id, _rawId: vehicleId, vehicleData: vehicle, destination: lastStopName, _positionTimestamp: timestamp,
-            _positionRecord: record, _journeyStops: stops,
+            _positionRecord: record, _stopsAt: now, _observedSequence: observed,
             _resolvedJourney: prior?.journey === journey ? prior : {
                 core, staticJourney: cached?.data, updates: tripUpdates, vehicleId: vehicleIdentifier, timestamp, descriptor, journey
             },
             _journeyInstance: instance, _journeyDate: date, _journeyStartTime: startTime,
-            _minimumSequence: minimumSequence, _nextStops: filteredStops,
+            _minimumSequence: minimumSequence,
             _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing
         });
 
         if (initial && !old) recordVehiclePositionTrace(marker, 'création');
         if (prediction && moved) recordVehiclePositionTrace(marker, 'réception GTFS-RT');
-        if (iconChanged) {
-            marker.setIcon(createVehicleIcon(backgroundColor, marker));
+        if (iconChanged && marker.getElement()) {
+            marker.setIcon(vehicleIcon(backgroundColor));
             recordVehiclePositionTrace(marker, 'setIcon');
         }
         if (!prediction || iconChanged) updateVehicleBearing(marker);
         if (!prediction && moved) {
             animateMarker(marker, [latitude, longitude]);
         }
-        if (!old) {
-            bindVehiclePopup(marker);
-        } else if (marker.isPopupOpen()) {
+        if (marker.isPopupOpen()) {
             renderVehiclePopup(marker, now);
             if (lineChanged) saveAndFilterSingleLine(line);
         }
@@ -10941,6 +10994,7 @@ class LRUCache {
 const contentCache = new LRUCache(50);
 const colorCache = new LRUCache(100);
 const textColorCache = new LRUCache(100);
+const vehicleIconCache = new LRUCache(100);
 
 let passagesRefreshQueued = false;
 function refreshVisiblePassages() {
@@ -11273,7 +11327,6 @@ function networkDataChanged(kind, entry) {
     }
     if (!entry.live) return;
     if (kind !== 'error' && kind !== 'recovered') {
-        if (entry.positions?.vehicles.size || selectedLines.some(line => networkOf(line) === entry.id)) loadGeoJsonLines(entry);
         scheduleTransportRender(entry.id);
     }
     const status = document.getElementById('map-network-status');
@@ -11360,6 +11413,7 @@ window.addEventListener('pagehide', event => {
     colorCache.clear();
     textColorCache.clear();
     TextColorUtils.clearCache();
+    vehicleIconCache.clear();
 
     if (window.mapInstance) {
         window.mapInstance._basemapRequest?.abort();
@@ -11604,7 +11658,7 @@ function updateVehicleAlert(marker, now = Date.now() / 1000) {
     if (!label) return;
     const entry = networkManager.entries.get(marker._network);
     const trip = marker.vehicleData?.trip;
-    const stops = new Set(marker._journeyStops.map(stop => rawId(stop.stopId)));
+    const stops = new Set(marker._resolvedJourney.journey.stops.map(stop => stop.stopId));
     const alerts = Transit.activeServiceAlerts(entry?.serviceAlerts, now).filter(([, alert]) =>
         alert.informedEntity?.some(target =>
             (!target.routeId || target.routeId === rawId(marker.line)) &&

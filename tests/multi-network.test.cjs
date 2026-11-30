@@ -38,7 +38,7 @@ function fixture(t, options = {}) {
                     available: type => type === 'vehpos', interval: () => 4000,
                     core() {
                         requests.push([id, 'core']);
-                        return Promise.resolve(options.cores?.[id] || core([43.55, 7.02]));
+                        return Promise.resolve(options.loadCore?.(id) || options.cores?.[id] || core([43.55, 7.02]));
                     },
                     realtime() {
                         requests.push([id, 'positions']);
@@ -177,6 +177,17 @@ test('the shared queue starts at most six operations in a dense viewport', async
     assert.equal(requests.length, 6);
     await tick();
     assert.equal(requests.filter(([, type]) => type === 'positions').length, 6);
+});
+
+test('slow static loads do not block the first positions at the map centre', async t => {
+    const { manager, requests } = fixture(t, { loadCore: () => new Promise(() => {}) });
+    const others = Array.from({ length: 8 }, (_, index) => descriptor('overlap-' + index, 43.60 + index * 0.01, 7.02));
+    manager.register([...others, descriptor('centre', 43.55, 7.02)]);
+    manager.setView(view(43.55, 7.02));
+    assert.deepEqual(requests.slice(0, 2), [['centre', 'positions'], ['centre', 'core']]);
+    await tick();
+    assert.equal(manager.entries.get('centre').positions.vehicles.size, 1);
+    assert.equal(manager.entries.get('centre').core, undefined);
 });
 
 test('official positions and departures sharing one endpoint use one request', async t => {

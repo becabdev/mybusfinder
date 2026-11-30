@@ -322,18 +322,30 @@
         return match?.sequence ?? null;
     }
 
-    function vehicleUpcomingStops(stops, position, now, minimumSequence, observed = observedStopSequence(stops, position)) {
+    function scanVehicleUpcomingStops(stops, position, now, minimumSequence, observed, visit, stopIds) {
         const sequence = Math.max(observed ?? -Infinity, minimumSequence ?? -Infinity);
-        const upcoming = [];
         for (const stop of stops) {
             if (stop.sequence != null && stop.sequence < sequence) continue;
+            if (stopIds && !stopIds.has(stop.stopId)) continue;
             const atStop = position.currentStatus === 1 && observed != null && observed === sequence && stop.sequence === observed;
             const time = stop.arrivalTime ?? stop.departureTime;
             const remaining = minutesUntil(time, now);
             if (!atStop && remaining === null && (time !== null || !Number.isFinite(sequence))) continue;
-            upcoming.push({ ...stop, time, remaining, atStop, computedDelay: stop.delay });
+            if (visit(stop, time, remaining, atStop)) return true;
         }
+        return false;
+    }
+
+    function vehicleUpcomingStops(stops, position, now, minimumSequence, observed = observedStopSequence(stops, position)) {
+        const upcoming = [];
+        scanVehicleUpcomingStops(stops, position, now, minimumSequence, observed, (stop, time, remaining, atStop) => {
+            upcoming.push({ ...stop, time, remaining, atStop, computedDelay: stop.delay });
+        });
         return upcoming;
+    }
+
+    function vehicleServesUpcomingStop(stops, position, now, minimumSequence, observed, stopIds) {
+        return scanVehicleUpcomingStops(stops, position, now, minimumSequence, observed, () => true, stopIds);
     }
 
     function createPoll(task, interval, maxInterval = interval) {
@@ -802,31 +814,38 @@
     }
 
     const requestQueue = [];
+    const backgroundQueue = [];
     let activeRequests = 0;
+    let activeBackground = 0;
 
-    function limitedRequest(url, options = {}, timeout) {
+    function limitedRequest(url, { background = false, ...options } = {}, timeout) {
         const signal = options.signal;
         if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
+        const queue = background ? backgroundQueue : requestQueue;
         return new Promise((resolve, reject) => {
-            const item = { url, options, timeout, resolve, reject, cancel: () => {
-                const index = requestQueue.indexOf(item);
+            const item = { url, options, timeout, resolve, reject, background, cancel: () => {
+                const index = queue.indexOf(item);
                 if (index === -1) return;
-                requestQueue.splice(index, 1);
+                queue.splice(index, 1);
                 reject(new DOMException('Opération annulée', 'AbortError'));
             } };
             signal?.addEventListener('abort', item.cancel, { once: true });
-            requestQueue.push(item);
+            queue.push(item);
             drainRequests();
         });
     }
 
     function drainRequests() {
-        while (activeRequests < 8 && requestQueue.length) {
-            const { url, options, timeout, resolve, reject, cancel } = requestQueue.shift();
+        while (activeRequests < 8) {
+            const item = requestQueue.shift() ?? (activeBackground < 2 ? backgroundQueue.shift() : undefined);
+            if (!item) return;
+            const { url, options, timeout, resolve, reject, cancel, background } = item;
             options.signal?.removeEventListener('abort', cancel);
             activeRequests++;
+            if (background) activeBackground++;
             request(url, options, timeout).then(resolve, reject).finally(() => {
                 activeRequests--;
+                if (background) activeBackground--;
                 drainRequests();
             });
         }
@@ -1094,7 +1113,8 @@
     const Transit = {
         REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
-        vehicleJourney, vehicleUpcomingStops, observedStopSequence, request, limitedRequest, direction, minutesUntil, lastPassengerStop,
+        vehicleJourney, vehicleUpcomingStops, vehicleServesUpcomingStop, observedStopSequence,
+        request, limitedRequest, direction, minutesUntil, lastPassengerStop,
         acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = Transit;

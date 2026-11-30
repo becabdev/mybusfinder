@@ -521,3 +521,22 @@ test('la reprise du poll n’exécute qu’une actualisation', async t => {
     release();
     await running;
 });
+
+test('les téléchargements de fiches laissent passer les requêtes des transports', async t => {
+    const started = [];
+    t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+        started.push(url);
+        if (url === '/positions') return Promise.resolve(new Response('{}'));
+        return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+    });
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const queued = Promise.allSettled(Array.from({ length: 12 }, (_, index) =>
+        Transit.limitedRequest('/model-' + index, { signal: controller.signal, background: true })));
+    await Transit.limitedRequest('/positions');
+    assert.deepEqual(started, ['/model-0', '/model-1', '/positions']);
+    controller.abort();
+    assert((await queued).every(result => result.status === 'rejected' && result.reason.name === 'AbortError'));
+});
