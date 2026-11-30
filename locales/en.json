@@ -1,6 +1,7 @@
 {
   "vehiclesInService": "Vehicles in service",
   "myNetworks": "My networks",
+  "networks": "Networks",
   "networksInArea": "Networks in this area",
   "noEnabled": "No networks enabled. Open My networks to enable them.",
   "zoomForNetworks": "Zoom in to see vehicles and timetables.",

@@ -35,7 +35,7 @@ function loadFixture() {
     const serviceDate = new Date(epoch * 1000).toISOString().slice(0, 10).replaceAll('-', '');
     const networks = [];
     for (const [id, name, [lat, lon], color] of fixtureRows) {
-        const routes = { R: { s: '12', l: name + ' Ligne principale', c: color } };
+        const routes = { R: { s: '12', l: name + ' Ligne principale', c: color, t: 'FF0000' } };
         const stops = {
             A: { n: name + ' Alpha', lat, lon },
             B: { n: name + ' Beta', lat, lon: lon + 0.012 },
@@ -284,6 +284,38 @@ async function run() {
             vehiclePrediction.engine.get(${key('lignesdazur', 'V0')}) &&
             networkManager.entries.get('palmbus').predictionGeometry.shapes.get('S')?.shape &&
             networkManager.entries.get('lignesdazur').predictionGeometry.shapes.get('S')?.shape`);
+        await evaluate(`(() => {
+            const search = document.getElementById('bs-search-input');
+            search.value = 'Bus 0';
+            search.dispatchEvent(new Event('input'));
+        })()`);
+        assert(await evaluate("document.getElementById('bs-search-results').textContent.includes('Bus 0')"));
+        await evaluate("document.getElementById('bs-search-clear').click()");
+
+        const popupColors = await evaluate(`(() => {
+            const entry = networkManager.entries.get('palmbus');
+            const marker = markerPool.get(${key('palmbus', 'V0')});
+            marker.openPopup();
+            const popup = marker.getPopup().getElement();
+            const probe = document.createElement('span');
+            probe.style.color = TextColorUtils.getOptimal(lineColors[marker.line]);
+            const automatic = probe.style.color;
+            const areas = ['.vehicle-network-name', '.line-title', '.vehicle-direction', '.stops-section'];
+            const featured = areas.map(selector => getComputedStyle(popup.querySelector(selector)).color);
+            let custom;
+            entry.plugin = { options: {} };
+            try {
+                renderVehiclePopup(marker, Date.now() / 1000);
+                custom = getComputedStyle(popup.querySelector('.line-title')).color;
+            } finally {
+                delete entry.plugin;
+                marker.closePopup();
+            }
+            return { automatic, featured, custom };
+        })()`);
+        assert.deepEqual(popupColors.featured, Array(4).fill(popupColors.automatic));
+        assert.equal(popupColors.custom, 'rgb(255, 0, 0)');
+
         await evaluate("document.getElementById('bs-network-lines').click()");
         await expect("document.querySelectorAll('.menu-network-heading').length === 2");
         await evaluate("closeMenu(); showUpdatePopup('alerts.html')");
@@ -300,7 +332,8 @@ async function run() {
         await evaluate(`closeUpdatePopup(); openFavoriteSchedule({ network: 'palmbus', routeId: ${key('palmbus', 'R')},
             stopId: ${key('palmbus', 'B')}, destinationId: 'C', directionId: '0' })`);
         await expect("new URL(document.getElementById('webview-frame').src).searchParams.get('network') === 'palmbus'");
-        await evaluate("closeUpdatePopup(); map.setView([43.55, 7.02], 14); openNetworkSwitcher(); void 0");
+        await evaluate("closeUpdatePopup(); map.setView([43.55, 7.02], 14); document.getElementById('bs-network-settings').click()");
+        assert.equal(await evaluate("document.getElementById('bs-network-settings').textContent.trim()"), 'Réseaux');
         await expect("document.querySelector('dialog.network-settings.is-visible')?.open");
         await evaluate(`(() => {
             const search = document.querySelector('.network-settings input[type="search"]');

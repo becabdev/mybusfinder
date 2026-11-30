@@ -1,6 +1,7 @@
 {
   "vehiclesInService": "Veicoli in servizio",
   "myNetworks": "Le mie reti",
+  "networks": "Reti",
   "networksInArea": "Reti della zona",
   "noEnabled": "Nessuna rete attiva. Apri Le mie reti per attivarle.",
   "zoomForNetworks": "Ingrandisci la mappa per vedere veicoli e orari.",
