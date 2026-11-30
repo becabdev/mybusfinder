@@ -3,7 +3,8 @@
 header('Access-Control-Allow-Origin: *');
 header('Content-Type: application/json');
 
-$requestHeaders = ['Accept: application/geo+json, application/json', 'Accept-Encoding: identity'];
+// The conversion service can reject an explicit GeoJSON Accept header.
+$requestHeaders = [];
 foreach (['If-None-Match' => 'HTTP_IF_NONE_MATCH', 'If-Modified-Since' => 'HTTP_IF_MODIFIED_SINCE'] as $name => $key) {
     $value = $_SERVER[$key] ?? '';
     if ($value !== '' && !preg_match('/[\r\n]/', $value)) $requestHeaders[] = $name . ': ' . $value;

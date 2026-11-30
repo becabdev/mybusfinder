@@ -5113,6 +5113,152 @@ function getTextColor(bgColor, options = {}) {
 }
 
 
+// Keep the full list scrollable while mounting cards only near the viewport.
+class VehicleMenuRows {
+    constructor(container, estimate, key, create, update) {
+        this.container = container;
+        this.estimate = estimate;
+        this.key = key;
+        this.create = create;
+        this.update = update;
+        this.items = [];
+        this.heights = new Map();
+        this.mounted = new Map();
+        this.offsets = new Float64Array(1);
+        this.start = this.end = 0;
+        this.revision = 0;
+        this.top = this._spacer();
+        this.bottom = this._spacer();
+        container.style.display = 'flow-root';
+        container.append(this.top, this.bottom);
+    }
+
+    _spacer() {
+        const spacer = document.createElement('div');
+        spacer.setAttribute('aria-hidden', 'true');
+        return spacer;
+    }
+
+    setItems(items) {
+        const reordered = items.length !== this.items.length ||
+            items.some((item, index) => this.key(item) !== this.key(this.items[index]));
+        this.revision++;
+        if (!reordered) {
+            this.items = items;
+            return;
+        }
+
+        // Preserve the visible cards when a change only affects vehicles outside the window.
+        let keepMounted = this.end <= items.length;
+        for (let i = this.start; keepMounted && i < this.end; i++) {
+            keepMounted = this.key(this.items[i]) === this.key(items[i]);
+        }
+        if (!keepMounted) this.clear();
+        this.items = items;
+        if (this.heights.size) {
+            const keys = new Set(items.map(this.key));
+            for (const id of this.heights.keys()) {
+                if (!keys.has(id)) this.heights.delete(id);
+            }
+        }
+        this.offsets = new Float64Array(items.length + 1);
+        this._updateOffsets();
+        this._spaceRows();
+    }
+
+    _updateOffsets() {
+        for (let i = 0; i < this.items.length; i++) {
+            this.offsets[i + 1] = this.offsets[i] + (this.heights.get(this.key(this.items[i])) ?? this.estimate);
+        }
+    }
+
+    _spaceRows() {
+        const top = `${this.offsets[this.start]}px`;
+        const bottom = `${this.offsets[this.items.length] - this.offsets[this.end]}px`;
+        if (this.top.style.height !== top) this.top.style.height = top;
+        if (this.bottom.style.height !== bottom) this.bottom.style.height = bottom;
+    }
+
+    clear() {
+        for (const element of this.mounted.values()) element.remove();
+        this.mounted.clear();
+        this.start = this.end = 0;
+        this._spaceRows();
+    }
+
+    measure(viewport) {
+        const rect = this.container.getBoundingClientRect();
+        const overscan = 230;
+        if (this.collapsed || !rect.width || rect.bottom < viewport.top - overscan ||
+            rect.top > viewport.bottom + overscan || !this.items.length) return null;
+
+        let changed = false;
+        // A newly created row can wrap at the current width. Use its actual height on the next frame.
+        for (const [id, element] of this.mounted) {
+            const height = element.offsetHeight + 8;
+            if (height === this.heights.get(id) || height <= 8) continue;
+            this.heights.set(id, height);
+            changed = true;
+        }
+        if (changed) this._updateOffsets();
+
+        const scale = rect.height / this.container.offsetHeight;
+        const start = this._rowAt((viewport.top - overscan - rect.top) / scale);
+        const end = Math.min(this.items.length, this._rowAt((viewport.bottom + overscan - rect.top) / scale) + 1);
+        return { start, end, changed };
+    }
+
+    _rowAt(y) {
+        let start = 0;
+        let end = this.items.length;
+        while (start < end) {
+            const middle = Math.floor((start + end) / 2);
+            if (this.offsets[middle + 1] <= y) start = middle + 1;
+            else end = middle;
+        }
+        return start;
+    }
+
+    render(range) {
+        if (!range) {
+            if (this.mounted.size) this.clear();
+            return false;
+        }
+        const { start, end, changed } = range;
+        if (!changed && start === this.start && end === this.end && this.renderedRevision === this.revision) return false;
+        const visible = new Set();
+        for (let i = start; i < end; i++) visible.add(this.key(this.items[i]));
+        for (const [id, row] of this.mounted) {
+            if (visible.has(id)) continue;
+            row.remove();
+            this.mounted.delete(id);
+        }
+        let anchor = this.bottom;
+        let needsMeasure = changed;
+        for (let i = end - 1; i >= start; i--) {
+            const item = this.items[i];
+            const key = this.key(item);
+            let row = this.mounted.get(key);
+            if (row) {
+                if (this.renderedRevision !== this.revision) {
+                    needsMeasure = this.update(row, item) || needsMeasure;
+                }
+            } else {
+                row = this.create(item);
+                this.mounted.set(key, row);
+                needsMeasure = true;
+            }
+            if (row.nextSibling !== anchor) this.container.insertBefore(row, anchor);
+            anchor = row;
+        }
+        this.start = start;
+        this.end = end;
+        this.renderedRevision = this.revision;
+        this._spaceRows();
+        return needsMeasure;
+    }
+}
+
 const MenuManager = {
     container: null,
     sections: new Map(),
@@ -5126,6 +5272,41 @@ const MenuManager = {
     detachScroll: null,
     lineFrame: null,
     cancelBusIndex: null,
+    rowLists: new Set(),
+    rowFrame: null,
+
+    _clearRowLists() {
+        if (this.rowFrame != null) cancelAnimationFrame(this.rowFrame);
+        this.rowFrame = null;
+        for (const rows of this.rowLists) rows.clear();
+    },
+
+    _scheduleVehicleRows() {
+        if (this.rowFrame != null) return;
+        this.rowFrame = requestAnimationFrame(() => {
+            this.rowFrame = null;
+            if (!this.container || this.container.style.display === 'none') return;
+            const viewport = this.container.getBoundingClientRect();
+            const ranges = [];
+            for (const rows of this.rowLists) ranges.push([rows, rows.measure(viewport)]);
+            let needsMeasure = false;
+            for (const [rows, range] of ranges) needsMeasure = rows.render(range) || needsMeasure;
+            if (needsMeasure) this._scheduleVehicleRows();
+        });
+    },
+
+    _vehicleRows(container, lineSection, dimmed = false) {
+        const rows = new VehicleMenuRows(container, dimmed ? 38 : 50, bus => bus.parkNumber, bus => {
+            const row = this._createBusItem(bus, lineSection.textColor);
+            if (dimmed) {
+                row.style.opacity = '0.55';
+                row.style.filter = 'saturate(0.4)';
+            }
+            return row;
+        }, (row, bus) => this._updateBusItem(row, bus));
+        this.rowLists.add(rows);
+        return rows;
+    },
 
     cleanup() {
         this.detachScroll?.();
@@ -5135,6 +5316,8 @@ const MenuManager = {
         this.cancelBusIndex?.();
         this.cancelBusIndex = null;
         this.busIndex = null;
+        this._clearRowLists();
+        this.rowLists.clear();
         this.sections.clear();
         this.outOfServiceSection = null;
         this.searchInput = this.searchResults = null;
@@ -5158,6 +5341,8 @@ const MenuManager = {
         this.busesByLineAndDestination = busesByLineAndDestination;
         this.needsRefresh = false;
         this.detachScroll?.();
+        this._clearRowLists();
+        this.rowLists.clear();
         this.sections.clear();
         this.outOfServiceSection = null;
         this.container.innerHTML = '';
@@ -5189,9 +5374,7 @@ const MenuManager = {
             this.sections.set(line, lineSection);
             
             const destinations = busesByLineAndDestination[line];
-            Object.keys(destinations).sort().forEach(destination => {
-                this._addDestinationToSection(lineSection, line, destination, destinations[destination]);
-            });
+            this._updateLineDestinations(lineSection, destinations);
             
             this.container.appendChild(lineSection.element);
         }
@@ -5206,8 +5389,9 @@ const MenuManager = {
             this._renderOutOfServiceSection();
             this._groupNetworkLines();
         }
+        this._scheduleVehicleRows();
     },
-    
+
     _createSearchBar() {
         const searchContainer = document.createElement('div');
         searchContainer.id = 'search-container';
@@ -5401,6 +5585,7 @@ const MenuManager = {
         if (results.length === 0) {
             this._showNoResults();
             this._hideAllSections();
+            this._scheduleVehicleRows();
             return;
         }
         
@@ -5415,6 +5600,7 @@ const MenuManager = {
         this._displaySearchResults(resultsByLine, normalizedQuery);
         
         this._filterSections(resultsByLine);
+        this._scheduleVehicleRows();
     },
 
     _calculateScore(item, query) {
@@ -5612,8 +5798,11 @@ const MenuManager = {
                     e.stopPropagation();
                     safeVibrate([50, 300, 50, 30, 50], true);
                     soundsUX('MBF_Menu_VehicleSelect');
-                    map.setView(item.bus.vehicle.getLatLng(), 15);
-                    item.bus.vehicle.openPopup();
+                    const marker = markerPool.get(item.bus.parkNumber);
+                    if (!marker) return;
+                    mountVehicleMarker(marker);
+                    map.setView(marker.getLatLng(), 15);
+                    marker.openPopup();
                     closeMenu();
                     this.searchInput.value = '';
                     this._performSearch('');
@@ -5709,6 +5898,7 @@ const MenuManager = {
             section.element.style.transform = '';
             section.element.style.transition = '';
         });
+        this._scheduleVehicleRows();
     },
 
     _hideAllSections() {
@@ -5756,11 +5946,12 @@ const MenuManager = {
         if (interrupted) cancelAnimationFrame(this.lineFrame);
         this.lineFrame = null;
         this._updateContextMessage();
+        this.busesByLineAndDestination = busesByLineAndDestination;
+        this.busIndex = null;
 
         const newLines = new Set(Object.keys(busesByLineAndDestination));
         const currentLines = new Set(this.sections.keys());
         if (!currentLines.size && newLines.size) {
-            this.busesByLineAndDestination = busesByLineAndDestination;
             this._insertLinesInBatches(this._getSortedLines(), busesByLineAndDestination);
             return;
         }
@@ -5773,16 +5964,16 @@ const MenuManager = {
         
         for (const line of newLines) {
             if (this.sections.has(line)) {
-                this._updateLine(line, busesByLineAndDestination[line]);
+                this._updateLineDestinations(this.sections.get(line), busesByLineAndDestination[line]);
             } else {
                 this._addLine(line, busesByLineAndDestination[line]);
             }
         }
         
-        this.busesByLineAndDestination = busesByLineAndDestination;
         this._updateStatistics();
         this._renderOutOfServiceSection();
         if (interrupted || newLines.size !== currentLines.size || [...newLines].some(line => !currentLines.has(line))) this._groupNetworkLines();
+        this._scheduleVehicleRows();
 
         if (!this.isSearchActive || this.cancelBusIndex) return;
         const refreshIndex = () => {
@@ -5905,7 +6096,9 @@ const MenuManager = {
 
         let lastScrollTop = 0;
         let frame;
+        const refreshRows = () => this._scheduleVehicleRows();
         const onScroll = () => {
+            refreshRows();
             if (frame != null) return;
             frame = requestAnimationFrame(() => {
                 frame = null;
@@ -5917,8 +6110,10 @@ const MenuManager = {
             });
         };
         this.container.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', refreshRows);
         this.detachScroll = () => {
             this.container.removeEventListener('scroll', onScroll);
+            window.removeEventListener('resize', refreshRows);
             if (frame != null) cancelAnimationFrame(frame);
         };
     },
@@ -5939,8 +6134,8 @@ const MenuManager = {
             if (isVisible) visibleSections.push(section);
         });
         for (const section of visibleSections) {
-            section.style.opacity = '1';
-            section.style.transform = 'scale(1) translateY(0)';
+            if (section.style.opacity === '0') section.style.opacity = '1';
+            if (section.style.transform === 'translateY(20px)') section.style.transform = '';
         }
     },
     
@@ -6032,15 +6227,15 @@ const MenuManager = {
         unavailableContainer.style.cssText = `position: relative; z-index: 1;`;
         lineSection.appendChild(unavailableContainer);
         
-        lineSection.onmouseover = () => {
+        lineSection.onmouseenter = () => {
             lineSection.style.transform = 'scale(0.99)';
             lineSection.style.opacity = '0.9';
             lineSection.style.boxShadow = '0 0px 20px 11px rgba(0, 0, 0, 0.1)';
             lineSection.style.backgroundColor = lineColor;
         };
         
-        lineSection.onmouseout = () => {
-            lineSection.style.transform = 'scale(1)';
+        lineSection.onmouseleave = () => {
+            lineSection.style.transform = '';
             lineSection.style.opacity = '1';
             lineSection.style.boxShadow = '0 0px 20px 3px rgba(0, 0, 0, 0.1)';
             lineSection.style.backgroundColor = lineColor;
@@ -6070,7 +6265,7 @@ const MenuManager = {
         };
     },
     
-    _addDestinationToSection(lineSection, line, destination, buses) {
+    _addDestinationToSection(lineSection, destination) {
         const destinationSection = document.createElement('div');
         destinationSection.className = 'destination-section';
         destinationSection.dataset.destination = destination;
@@ -6095,25 +6290,10 @@ const MenuManager = {
         destinationSection.appendChild(destinationTitle);
         destinationSection.appendChild(busesContainer);
         
-        const destData = {
-            element: destinationSection,
-            busesContainer: busesContainer,
-            buses: new Map()
-        };
-        
-        buses.forEach(bus => {
-            const busItem = this._createBusItem(bus, lineSection.lineColor, lineSection.textColor);
-            destData.buses.set(bus.parkNumber, busItem);
-            const isUnavailable = busItem.dataset.unavailable === 'true';
-            if (!isUnavailable) {
-                busesContainer.appendChild(busItem);
-            }
-        });
-
-        this._rebuildUnavailableSection(lineSection, line);
-        
+        const destData = { element: destinationSection, rows: this._vehicleRows(busesContainer, lineSection) };
         lineSection.destinations.set(destination, destData);
         lineSection.destinationsContainer.appendChild(destinationSection);
+        return destData;
     },
 
     _formatOutOfServiceTimestamp(ts) {
@@ -6141,26 +6321,14 @@ const MenuManager = {
         return `${dd}/${MM} ${timeText}`;
     },
 
-    _createOutOfServiceBusItem(markerOrId, textColor) {
-        const isGhost = !markerOrId || typeof markerOrId === 'string';
-        const id = isGhost ? markerOrId : markerOrId.id;
-        const marker = isGhost ? null : markerOrId;
-
+    _createOutOfServiceBusItem(id, textColor) {
+        const marker = markerPool.active.get(id);
         const vehicleLabel = marker?.vehicleData?.vehicle?.label || marker?.vehicleData?.vehicle?.id || rawId(id) || 'inconnu';
         const displayLabel = vehicleLabel.toString()
             .replace('TCAR:Vehicle::', '')
             .replace(':LOC', '')
             .replace(/^(RLA|SUM|TCA)/, '')
             .padStart(3, '0');
-
-        const lastRouteId = marker?.line && rawId(marker.line) !== 'Inconnu'
-            ? marker.line
-            : window.vehicleLastRoute?.[id];
-        const lastLineName = lastRouteId ? (lineName[lastRouteId] || lastRouteId) : t('unknown_line');
-        const serviceEndTs = window.vehicleServiceEnd?.[id];
-        const serviceEndText = (serviceEndTs !== null && serviceEndTs !== undefined && Number.isFinite(Number(serviceEndTs)))
-            ? this._formatOutOfServiceTimestamp(serviceEndTs)
-            : t('unknownarrival');
 
         const busItem = document.createElement('div');
         busItem.className = 'bus-item ripple-container menu-item';
@@ -6247,11 +6415,9 @@ const MenuManager = {
             font-weight: 500;
             color: ${textColor};
         `;
-        mainText.textContent = `${t('last_known_line')} : ${lastLineName}`;
 
         const arrivalText = document.createElement('div');
         arrivalText.className = 'bus-arrival-text';
-        arrivalText.textContent = `${t('service_end')} : ${serviceEndText}`;
         arrivalText.style.cssText = `
             font-size: 0.9em;
             opacity: 0.8;
@@ -6265,10 +6431,12 @@ const MenuManager = {
         busItem.appendChild(backgroundContainer);
         busItem.appendChild(frontContent);
 
+        this._updateOutOfServiceBusItem(busItem, id);
         busItem.onclick = (event) => {
             event.stopPropagation();
             safeVibrate([50, 300, 50, 30, 50], true);
             soundsUX('MBF_Menu_VehicleSelect');
+            const marker = markerPool.active.get(id);
             if (marker) {
                 mountVehicleMarker(marker);
                 smoothFlyTo(marker.getLatLng(), 15);
@@ -6283,33 +6451,37 @@ const MenuManager = {
         return busItem;
     },
 
+    _updateOutOfServiceBusItem(row, id) {
+        const marker = markerPool.active.get(id);
+        const lastRouteId = marker?.line && rawId(marker.line) !== 'Inconnu'
+            ? marker.line
+            : window.vehicleLastRoute?.[id];
+        const lastLineName = lastRouteId ? (lineName[lastRouteId] || lastRouteId) : t('unknown_line');
+        const end = this._formatOutOfServiceTimestamp(window.vehicleServiceEnd?.[id]);
+        return this._setBusItemText(row, '.bus-main-text', `${t('last_known_line')} : ${lastLineName}`, `${t('service_end')} : ${end}`);
+    },
+
     _renderOutOfServiceSection() {
-        if (!this.container) return;
-
-        const outOfServiceIds = Object.keys(window.vehicleServiceEnd || {})
-            .filter(id => {
-                if (!visibleNetworkIds.has(networkOf(id))) return false;
-                const v = window.vehicleServiceEnd[id];
-                if (v === null || v === undefined || !Number.isFinite(Number(v))) return false;
-                const ageHours = (Date.now() / 1000 - Number(v)) / 3600;
-                return ageHours < 90; 
-            });
-
-        const outOfServiceVehicles = outOfServiceIds
-            .map(id => markerPool.active.get(id) || id) 
-            .sort((a, b) => {
-                const idA = typeof a === 'string' ? a : a.id;
-                const idB = typeof b === 'string' ? b : b.id;
-                return String(idA).localeCompare(String(idB));
-            });
-
-        if (this.outOfServiceSection) {
-            this.outOfServiceSection.element.remove();
-            this.outOfServiceSection = null;
+        const cutoff = Date.now() / 1000 - 90 * 3600;
+        const times = window.vehicleServiceEnd || {};
+        const ids = Object.keys(times).filter(id => {
+            const end = Number(times[id]);
+            return visibleNetworkIds.has(networkOf(id)) && times[id] != null && Number.isFinite(end) && end > cutoff;
+        });
+        if (!ids.length) {
+            if (this.outOfServiceSection) {
+                this.rowLists.delete(this.outOfServiceSection.rows);
+                this.outOfServiceSection.element.remove();
+                this.outOfServiceSection = null;
+            }
+            return;
         }
+        ids.sort((a, b) => a.localeCompare(b));
+        if (!this.outOfServiceSection) this._createOutOfServiceSection();
+        this.outOfServiceSection.rows.setItems(ids);
+    },
 
-        if (outOfServiceVehicles.length === 0) return;
-
+    _createOutOfServiceSection() {
         const lineColor = '#404040';
         const textColor = getTextColor(lineColor);
         const section = document.createElement('div');
@@ -6375,9 +6547,10 @@ const MenuManager = {
         const busesContainer = document.createElement('div');
         busesContainer.className = 'buses-container';
 
-        outOfServiceVehicles.forEach(marker => {
-            busesContainer.appendChild(this._createOutOfServiceBusItem(marker, textColor));
-        });
+        const rows = new VehicleMenuRows(busesContainer, 48, id => id,
+            id => this._createOutOfServiceBusItem(id, textColor),
+            (row, id) => this._updateOutOfServiceBusItem(row, id));
+        this.rowLists.add(rows);
 
         destinationSection.appendChild(destinationTitle);
         destinationSection.appendChild(busesContainer);
@@ -6385,24 +6558,25 @@ const MenuManager = {
         section.appendChild(title);
         section.appendChild(container);
 
-        section.onmouseover = () => {
+        section.onmouseenter = () => {
             section.style.transform = 'scale(0.99)';
             section.style.opacity = '0.9';
             section.style.boxShadow = '0 0px 20px 11px rgba(0, 0, 0, 0.1)';
             section.style.backgroundColor = lineColor;
         };
-        section.onmouseout = () => {
-            section.style.transform = 'scale(1)';
+        section.onmouseleave = () => {
+            section.style.transform = '';
             section.style.opacity = '1';
             section.style.boxShadow = '0 0px 20px 3px rgba(0, 0, 0, 0.1)';
             section.style.backgroundColor = lineColor;
         };
 
-        this.outOfServiceSection = { element: section };
-        this.container.appendChild(section);
+        this.outOfServiceSection = { element: section, rows };
+        const target = document.getElementById('menu-main-content-wrapper') || this.container;
+        target.appendChild(section);
     },
     
-    _createBusItem(bus, lineColor, textColor) {
+    _createBusItem(bus, textColor) {
         const marker = bus.vehicle;
         const { nextStopInfo, terminusInfo } = this._getBusInfo(marker);
         
@@ -6552,7 +6726,8 @@ const MenuManager = {
             e.stopPropagation();
             safeVibrate([30, 40, 30], true);
             soundsUX('MBF_SelectedVehicle_DoorOpen');
-            openVehicleNavigation(bus.parkNumber, bus.vehicle);
+            const marker = markerPool.get(bus.parkNumber);
+            if (marker) openVehicleNavigation(bus.parkNumber, marker);
         };
 
         frontContent.style.paddingRight = '42px'; 
@@ -6565,8 +6740,11 @@ const MenuManager = {
             event.stopPropagation();
             safeVibrate([50, 300, 50, 30, 50], true);
             soundsUX('MBF_Menu_VehicleSelect');
-            smoothFlyTo(bus.vehicle.getLatLng(), 15);
-            bus.vehicle.openPopup();
+            const marker = markerPool.get(bus.parkNumber);
+            if (!marker) return;
+            mountVehicleMarker(marker);
+            smoothFlyTo(marker.getLatLng(), 15);
+            marker.openPopup();
             closeMenu();
             if (selectedLine) resetMapView();
         };
@@ -6574,27 +6752,8 @@ const MenuManager = {
         return busItem;
     },
 
-    _rebuildUnavailableSection(lineSection, line) {
+    _createUnavailableRows(lineSection) {
         const container = lineSection.unavailableContainer;
-        container.innerHTML = '';
-
-        // collecte tous les bus indisponibles ttes destinations confondues
-        const unavailableBuses = [];
-        lineSection.destinations.forEach((destData, destination) => {
-            destData.buses.forEach((busItem, parkNumber) => {
-                if (busItem.dataset.unavailable === 'true') {
-                    unavailableBuses.push({ busItem, destination });
-                }
-            });
-        });
-
-        lineSection.destinations.forEach(destData => {
-            destData.element.style.display = [...destData.buses.values()]
-                .some(item => item.dataset.unavailable !== 'true') ? '' : 'none';
-        });
-
-        if (unavailableBuses.length === 0) return;
-
         // btn toggle
         const toggle = document.createElement('div');
         toggle.style.cssText = `
@@ -6625,71 +6784,61 @@ const MenuManager = {
             color: ${lineSection.textColor};
             opacity: 0.65;
         `;
-        label.textContent = `${unavailableBuses.length} ${t('unavailabletrip_count') || 'hors service / sans données'}`;
 
         toggle.appendChild(arrow);
         toggle.appendChild(label);
 
-        // liste pliable
+        const fold = document.createElement('div');
+        fold.style.cssText = 'display:grid;grid-template-rows:0fr;transition:grid-template-rows 0.35s cubic-bezier(0.4,0,0.2,1);padding-left:10px';
+        const clip = document.createElement('div');
+        clip.style.overflow = 'hidden';
         const list = document.createElement('div');
-        list.style.cssText = `
-            overflow: hidden;
-            max-height: 0;
-            transition: max-height 0.35s cubic-bezier(0.4,0,0.2,1);
-            padding-left: 10px;
-        `;
+        const rows = this._vehicleRows(list, lineSection, true);
+        rows.collapsed = true;
+        clip.append(list);
+        fold.append(clip);
 
-        unavailableBuses.forEach(({ busItem, destination }) => {
-            busItem.style.opacity = '0.55';
-            busItem.style.filter  = 'saturate(0.4)';
-            list.appendChild(busItem);
-        });
-
-        let open = container.dataset.open === 'true';
-        toggle.onclick = (e) => {
-            e.stopPropagation();
-            open = !open;
-            container.dataset.open = open;
-            arrow.style.transform  = open ? 'rotate(90deg)' : 'rotate(0deg)';
-            list.style.maxHeight   = open ? `${list.scrollHeight + 20}px` : '0';
+        toggle.onclick = event => {
+            event.stopPropagation();
+            rows.collapsed = !rows.collapsed;
+            arrow.style.transform = rows.collapsed ? '' : 'rotate(90deg)';
+            fold.style.gridTemplateRows = rows.collapsed ? '0fr' : '1fr';
+            this._scheduleVehicleRows();
         };
-
-        if (open) {
-            arrow.style.transform   = 'rotate(90deg)';
-            list.style.transition   = 'none';
-            list.style.maxHeight    = '9999px';
-            toggle.style.background = 'rgba(0,0,0,0.2)';
-            requestAnimationFrame(() => {
-                list.style.transition = 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)';
-            });
-        }
-
-        container.appendChild(toggle);
-        container.appendChild(list);
+        fold.ontransitionend = () => this._scheduleVehicleRows();
+        container.append(toggle, fold);
+        return { label, rows };
     },
-    
-    _updateLine(line, destinations) {
-        const lineSection = this.sections.get(line);
-        if (!lineSection) return;
-        
-        const newDestinations = new Set(Object.keys(destinations));
-        const currentDestinations = new Set(lineSection.destinations.keys());
-        
-        for (const dest of currentDestinations) {
-            if (!newDestinations.has(dest)) {
-                this._removeDestination(line, dest);
-            }
+
+    _updateLineDestinations(lineSection, destinations) {
+        const now = Date.now() / 1000;
+        const unavailable = [];
+        for (const [destination, group] of lineSection.destinations) {
+            if (Object.hasOwn(destinations, destination)) continue;
+            this.rowLists.delete(group.rows);
+            group.element.remove();
+            lineSection.destinations.delete(destination);
         }
-        
-        for (const dest of newDestinations) {
-            if (lineSection.destinations.has(dest)) {
-                this._updateDestination(line, dest, destinations[dest]);
-            } else {
-                this._addDestinationToSection(lineSection, line, dest, destinations[dest]);
+        for (const destination of Object.keys(destinations).sort()) {
+            const group = lineSection.destinations.get(destination) || this._addDestinationToSection(lineSection, destination);
+            const available = [];
+            for (const bus of destinations[destination]) {
+                const marker = bus.vehicle;
+                const servesStop = Transit.vehicleServesUpcomingStop(marker._resolvedJourney.journey.stops,
+                    marker._positionRecord.vehicle, now, marker._minimumSequence, marker._observedSequence);
+                (servesStop ? available : unavailable).push(bus);
             }
+            group.element.hidden = !available.length;
+            group.rows.setItems(available);
+        }
+        if (unavailable.length || lineSection.unavailable) {
+            const group = lineSection.unavailable ||= this._createUnavailableRows(lineSection);
+            group.label.textContent = `${unavailable.length} ${t('unavailabletrip_count') || 'hors service / sans données'}`;
+            group.rows.setItems(unavailable);
+            lineSection.unavailableContainer.hidden = !unavailable.length;
         }
     },
-    
+
     _addLine(line, destinations) {
         const lineSection = this._createLineSection(line);
         this.sections.set(line, lineSection);
@@ -6700,91 +6849,45 @@ const MenuManager = {
         const sortedLines = this._getSortedLines();
         const index = sortedLines.indexOf(line);
 
-        if (index === -1 || index === sortedLines.length - 1) {
-            target.appendChild(lineSection.element);
-        } else {
-            const nextLine = sortedLines[index + 1];
-            const nextElement = this.sections.get(nextLine)?.element;
-            if (nextElement && target.contains(nextElement)) {
-                target.insertBefore(lineSection.element, nextElement);
-            } else {
-                target.appendChild(lineSection.element);
-            }
-        }
+        const nextElement = this.sections.get(sortedLines[index + 1])?.element;
+        const history = this.outOfServiceSection?.element;
+        const before = nextElement?.parentElement === target ? nextElement : history;
+        target.insertBefore(lineSection.element, before?.parentElement === target ? before : null);
 
-        Object.keys(destinations).sort().forEach(dest => {
-            this._addDestinationToSection(lineSection, line, dest, destinations[dest]);
-        });
+        this._updateLineDestinations(lineSection, destinations);
     },
     
     _removeLine(line) {
         const lineSection = this.sections.get(line);
         if (!lineSection) return;
         
+        for (const group of lineSection.destinations.values()) this.rowLists.delete(group.rows);
+        if (lineSection.unavailable) this.rowLists.delete(lineSection.unavailable.rows);
         lineSection.element.remove();
         this.sections.delete(line);
     },
-    
-    _updateDestination(line, destination, buses) {
-        const lineSection = this.sections.get(line);
-        if (!lineSection) return;
-        
-        const destSection = lineSection.destinations.get(destination);
-        if (!destSection) return;
-        
-        const newBuses = new Set(buses.map(b => b.parkNumber));
-        const currentBuses = new Set(destSection.buses.keys());
-        
-        for (const busId of currentBuses) {
-            if (!newBuses.has(busId)) {
-                const busItem = destSection.buses.get(busId);
-                if (busItem) busItem.remove();
-                destSection.buses.delete(busId);
-            }
-        }
-        
-        buses.forEach(bus => {
-            if (destSection.buses.has(bus.parkNumber)) {
-                const busItem = destSection.buses.get(bus.parkNumber);
-                const wasUnavailable = busItem.dataset.unavailable === 'true';
-                this._updateBusItem(busItem, bus);
-                if (wasUnavailable && busItem.dataset.unavailable === 'false') {
-                    busItem.style.opacity = '';
-                    busItem.style.filter = '';
-                    destSection.busesContainer.appendChild(busItem);
-                }
-            } else {
-                const busItem = this._createBusItem(bus, lineSection.lineColor, lineSection.textColor);
-                destSection.buses.set(bus.parkNumber, busItem);
-                const isUnavailable = busItem.dataset.unavailable === 'true';
-                if (!isUnavailable) destSection.busesContainer.appendChild(busItem);
-            }
-        });
 
-        this._rebuildUnavailableSection(lineSection, line);
+    _setBusItemText(row, mainSelector, nextStopInfo, terminusInfo) {
+        const main = row.querySelector(mainSelector);
+        const arrival = row.querySelector('.bus-arrival-text');
+        let changed = false;
+        if (main.textContent !== nextStopInfo) {
+            main.textContent = nextStopInfo;
+            changed = true;
+        }
+        if (arrival.textContent !== terminusInfo) {
+            arrival.textContent = terminusInfo;
+            changed = true;
+        }
+        return changed;
     },
-    
-    _removeDestination(line, destination) {
-        const lineSection = this.sections.get(line);
-        if (!lineSection) return;
-        
-        const destSection = lineSection.destinations.get(destination);
-        if (!destSection) return;
-        
-        destSection.element.remove();
-        lineSection.destinations.delete(destination);
-    },
-    
+
     _updateBusItem(busItem, bus) {
         const { nextStopInfo, terminusInfo } = this._getBusInfo(bus.vehicle);
         busItem.dataset.unavailable = String(nextStopInfo === t("unavailabletrip"));
-        const mainTextSpan = busItem.querySelector('.bus-main-text span');
-        const arrivalText = busItem.querySelector('.bus-arrival-text');
-        
-        if (mainTextSpan) mainTextSpan.textContent = nextStopInfo;
-        if (arrivalText) arrivalText.textContent = terminusInfo;
+        return this._setBusItemText(busItem, '.bus-main-text span', nextStopInfo, terminusInfo);
     },
-    
+
     _getBusInfo(marker) {
         const line = marker.line;
         const filteredStops = upcomingVehicleStops(marker, Date.now() / 1000);
@@ -6931,6 +7034,7 @@ const MenuManager = {
 
             if (mainContent) {
                 mainContent.style.display = 'block';
+                this._scheduleVehicleRows();
                 mainContent.style.opacity = '0';
                 mainContent.style.transform = 'translateX(-30px)';
                 setTimeout(() => {
@@ -6969,7 +7073,10 @@ const MenuManager = {
                 mainContent.style.transition = 'opacity 0.2s ease, transform 0.2s cubic-bezier(.98,0,.03,.99)';
                 mainContent.style.opacity = '0';
                 mainContent.style.transform = 'translateX(-30px)';
-                setTimeout(() => { mainContent.style.display = 'none'; }, 200);
+                setTimeout(() => {
+                    mainContent.style.display = 'none';
+                    this._scheduleVehicleRows();
+                }, 200);
             }
             if (searchContainer) searchContainer.style.display = 'none';
             if (spacer) spacer.style.display = 'none';
@@ -7213,7 +7320,10 @@ const MenuManager = {
             wrapper.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
             wrapper.style.opacity = '0';
             wrapper.style.transform = 'translateX(-30px)';
-            setTimeout(() => { wrapper.style.display = 'none'; }, 200);
+            setTimeout(() => {
+                wrapper.style.display = 'none';
+                this._scheduleVehicleRows();
+            }, 200);
         }
         if (searchContainer) searchContainer.style.display = 'none';
         if (spacer) spacer.style.display = 'none';
@@ -8227,6 +8337,7 @@ function hideClosedMenu(event) {
     if (event.target !== menu || event.animationName !== 'slideInBounceInv' || !menu.classList.contains('hidden')) return;
     menu.style.display = 'none';
     if (MenuManager.needsRefresh) clearHiddenVehicleMenu(menu);
+    else MenuManager._clearRowLists();
 }
 
 function closeMenu() {
@@ -9822,44 +9933,6 @@ function renderVehiclePositions(entry) {
 
 let isMenuVisible = true;
 
-// ==================== VIRTUAL SCROLLING ====================
-class VirtualScroller {
-    constructor(container, itemHeight = 80) {
-        this.container = container;
-        this.itemHeight = itemHeight;
-        this.visibleItems = [];
-        this.allItems = [];
-        this.scrollTop = 0;
-        this.containerHeight = 0;
-    }
-    
-    setItems(items) {
-        this.allItems = items;
-        this.updateVisibleItems();
-    }
-    
-    updateVisibleItems() {
-        this.containerHeight = this.container.clientHeight;
-        const startIndex = Math.floor(this.scrollTop / this.itemHeight);
-        const endIndex = Math.ceil((this.scrollTop + this.containerHeight) / this.itemHeight);
-        
-        this.visibleItems = this.allItems.slice(
-            Math.max(0, startIndex - 2),
-            Math.min(this.allItems.length, endIndex + 2)
-        );
-        
-        return {
-            items: this.visibleItems,
-            offsetTop: Math.max(0, (startIndex - 2) * this.itemHeight)
-        };
-    }
-    
-    onScroll(scrollTop) {
-        this.scrollTop = scrollTop;
-        return this.updateVisibleItems();
-    }
-}
-
 function createNearbyVehiclesControl() {
     if (window.nearbyVehiclesControlInstance) {
         return window.nearbyVehiclesControlInstance;
@@ -10110,9 +10183,6 @@ function createNearbyVehiclesControl() {
 function setupVehicleControls() {
 createNearbyVehiclesControl();
 
-let menuScroller = null;
-// ==================== FIN VIRTUAL SCROLLING ====================
-
         function showMenu() {
             BottomSheet.collapse();
             soundsUX('MBF_SelectedVehicle_DoorOpen');
@@ -10144,6 +10214,7 @@ let menuScroller = null;
             if (!MenuManager.isInitialized || MenuManager.needsRefresh) {
                 MenuManager.generateInitialStructure(currentVehicleMenuData());
             }
+            MenuManager._scheduleVehicleRows();
             MenuManager._handleScrollAnimations();
 
         }

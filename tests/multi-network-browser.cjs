@@ -346,7 +346,7 @@ async function run() {
         await evaluate('window.initialMap = map; void 0');
         await expect(`markerPool.get(${key('palmbus', 'V0')})._journeyStops.length > 1 &&
             markerPool.get(${key('lignesdazur', 'V0')})._journeyStops.length > 1`);
-        await expect('geoJsonLines.length === 2');
+        await expect('geoJsonLines.length === 2 && geoJsonLines.every(layer => map.hasLayer(layer))');
         console.log('current, two networks', await metrics(app, offset));
         assert(await evaluate(`lineColors[${key('palmbus', 'R')}] !== lineColors[${key('lignesdazur', 'R')}]`));
         assert(await evaluate(`stopNameMap[${key('palmbus', 'B')}] !== stopNameMap[${key('lignesdazur', 'B')}]`));
@@ -422,8 +422,32 @@ async function run() {
         }
 
         await checkBottomSheetScroll(app);
-        await evaluate("document.getElementById('bs-network-lines').click()");
+        await evaluate(`(() => {
+            const now = Date.now() / 1000;
+            for (let i = 0; i < 1200; i++) {
+                const id = 'history-' + String(i).padStart(4, '0');
+                window.vehicleServiceEnd[networkKey('palmbus', id)] = now;
+            }
+            document.getElementById('bs-network-lines').click();
+        })()`);
         await expect("document.querySelectorAll('.menu-network-heading').length === 2");
+        await expect("document.querySelector('#menu .bus-item[data-bus-id]')");
+        assert(await evaluate("document.querySelectorAll('#menu .bus-item').length < 100"));
+        assert(await evaluate("document.querySelectorAll('#menu .out-of-service-section .bus-item').length === 0"));
+        await evaluate("document.getElementById('menu').scrollTop = 1000000");
+        await expect("[...document.querySelectorAll('#menu .out-of-service-section .bus-id')].some(row => row.textContent === 'history-1199')");
+        assert(await evaluate("document.querySelectorAll('#menu .bus-item').length < 100"));
+        await evaluate('closeMenu()');
+        await expect("document.getElementById('menu').style.display === 'none' && !document.querySelector('#menu .bus-item')");
+        await evaluate(`(() => {
+            for (let i = 0; i < 1200; i++) {
+                const id = 'history-' + String(i).padStart(4, '0');
+                delete window.vehicleServiceEnd[networkKey('palmbus', id)];
+            }
+            updateMenu();
+            document.getElementById('bs-network-lines').click();
+        })()`);
+        await expect("document.querySelector('#menu .bus-item[data-bus-id]') && !document.querySelector('#menu .out-of-service-section')");
         await evaluate("closeMenu(); showUpdatePopup('alerts.html')");
         await expect("document.querySelectorAll('#network-directory [data-alert]').length === 2");
         await evaluate("closeUpdatePopup(); showUpdatePopup('schedule.html')");
