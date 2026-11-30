@@ -6,6 +6,7 @@
     const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
     const formatters = new Map();
     const serviceStarts = new Map();
+    const servicesByCore = new WeakMap();
 
     function timeSeconds(value) {
         const match = /^(\d{1,3}):([0-5]\d):([0-5]\d)$/.exec(value || '');
@@ -38,6 +39,7 @@
     function formatter(zone, type) {
         const key = zone + ':' + type;
         if (!formatters.has(key)) {
+            if (formatters.size >= 48) formatters.delete(formatters.keys().next().value);
             const date = { year: 'numeric', month: '2-digit', day: '2-digit' };
             const time = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
             const fields = type === 'date' ? date : type === 'time' ? time : { ...date, ...time };
@@ -98,6 +100,16 @@
         for (const id of exceptions?.added || []) ids.add(String(id));
         for (const id of exceptions?.removed || []) ids.delete(String(id));
         return ids;
+    }
+
+    function servicesOn(core, date) {
+        let dates = servicesByCore.get(core);
+        if (!dates) servicesByCore.set(core, dates = new Map());
+        if (!dates.has(date)) {
+            if (dates.size >= 96) dates.delete(dates.keys().next().value);
+            dates.set(date, activeServices(core, date));
+        }
+        return dates.get(date);
     }
 
     const tripRelationships = {
@@ -362,11 +374,24 @@
         return index;
     }
 
-    function applyUpdate(journey, base, shift, update, core) {
-        const changes = matchUpdates(journey.stops, update?.stops);
+    function staticDepartureStops(stops, targeted) {
+        let terminal = stops.length - 1;
+        while (terminal >= 0 && String(stops[terminal].drop_off_type) === '1') terminal--;
+        if (terminal < 0) return [];
+        const result = [];
+        for (let index = 0; index < terminal; index++) {
+            const stop = stops[index];
+            if (targeted.has(stop.stop_id) && String(stop.pickup_type) !== '1') result.push(stop);
+        }
+        if (result.length) result.push(stops[terminal]);
+        return result;
+    }
+
+    function applyUpdate(journey, base, shift, update, core, stops = journey.stops) {
+        const changes = matchUpdates(stops, update?.stops);
         let delay = update?.delay ?? null;
         const result = [];
-        for (const stop of journey.stops) {
+        for (const stop of stops) {
             const change = changes.get(stop.stop_sequence);
             if (change?.relationship === 'SKIPPED') continue;
             if (change?.relationship === 'NO_DATA') delay = null;
@@ -507,11 +532,11 @@
             ? update?.startTime ?? null : first);
         if (start === null) return unresolved;
         const date = descriptor.startDate || (update?.relationship === 'DUPLICATED' ? update.startDate : '');
-        const today = dateKey(positionTime, core.timezone);
         const duration = Math.max(0, (lastTime(journey) ?? first) - first);
         const daysBack = Math.ceil((start + duration) / DAY);
+        const today = date ? null : dateKey(positionTime, core.timezone);
         const dates = date ? [date] : Array.from({ length: daysBack + 2 }, (_, i) => shiftDate(today, i - daysBack));
-        const instances = dates.filter(date => activeServices(core, date).has(String(trip.service_id)) || update?.relationship === 'DUPLICATED')
+        const instances = dates.filter(date => servicesOn(core, date).has(String(trip.service_id)) || update?.relationship === 'DUPLICATED')
             .map(date => ({ date, start, base: serviceStart(date, core.timezone), shift: start - first }));
         const instance = instanceForUpdate({ startDate: date, startTime: start, timestamp: positionTime }, journey, instances);
         if (!instance) return unresolved;
@@ -541,18 +566,18 @@
         const forward = dateKey(now + DAY, zone) > shiftDate(today, 1) ? 2 : 1;
         const targeted = new Set(stopIds);
         const routeEntries = [...routes];
-        const services = new Map();
         const dateRanges = new Map();
         const results = [];
         const updates = liveUpdates(feed, now);
         const byTrip = new Map();
+        const reassigned = new Set();
         for (const update of updates) {
             if (!byTrip.has(update.templateId)) byTrip.set(update.templateId, []);
             byTrip.get(update.templateId).push(update);
+            if (update.stops.some(stop => targeted.has(stop.assignedStopId))) reassigned.add(update.templateId);
         }
         function active(id, date) {
-            if (!services.has(date)) services.set(date, activeServices(core, date));
-            return services.get(date).has(String(id));
+            return servicesOn(core, date).has(String(id));
         }
 
         function add(stops, journey, update, instance, route, complete = true) {
@@ -589,9 +614,7 @@
                 [...data.journeys.values()].filter(journey => !journey.frequencies.length &&
                     firstTime(journey) === update.startTime && updateMatchesJourney(update, journey) &&
                     active(journey.trip.service_id, update.startDate)).length === 1);
-            for (const update of updates) {
-                if (update.stops.some(stop => targeted.has(stop.assignedStopId))) candidates.add(update.templateId);
-            }
+            for (const id of reassigned) if (data.journeys.has(id)) candidates.add(id);
             for (const id of candidates) {
                 const journey = data.journeys.get(id);
                 if (!journey) continue;
@@ -645,11 +668,15 @@
                     if (instance && (!instance.update || update.timestamp > instance.update.timestamp ||
                         (update.timestamp === instance.update.timestamp && removed(update)))) instance.update = update;
                 }
+                let staticStops;
                 for (const instance of instances) {
                     if (removed(instance.update)) continue;
                     if (!serviceDate && !instance.update &&
                         (instance.base + instance.start + duration < now || instance.base + instance.start > now + DAY)) continue;
-                    add(applyUpdate(journey, instance.base, instance.shift, instance.update, core),
+                    const stops = includeStops || instance.update ? journey.stops :
+                        (staticStops ??= staticDepartureStops(journey.stops, targeted));
+                    if (!stops.length) continue;
+                    add(applyUpdate(journey, instance.base, instance.shift, instance.update, core, stops),
                         journey, instance.update, instance, route);
                 }
             }
@@ -727,8 +754,14 @@
         let generation = 0;
         const pending = [];
         let requests = 0;
+        const abortError = () => new DOMException('Réseau fermé', 'AbortError');
+        controller.signal.addEventListener('abort', () => {
+            for (const { reject } of pending.splice(0)) reject(abortError());
+            cache.clear();
+        }, { once: true });
 
         function json(query, options) {
+            if (controller.signal.aborted) return Promise.reject(abortError());
             if (adapter) {
                 const params = new URLSearchParams(query);
                 const input = options?.body ? JSON.parse(options.body) : {};
@@ -738,14 +771,17 @@
                 });
             }
             return new Promise((resolve, reject) => {
-                pending.push(() => request(base + 'proxy_gtfs.php?' + query, { ...options, signal: controller.signal }, 45000).then(resolve, reject));
+                pending.push({ query, options, resolve, reject });
                 drain();
             });
         }
         function drain() {
             while (requests < 3 && pending.length) {
                 requests++;
-                pending.shift()().finally(() => { requests--; drain(); });
+                const { query, options, resolve, reject } = pending.shift();
+                const cache = options?.method === 'POST' ? 'no-store' : 'no-cache';
+                request(base + 'proxy_gtfs.php?' + query, { cache, ...options, signal: controller.signal }, 45000)
+                    .then(resolve, reject).finally(() => { requests--; drain(); });
             }
         }
         function cached(key, query, transform, ttl, isCore = false, options) {
@@ -816,7 +852,7 @@
             const daysBack = Math.max(0, Math.min(84, Math.floor(Number(metadata.serviceDaysBack)) || 2));
             const services = new Set();
             for (let offset = -daysBack; offset <= forward; offset++) {
-                for (const service of activeServices(metadata, shiftDate(today, offset))) services.add(service);
+                for (const service of servicesOn(metadata, shiftDate(today, offset))) services.add(service);
             }
             const sorted = [...new Set(ids)].sort();
             const target = new Set(sorted);
@@ -846,10 +882,10 @@
             return { core: metadata, routes: [...routes].map(([id, data]) =>
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
-        function realtime(type = 'tripupdate', withTiming = false) {
+        function realtime(type = 'tripupdate', withTiming = false, decoder = decode) {
             if (adapter) return adapter.realtime(type, withTiming);
             return request(base + 'proxy_' + type + '.php', { binary: true, withTiming, signal: controller.signal }, 10000)
-                .then(async result => withTiming ? { message: await decode(result.buffer), timing: result.timing } : decode(result));
+                .then(async result => withTiming ? { message: await decoder(result.buffer), timing: result.timing } : decoder(result));
         }
         function batch(action, parameter, ids, signal) {
             if (adapter) {

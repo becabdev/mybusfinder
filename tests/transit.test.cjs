@@ -414,6 +414,19 @@ test('la destruction d’un réseau annule ses requêtes, sans affecter le nouve
     assert.equal((await current.core()).timezone, zone);
 });
 
+test('les requêtes statiques en attente sont abandonnées au changement de réseau', async context => {
+    const fetch = context.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const source = Transit.createSource('palmbus');
+    const requests = Array.from({ length: 8 }, (_, i) => source.route('R' + i));
+    assert.equal(fetch.mock.callCount(), 3);
+    source.dispose();
+    for (const request of requests) await assert.rejects(request, { name: 'AbortError' });
+    await assert.rejects(source.route('new'), { name: 'AbortError' });
+    assert.equal(fetch.mock.callCount(), 3);
+});
+
 test('le terminus voyageurs précède le dernier arrêt technique sans dépose', () => {
     const partial = route([['partial', 'daily', [
         visit('A', 1, '20:05:00'), visit('B', 2, '20:10:00'), visit('D', 3, '20:15:00', { drop_off_type: '1' })
@@ -422,6 +435,20 @@ test('le terminus voyageurs précède le dernier arrêt technique sans dépose',
     assert.equal(journey.stops[Transit.lastPassengerStop(journey.stops)].stop_id, 'B');
     const list = Transit.collectDepartures(core(), [partial], ['A', 'B'], { now, destinationId: 'B' });
     assert.deepEqual(list.map(item => [item.stopId, item.destinationId]), [['A', 'B']]);
+});
+
+test('les horaires statiques partiels donnent les mêmes départs que la course entière', () => {
+    const looping = route([['frequency', 'daily', [
+        visit('A', 1, '20:00:00', { pickup_type: '1' }), visit('B', 2, '20:03:00'),
+        visit('A', 3, '20:06:00', { stop_headsign: 'Boucle' }), visit('C', 4, '20:10:00'),
+        visit('A', 5, '20:15:00', { drop_off_type: '1' })
+    ]]], { frequency: [{ exact_times: '1', start_time: '20:10:00', end_time: '20:30:00', headway_secs: '600' }] });
+    const metadata = core();
+    const full = Transit.collectDepartures(metadata, [looping], ['A', 'B', 'C'], { now, includeStops: true });
+    const short = Transit.collectDepartures(metadata, [looping], ['A', 'B', 'C'], { now });
+    assert.equal(full.length, 4);
+    assert(full.every(item => item.journeyStops.length === 5 && item.destinationId === 'C'));
+    assert.deepEqual(short, full.map(item => ({ ...item, journeyStops: undefined })));
 });
 
 test('les libellés répétés et les collisions entre types d’identifiants gardent des positions distinctes', () => {

@@ -27,14 +27,25 @@
 		})();
 	</script>
     <title>My Bus Finder App - Your bus in (real)time.</title>
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
+    <link rel="preconnect" href="https://www.gstatic.com">
+    <link rel="preload" href="networks-index.json" as="fetch" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <script defer src="../src/defer/protobuf.js"></script>
     <script defer src="../src/defer/leaflet.js"></script>
     <link rel="stylesheet" href="../src/defer/L.Control.Locate.min.css" />
     <script defer src="../src/defer/L.Control.Locate.min.js"></script>
     <script defer src="../src/defer/suncalc.min.js"></script>
+    <script defer src="welcome.js"></script>
+    <script defer src="../js/toastjs.js"></script>
+    <script defer src="../build.js"></script>
+    <script defer src="network-plugins.js"></script>
+    <script defer src="network-plugin-gtfs.js"></script>
+    <script defer src="transit.js"></script>
+    <script defer src="network-plugin-source.js"></script>
+    <script defer src="network-plugin-account.js"></script>
+    <script defer src="network-studio.js"></script>
+    <script defer src="vehicle-prediction.js"></script>
+    <script defer src="logic.js"></script>
     <script>
         (() => {
             function loadScript(src) {
@@ -50,17 +61,25 @@
             window.firebaseReady = loadScript(firebaseBase + 'firebase-app-compat.js')
                 .then(() => Promise.all(['auth', 'firestore'].map(part => loadScript(firebaseBase + 'firebase-' + part + '-compat.js'))))
                 .then(() => true, error => { console.warn(error.message); return false; });
-            window.vectorMapReady = new Promise(resolve => {
-                document.addEventListener('DOMContentLoaded', resolve, { once: true });
-            }).then(() => {
-                const stylesheet = document.createElement('link');
-                stylesheet.rel = 'stylesheet';
-                stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
-                document.head.appendChild(stylesheet);
-                return loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js');
-            })
-                .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
-                .then(() => true, error => { console.warn(error.message); return false; });
+            let vectorMapReady;
+            function loadVectorMap() {
+                if (!vectorMapReady) {
+                    const stylesheet = document.createElement('link');
+                    stylesheet.rel = 'stylesheet';
+                    stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
+                    document.head.appendChild(stylesheet);
+                    vectorMapReady = loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js')
+                        .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
+                        .then(() => true, error => {
+                            stylesheet.remove();
+                            vectorMapReady = null;
+                            console.warn(error.message);
+                            return false;
+                        });
+                }
+                return vectorMapReady;
+            }
+            window.vectorMapReady = { then: (resolve, reject) => loadVectorMap().then(resolve, reject) };
         })();
     </script>
     <link rel="stylesheet" href="../src/defer/leaflet.css" />
@@ -308,7 +327,10 @@
 
     <span id="loading-text" style="display: none; font-family: SegoeUIBoot; font-size: 14px; font-weight: 300;">status</span>
 
-    <img id="bottom-logo" class="logoscr logo-bottom" src="src/credits.png" />
+    <picture>
+        <source srcset="src/credits.webp" type="image/webp">
+        <img id="bottom-logo" class="logoscr logo-bottom" src="src/credits.png">
+    </picture>
 </div>
 
 <div id="network-switch-overlay" aria-hidden="true">
@@ -372,16 +394,6 @@
     }
 </style>
 
-<script src="welcome.js"></script>
-<script src="../js/toastjs.js"></script>
-<script src="../build.js"></script>
-<script src="network-plugins.js"></script>
-<script src="network-plugin-gtfs.js"></script>
-<script src="transit.js"></script>
-<script src="network-plugin-source.js"></script>
-<script src="network-plugin-account.js"></script>
-<script src="network-studio.js"></script>
-<script src="vehicle-prediction.js"></script>
-<script src="logic.js"></script>
+
 </html>
 

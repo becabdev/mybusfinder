@@ -1,5 +1,4 @@
-const CACHE_VERSION = 'v1-' + new Date().getTime();
-const OFFLINE_CACHE = 'offline-only-' + CACHE_VERSION;
+const OFFLINE_CACHE = 'offline-only-v2';
 const OFFLINE_PAGE = 'offline.html';
 
 self.addEventListener('install', event => {
@@ -16,7 +15,7 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keyList => {
       return Promise.all(keyList.map(key => {
-        if (key !== OFFLINE_CACHE) {
+        if (key.startsWith('offline-only-') && key !== OFFLINE_CACHE) {
           return caches.delete(key);
         }
       }));
@@ -38,8 +37,14 @@ self.addEventListener('fetch', event => {
         })
     );
   } else {
+    const { pathname, searchParams } = new URL(event.request.url);
+    const staticFile = /\.(?:js|css|proto|png|jpe?g|webp|avif|svg|woff2?|ttf|ico)$/i.test(pathname)
+      || pathname.endsWith('/networks-index.json');
+    const staticGtfs = pathname.endsWith('/proxy_gtfs.php')
+      && ['core', 'routes', 'stops', 'route', 'trip_index'].includes(searchParams.get('action'));
+    const useHttpCache = event.request.method === 'GET' && (staticFile || staticGtfs);
     event.respondWith(
-      fetch(event.request, { cache: 'no-store' })
+      fetch(event.request, useHttpCache ? undefined : { cache: 'no-store' })
         .catch(() => {
           return new Response('', {
             status: 503,

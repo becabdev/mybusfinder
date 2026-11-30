@@ -2575,6 +2575,8 @@
 #bottom-sheet.bs-collapsed {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 0;
+    align-items: center;
+
 }
 #bottom-sheet.bs-collapsed :is(#bs-handle-row, #bs-content),
 #bottom-sheet:not(.bs-collapsed) #bs-navigation,
@@ -3035,6 +3037,7 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     padding-right: max(6px, env(safe-area-inset-right, 0px));
     touch-action: none;
     -webkit-tap-highlight-color: transparent;
+    width: 66%;
 }
 
 #bs-navigation img {
@@ -3048,7 +3051,6 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     justify-content: center;
     gap: 4px;
     min-width: 0;
-    padding: 6px 2px;
     background: transparent;
     border: none;
     border-radius: 14px;

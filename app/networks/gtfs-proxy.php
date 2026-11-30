@@ -36,9 +36,14 @@ function gtfsRead($path) {
 }
 
 function gtfsWrite($path, $data) {
-    $temporary = $path . '.tmp';
-    if (file_put_contents($temporary, $data) !== strlen($data) || !rename($temporary, $path)) {
-        throw new RuntimeException('Écriture du cache GTFS impossible');
+    $temporary = tempnam(dirname($path), 'gtfs-');
+    if ($temporary === false) throw new RuntimeException('Fichier temporaire GTFS indisponible');
+    try {
+        if (file_put_contents($temporary, $data) !== strlen($data) || !rename($temporary, $path)) {
+            throw new RuntimeException('Écriture du cache GTFS impossible');
+        }
+    } finally {
+        if (is_file($temporary)) unlink($temporary);
     }
 }
 
@@ -48,13 +53,24 @@ function gtfsAcceptsGzip() {
 }
 
 function gtfsSendFile($path) {
+    $stat = stat($path);
+    $tag = '"' . $stat['ino'] . '-' . $stat['mtime'] . '-' . $stat['size'] . '"';
+    header('Vary: Accept-Encoding');
+    header('Cache-Control: public, no-cache');
+    header('ETag: W/' . $tag);
+    if (in_array($_SERVER['REQUEST_METHOD'], ['GET', 'HEAD'], true)) {
+        $validators = array_map('trim', explode(',', $_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
+        if (in_array('W/' . $tag, $validators, true) || in_array($tag, $validators, true) || in_array('*', $validators, true)) {
+            http_response_code(304);
+            return;
+        }
+    }
     if (gtfsAcceptsGzip()) {
         $compressed = $path . '.gz';
         if (!is_file($compressed)) gtfsWrite($compressed, gzencode(file_get_contents($path), 5));
         header('Content-Encoding: gzip');
         $path = $compressed;
     }
-    header('Vary: Accept-Encoding');
     readfile($path);
 }
 
@@ -341,6 +357,13 @@ function gtfsStopJourneys($feed, $stops, $services, $extraTrips, $routeFilter) {
     return (object)$result;
 }
 
+function gtfsCacheNeedsRefresh($cache, $feed) {
+    if (!is_file($feed . '/core.json')) return true;
+    if (time() - filemtime($feed . '/core.json') < 4 * 86400 && is_file($feed . '/shape-index-ready')) return false;
+    $attempt = $cache . '/refresh-attempt';
+    return !is_file($attempt) || time() - filemtime($attempt) >= 300;
+}
+
 function gtfsRefresh($cache, $feed, $url) {
     $attempt = $cache . '/refresh-attempt';
     $legacyZip = $cache . '/gtfs.zip';
@@ -411,15 +434,22 @@ if (!isset($_GET['action'])) {
 }
 
 header('Content-Type: application/json');
+$lock = null;
 try {
     $cache = $networkProxyDir . '/cache';
     if (!is_dir($cache) && !@mkdir($cache, 0755, true) && !is_dir($cache)) {
         throw new RuntimeException('Cache GTFS indisponible');
     }
     $lock = fopen($cache . '/gtfs.lock', 'c');
-    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
     $feed = $cache . '/feed';
-    gtfsRefresh($cache, $feed, $url);
+    if (!$lock || !flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
+    if (gtfsCacheNeedsRefresh($cache, $feed)) {
+        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
+        clearstatcache();
+        gtfsRefresh($cache, $feed, $url);
+        if (!flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
+        clearstatcache();
+    }
     $revision = (string)filemtime($feed . '/core.json');
     header('X-GTFS-Revision: ' . $revision);
     $action = $_GET['action'];
@@ -572,4 +602,6 @@ try {
     error_log('GTFS : ' . $error->getMessage());
     http_response_code(503);
     echo gtfsJson(['error' => 'Données GTFS indisponibles']);
+} finally {
+    if (is_resource($lock)) fclose($lock);
 }
