@@ -8046,7 +8046,7 @@ function applyVehiclePredictionPreference() {
         vehiclePrediction = {
             metrics: debug.has('debug') ? { ticks: 0, showPositions: debug.has('gps') || debug.has('positions'), traceId: debug.get('trace'), trace: [] } : null,
             engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
-            rendering: new Set(), pending: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
+            rendering: new Set(), revision: transitCore?.revision, retryAt: 0, points: 0
         };
     } else {
         clearVehiclePrediction();
@@ -8150,7 +8150,8 @@ function predictionJourney(prediction, id, record) {
 }
 
 function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, identity, now) {
-    const shape = prediction.shapes.get(journey.shapeId)?.shape;
+    const existing = prediction.engine.get(id);
+    let shape = prediction.shapes.get(journey.shapeId)?.shape;
     let route;
     if (shape && staticJourney) {
         route = prediction.routes.get(staticJourney);
@@ -8159,14 +8160,14 @@ function observeVehicleForPrediction(prediction, id, record, journey, staticJour
             prediction.routes.set(staticJourney, route);
         }
     }
-    const existing = prediction.engine.get(id);
-    if (!shape && shapeStatus?.startsWith('chargement') && existing?.context.shape && existing.record.identity === record.identity) {
-        existing.observation = shapeStatus;
-        return existing;
+    let shapeId = journey.shapeId;
+    if (!shape && shapeStatus?.startsWith('chargement') && existing?.context.shape && existing.record.identity === record.identity &&
+        existing.instance === identity.instance && (shapeId == null || shapeId === existing.context.shapeId)) {
+        ({ shape, shapeId, route } = existing.context);
     }
     return prediction.engine.update(id, {
-        record, instance: identity.instance, trip: identity.descriptor, shape, shapeId: journey.shapeId, shapeStatus, route,
-        stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
+        record, instance: identity.instance, trip: identity.descriptor, shape, shapeId, shapeStatus, route,
+        stops: journey.date ? journey.stops : null, stopCoordinates: transitCore?.stops, updateTimestamp: journey.updateTimestamp
     }, now);
 }
 
@@ -8197,7 +8198,7 @@ function paintPredictionPose(marker, pose, time, now) {
         }
     }
     const bearing = pose.shape && pose.speed > 0.2 ? VehiclePrediction.bearingAt(pose.shape, pose.progress) : null;
-    const wanted = bearing ?? marker._bearing ?? marker._displayBearing;
+    const wanted = bearing ?? pose.bearing ?? marker._bearing ?? marker._displayBearing;
     const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._displayBearing, wanted,
         Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
     marker._predictionBearingAt = time;
@@ -8302,10 +8303,13 @@ function updatePredictionDiagnosticMarkers(prediction, time, now) {
     const diagnostic = prediction.diagnostic;
     if (time - diagnostic.time < 100) return;
     diagnostic.time = time;
-    const estimate = prediction.engine.at(marker.id, now);
+    const engine = prediction.engine;
     const raw = marker._positionRecord;
-    const points = [raw && [raw.latitude, raw.longitude], estimate && [estimate.latitude, estimate.longitude], marker.getLatLng()];
-    const colors = ['#2678ef', '#168c43', '#e53936'];
+    const present = engine.referenceAt(marker.id, now, false);
+    const anticipated = engine.referenceAt(marker.id, now);
+    const points = [raw, present, anticipated].map(point => point && [point.latitude, point.longitude]);
+    points.push(marker.getLatLng());
+    const colors = ['#2678ef', '#9c48cf', '#168c43', '#e53936'];
     for (let index = 0; index < colors.length; index++) {
         const point = points[index];
         if (!point) continue;
@@ -8368,13 +8372,16 @@ function vehiclePredictionDetails(vehicle) {
     const marker = typeof vehicle === 'string' ? markerPool.get(vehicle) : vehicle;
     const id = marker?.id ?? vehicle;
     const state = prediction?.engine.get(id);
-    if (!marker) return { enabled: Boolean(prediction), initialization: prediction?.pending.get(id), raw: state?.record };
+    if (!marker) return { enabled: Boolean(prediction), raw: state?.lastReceived };
     const stats = marker._predictionStats;
     const time = performance.now();
     const now = prediction ? predictionTime(prediction, time) : Date.now() / 1000;
     const expected = prediction?.engine.at(id, now);
-    const reference = prediction?.engine.referenceAt(id, now);
+    const anticipated = prediction?.engine.referenceAt(id, now);
+    const present = prediction?.engine.referenceAt(id, now, false);
     const raw = marker._positionRecord;
+    const timing = state?.timing ?? (raw && VehiclePrediction.timingOf(raw, now));
+    const rawTiming = raw === state?.record ? timing : raw && VehiclePrediction.timingOf(raw, now);
     const latLng = marker.getLatLng();
     const display = { latitude: latLng.lat, longitude: latLng.lng };
     let pixelGap = null;
@@ -8393,12 +8400,17 @@ function vehiclePredictionDetails(vehicle) {
     const writes = stats?.writes.filter(stamp => stamp >= time - 1000) ?? [];
     return {
         enabled: Boolean(prediction), raw, measuredAt: raw?.measuredAt,
-        age: raw?.measuredAt != null ? now - raw.measuredAt : null,
+        age: timing?.time != null ? Math.max(0, now - timing.time) : null,
+        rawAge: rawTiming?.time != null ? Math.max(0, now - rawTiming.time) : null,
+        timing, latency: timing?.latency, latencyMean: state?.latency,
+        cadence: state?.cadence ?? prediction?.engine.profile.cadence, jitter: state?.jitter,
+        horizon: anticipated?.horizon, lead: anticipated?.lead, horizonLimit: state?.trajectory?.horizon,
         projected: state?.match && state.context.shape ? VehiclePrediction.pointAt(state.context.shape, state.match.progress) : null,
-        result: expected, target: expected, reference, display, pixelGap, gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed),
-        speed: expected?.speed, graphicSpeed: writes.length ? stats.speed : 0, confidence: expected?.confidence,
-        progress: expected?.progress, correction: reference && expected ? VehiclePrediction.distance(reference, expected) : null,
-        gpsDistance: expected && raw ? VehiclePrediction.distance(raw, expected) : null,
+        result: expected, target: anticipated, reference: anticipated, present, anticipated, display, pixelGap,
+        gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed), speed: present?.speed,
+        graphicSpeed: writes.length ? stats.speed : 0, confidence: anticipated?.confidence,
+        progress: expected?.progress, correction: anticipated && expected ? VehiclePrediction.distance(anticipated, expected) : null,
+        gpsDistance: raw ? VehiclePrediction.distance(raw, display) : null,
         graphicDistance: expected ? VehiclePrediction.distance(display, expected) : null,
         initialDistance: stats?.initialDistance, initialization: stats?.initialization, lastWrite: stats?.source,
         calculationHz: tickInterval ? 1000 / tickInterval : 0,
@@ -8407,7 +8419,7 @@ function vehiclePredictionDetails(vehicle) {
         sinceCalculation: stats?.calculatedAt == null ? null : (time - stats.calculatedAt) / 1000,
         animating: prediction?.rendering.has(marker) ?? false, animations: prediction?.rendering.size ?? 0, error: state?.error,
         observation: state?.observation, reconciliation: state?.reconciliation,
-        method: expected?.method ?? 'GPS', reason: expected?.reason || (prediction && !expected ? 'en attente du premier calcul' : '')
+        method: anticipated?.method ?? 'GPS', reason: anticipated?.reason || (prediction && !expected ? 'en attente du premier calcul' : '')
     };
 }
 
@@ -8422,10 +8434,14 @@ function paintPredictionDebug(marker) {
     const fixed = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
     node.textContent = [
         `${detail.method} · ${detail.result?.mode ?? 'attente'}${detail.reason ? ' · ' + detail.reason : ''}`,
-        `GPS (bleu) ${coords(detail.raw)} · t=${detail.measuredAt ?? '—'} · ${fixed(detail.age)} s`,
-        `Moteur (vert) ${coords(detail.result)} · progression ${fixed(detail.progress)} m`,
-        `Leaflet (rouge) ${coords(detail.display)} · écart ${fixed(detail.graphicDistance, 2)} m · DOM ${fixed(detail.pixelGap, 2)} px`,
-        `Référence avant correction ${coords(detail.reference)} · correction ${fixed(detail.correction)} m`,
+        `GPS (bleu) ${coords(detail.raw)} · t=${detail.measuredAt ?? '—'} · âge brut ${fixed(detail.rawAge)} s`,
+        `Présent (violet) ${coords(detail.present)} · anticipation (vert) ${coords(detail.anticipated)}`,
+        `Affiché (rouge) ${coords(detail.display)} · écart GPS ${fixed(detail.gpsDistance)} m · DOM ${fixed(detail.pixelGap, 2)} px`,
+        `Raccord ${fixed(detail.correction)} m · progression ${fixed(detail.progress)} m`,
+        `Âge utilisé ${fixed(detail.age)} s (${detail.timing?.source ?? '—'}) · horizon ${fixed(detail.horizon)} / ${fixed(detail.horizonLimit)} s · avance ${fixed(detail.lead, 2)} s`,
+        `Latence à la réception ${fixed(detail.latency)} s · publication ${fixed(detail.timing?.publication)} s · livraison ${fixed(detail.timing?.delivery)} s`,
+        `Après proxy ${fixed(detail.timing?.afterProxy)} s (cache ${fixed(detail.timing?.cache)} s) · requête ${fixed(detail.timing?.request)} s`,
+        `Cadence observée ${fixed(detail.cadence)} s · variation ${fixed(detail.jitter)} s`,
         `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · affiché ${fixed(detail.graphicSpeed)} m/s`,
         `Confiance ${fixed(100 * detail.confidence, 0)} % · écart au timestamp GPS ${fixed(detail.error)} m`,
         `Observation ${detail.observation ?? '—'} · trace disponible dans vehiclePredictionTrace()`,
@@ -9336,15 +9352,10 @@ function renderVehiclePositions() {
             if (status === 'chargement des horaires') awaitingJourneys = true;
             const state = observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, identity, modelNow);
             if (state.context.shape && state.context.shapeId) neededShapes.add(state.context.shapeId);
-            const awaitingInitialGeometry = !state.published && status?.startsWith('chargement') &&
-                VehiclePrediction.canBootstrap(record, now) &&
-                [undefined, null, 0, 6, 'SCHEDULED', 'DUPLICATED'].includes(vehicle.trip?.scheduleRelationship);
-            if (awaitingInitialGeometry) {
-                prediction.pending.set(id, status);
-                if (!old) return;
-            } else {
-                prediction.pending.delete(id);
-                if (!state.published) initial = prediction.engine.initialPosition(id, predictionTime(prediction));
+            if (!state.published) {
+                const displayed = old?.getLatLng();
+                initial = prediction.engine.initialPosition(id, predictionTime(prediction),
+                    displayed && { latitude: displayed.lat, longitude: displayed.lng });
             }
         }
         const vehicleOptionsBadges = getVehicleOptionsBadges(vehicle.vehicle.label || id);
@@ -9434,11 +9445,6 @@ function renderVehiclePositions() {
         }
     }
     if (prediction) {
-        for (const id of prediction.pending.keys()) {
-            if (activeVehicleIds.has(id)) continue;
-            prediction.pending.delete(id);
-            prediction.engine.remove(id);
-        }
         if (awaitingJourneys) void loadCurrentVehicleJourneys();
         loadPredictionShapes(prediction, neededShapes);
     }

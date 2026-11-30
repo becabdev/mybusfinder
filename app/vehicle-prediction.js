@@ -6,7 +6,12 @@
     const MATCH_RADIUS = 65;
     const MAX_SPEED = 45;
     const MAX_CORRECTION_TIME = 30;
+    const LEAD_CATCHUP_ACCELERATION = 4.8;
     const GPS_CORRECTION_RAMP = 0.2;
+    const settings = Object.freeze({
+        maxLeadSeconds: 3, startupLeadSeconds: 0.6, maxHorizonSeconds: 88,
+        headerHorizonSeconds: 8, headingHorizonSeconds: 8, headingMaxMetres: 42
+    });
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const longitudeDelta = (lon, origin) => ((lon - origin + 180) % 360 + 360) % 360 - 180;
     const angleError = (a, b) => Math.abs(longitudeDelta(a, b));
@@ -215,6 +220,27 @@
         return prior === null ? value : prior + (value - prior) * weight;
     }
 
+    function timingOf(record, now) {
+        const receipt = record.receivedAt ?? now;
+        const header = record.feedTimestamp;
+        const measured = record.measuredAt;
+        const gpsTime = Number.isFinite(measured) && measured <= receipt &&
+            (!Number.isFinite(header) || measured <= header + 5) ? measured : null;
+        const feedTime = Number.isFinite(header) && header <= receipt ? header : null;
+        const time = gpsTime ?? (measured == null ? feedTime : null);
+        const source = gpsTime !== null ? 'GPS' : time !== null ? 'flux' : null;
+        const latency = time === null ? null : receipt - time;
+        // These intervals are parts of the same age. Age and request duration can overlap them.
+        const publication = latency === null || feedTime === null ? null : clamp(feedTime - time, 0, latency);
+        const delivery = publication === null ? null : latency - publication;
+        const proxy = record.proxyFetchedAt;
+        const afterProxy = latency !== null && Number.isFinite(proxy) && proxy >= (feedTime ?? time) && proxy <= receipt ? receipt - proxy : null;
+        const cacheAge = number(record.cacheAge);
+        const cache = latency !== null && cacheAge >= 0 ? Math.min(afterProxy ?? delivery ?? latency, cacheAge) : null;
+        return { time, source, latency, publication, delivery, afterProxy, cache, receipt,
+            request: record.requestDuration ?? null };
+    }
+
     function sameJourney(a, b) {
         if (!a?.tripId || a.tripId !== b?.tripId) return false;
         const agrees = (x, y) => x == null || x === '' || y == null || y === '' || String(x) === String(y);
@@ -223,16 +249,14 @@
             agrees(a.startDate, b.startDate) && agrees(clock(a.startTime), clock(b.startTime));
     }
 
-    function sampleOf(record, route, now) {
-        const t = record.measuredAt;
-        const receipt = record.receivedAt ?? now;
-        const header = record.feedTimestamp;
-        if (!Number.isFinite(t) || t > now || t > receipt || (header != null && t > header + 5)) return null;
+    function sampleOf(record, route, timing, now) {
+        const { time, source } = timing;
+        if (time === null || time > now + 0.05) return null;
         const vehicle = record.vehicle;
         const reportedSpeed = number(vehicle.position?.speed);
         const bearing = number(vehicle.position?.bearing);
         const status = { INCOMING_AT: 0, STOPPED_AT: 1, IN_TRANSIT_TO: 2 }[vehicle.currentStatus] ?? vehicle.currentStatus;
-        return { latitude: record.latitude, longitude: record.longitude, time: t,
+        return { latitude: record.latitude, longitude: record.longitude, time, source,
             reportedSpeed: reportedSpeed >= 0 && reportedSpeed <= MAX_SPEED ? reportedSpeed : null,
             bearing: bearing >= 0 && bearing < 360 ? bearing : null,
             status, sequence: stopSequence(vehicle, route) };
@@ -242,9 +266,16 @@
         return distance(from, to) <= MAX_SPEED * (to.time - from.time) + MATCH_RADIUS;
     }
 
-    function canBootstrap(record, now) {
-        const sample = sampleOf(record, null, now);
-        return sample !== null && sample.reportedSpeed >= 0.65 && sample.status !== 1;
+    function headingIsReliable(sample, prior) {
+        if (sample.bearing === null || !(sample.reportedSpeed >= 1) || sample.status === 0 || sample.status === 1) return false;
+        if (!prior) return true;
+        const dt = sample.time - prior.time;
+        const span = distance(sample, prior);
+        if (dt < 2 || dt > 45 || span < 4) return false;
+        const east = longitudeDelta(sample.longitude, prior.longitude) * Math.cos((sample.latitude + prior.latitude) * Math.PI / 360);
+        const direction = Math.atan2(east, sample.latitude - prior.latitude) * 180 / Math.PI;
+        return angleError(direction, sample.bearing) <= 35 &&
+            Math.abs(sample.reportedSpeed - span / dt) <= Math.max(3, sample.reportedSpeed * 0.5);
     }
 
     function movement(state, profile) {
@@ -253,7 +284,8 @@
         const displacement = match && priorMatch && dt >= 1 && dt <= 90 ? match.progress - priorMatch.progress : null;
         const measured = displacement !== null && (dt >= 2 || displacement >= 4) && displacement >= -12 && displacement <= MAX_SPEED * dt + 8
             ? clamp(displacement / dt, 0, MAX_SPEED) : null;
-        const stationary = dt >= 2 && displacement !== null && Math.abs(displacement) <= Math.max(4, dt * 0.28) && distance(sample, prior) <= 8;
+        const stationary = dt >= 2 && dt <= 90 && Math.abs(displacement ?? 0) <= Math.max(4, dt * 0.28) &&
+            distance(sample, prior) <= Math.min(8, Math.max(4, dt * 0.28));
         let reported = sample.reportedSpeed;
         let agreement = 1;
         if (measured !== null && reported !== null) {
@@ -278,15 +310,17 @@
         const smoothed = measured === null ? null : ema(state.observedSpeed, measured, 0.65);
         const weight = (0.25 + 0.4 * profile.speedTrust + (dt > 25 ? 0.14 : 0)) * agreement;
         const fused = reported === null ? smoothed : smoothed === null ? reported : weight * reported + (1 - weight) * smoothed;
-        const accelerating = dt >= 3 && dt <= 18 && measured !== null && reported !== null && state.speed > 0.65 && !stationary;
+        const brakingToZero = sample.reportedSpeed === 0 && prior?.reportedSpeed >= 1.5 && measured !== null &&
+            (sample.status === 0 || (profile.speedTrust >= 0.6 && measured < state.speed * 0.65));
+        const accelerating = dt >= 3 && dt <= 18 && measured !== null && state.speed > 0.65 && !stationary;
         state.trend = accelerating ? clamp((fused - state.speed) / dt, -0.28, 0.22) : 0;
         state.observedSpeed = smoothed;
-        state.stationary = stationary || sample.status === 1;
-        state.speed = stationary || sample.status === 1 ? 0 : fused ?? 0;
+        state.stationary = stationary || brakingToZero || sample.status === 1 || (sample.reportedSpeed === 0 && fused <= 0.65);
+        state.speed = state.stationary ? 0 : fused ?? 0;
         state.method = measured === null ? 'GPS' : reported === null ? 'Δ GPS' : 'GPS + Δ GPS';
         state.speedEvidence = stationary ? 0.9 : measured !== null ? (reported === null ? 0.84 : 1)
             : reported !== null ? (sample.bearing !== null ? 0.82 : 0.70) : 0;
-        if (sample.status === 1) state.speedEvidence = 1;
+        if (state.stationary) state.speedEvidence = 1;
     }
 
     function nextConstraint(state, context) {
@@ -316,7 +350,7 @@
     function gps(state, reason, confidence = 0) {
         const { record } = state;
         return { latitude: record.latitude, longitude: record.longitude, mode: 'gps', reason, confidence,
-            measuredAt: record.measuredAt, speed: 0, displacement: 0 };
+            measuredAt: state.sample?.time ?? record.measuredAt, speed: 0, displacement: 0, horizon: 0, lead: 0 };
     }
 
     function compileAdvice(begins, cruiseUntil, horizon) {
@@ -341,9 +375,62 @@
         return { start, end, pieces, integral };
     }
 
-    function compileTrajectory(state) {
+    function headingStop(sample, record, context) {
+        const { stopCoordinates, stops } = context;
+        if (!sample || !stopCoordinates) return null;
+        const stopId = record.vehicle.stopId || (sample.sequence != null && stops?.find(stop => Number(stop.sequence) === sample.sequence)?.stopId);
+        return stopId && Object.hasOwn(stopCoordinates, stopId) ? stopCoordinates[stopId] : null;
+    }
+
+    function compileHeading(state, config) {
+        const { sample, prior, speed } = state;
+        if (!headingIsReliable(sample, prior)) return null;
+        const azimuth = sample.bearing * Math.PI / 180;
+        const north = Math.cos(azimuth);
+        const east = Math.sin(azimuth);
+        const latitudeScale = Math.max(0.001, Math.cos(sample.latitude * Math.PI / 180));
+        const stop = state.headingStop;
+        let limit = config.headingMaxMetres;
+        let reason = state.context.shapeStatus ?? 'tracé indisponible';
+        if (stop) {
+            const x = longitudeDelta(number(stop.lon), sample.longitude) * latitudeScale * METRES_PER_DEGREE;
+            const y = (number(stop.lat) - sample.latitude) * METRES_PER_DEGREE;
+            const along = x * east + y * north;
+            if (along >= -3 && along < limit && Math.abs(x * north - y * east) < 18) {
+                limit = Math.max(0, along - 3);
+                reason = 'arrêt proche sans tracé';
+            }
+        }
+        const horizon = Math.min(config.maxHorizonSeconds, config.headingHorizonSeconds, 2 * limit / speed,
+            sample.source === 'flux' ? config.headerHorizonSeconds : Infinity);
+        return horizon > 0 ? { horizon, speed, bearing: sample.bearing, reason, north: north / METRES_PER_DEGREE,
+            east: east / (METRES_PER_DEGREE * latitudeScale) } : null;
+    }
+
+    function compileLead(state, profile, config, curve) {
+        if (state.sample.source !== 'GPS' || state.sample.status === 0 || !config.maxLeadSeconds) return null;
+        const error = state.errorMean ?? profile.error ?? 0;
+        const jitter = state.jitter ?? profile.jitter ?? 0;
+        const latency = state.latency ?? 0;
+        const stable = state.priorMatch && state.motionCount >= 2;
+        const timing = clamp((latency - 3) / 9, 0, 1) * clamp(1 - (state.latencyJitter ?? 0) / 12, 0, 1);
+        const motion = clamp(1 + Math.min(0, state.trend) / 0.22, 0, 1);
+        const candidate = (stable ? config.maxLeadSeconds : Math.min(config.startupLeadSeconds, config.maxLeadSeconds)) *
+            timing * motion * clamp((state.quality - 0.64) / 0.3, 0, 1) *
+            clamp(1 - error / 45, 0, 1) * clamp(1 - jitter / 15, 0, 1);
+        if (candidate < 0.01) return null;
+        const end = Math.min(curve.cruiseUntil, curve.approach / (curve.speed * 1.2) - candidate);
+        if (end <= 2) return null;
+        // Keep prediction time increasing even when the lead fades quickly before a stop.
+        const magnitude = Math.min(candidate, end / 2);
+        return { magnitude, end, fadeLength: Math.min(end, Math.max(5, 2 * magnitude)) };
+    }
+
+    function compileTrajectory(state, profile, config) {
         const { match, sample, context, constraint, cruiseUntil, horizon, trend } = state;
-        if (!match || !constraint || state.blocked || state.stationary || state.quality < 0.43 || state.speed < 0.65) return null;
+        if (!sample || state.blocked || state.stationary || state.quality < 0.43 || state.speed < 0.65) return null;
+        if (!context.shape) return compileHeading(state, config);
+        if (!match || !constraint || horizon <= 0) return null;
         const { limit, arrival, realtime, updateTimestamp, reason } = constraint;
         const remaining = Math.max(0, limit - match.progress);
         if (remaining <= 0.25) return null;
@@ -352,7 +439,7 @@
         let method = state.method;
         let advice = null, adjustment = 0;
         const timeToStop = arrival - sample.time;
-        if (timeToStop >= 6 && timeToStop <= 300) {
+        if (sample.source === 'GPS' && timeToStop >= 6 && timeToStop <= 300) {
             const etaSpeed = remaining / timeToStop;
             if (etaSpeed >= speed * 0.45 && etaSpeed <= speed * 1.75) {
                 if (!realtime) {
@@ -364,8 +451,10 @@
                 }
             }
         }
-        return { shape: context.shape, origin: match.progress, braking, approach: remaining - braking,
+        const curve = { shape: context.shape, origin: match.progress, braking, approach: remaining - braking,
             cruiseUntil, horizon, fadeLength: horizon - cruiseUntil, speed, trend, advice, adjustment, reason, method };
+        curve.lead = compileLead(state, profile, config, curve);
+        return curve;
     }
 
     function trajectoryAt(curve, age) {
@@ -395,32 +484,56 @@
             stopped: fraction === 1, usingAdvice };
     }
 
-    function estimate(state, now) {
+    function estimate(state, now, withLead = true) {
         const { sample, match, context, trajectory } = state;
         if (state.blocked) return gps(state, state.blocked);
-        if (!sample || now < sample.time) return gps(state, 'heure GPS indisponible');
-        if (!context.shape) return gps(state, sample.status === 1 ? 'immobilisation mesurée' : context.shapeStatus ?? 'tracé indisponible');
-        if (!match) return gps(state, 'raccordement ambigu ou hors tracé');
-        if (!state.speedEvidence) return gps(state, 'vitesse inexploitable');
-        if (sample === state.startupFallback?.sample) return gps(state, state.startupFallback.reason);
-        const age = now - sample.time;
+        if (!sample) return gps(state, 'heure GPS indisponible');
+        if (state.stationary) return gps(state, 'immobilisation mesurée', state.quality);
+        if (sample === state.startupFallback?.sample && context.shape === state.startupFallback.shape) {
+            return gps(state, state.startupFallback.reason);
+        }
+        if (context.shape && !match) return gps(state, 'raccordement ambigu ou hors tracé');
+        const age = Math.max(0, now - sample.time);
         const { quality, horizon, cruiseUntil } = state;
+        if (!trajectory) return gps(state, !context.shape ? context.shapeStatus ?? 'cap ou tracé indisponible' :
+            !state.speedEvidence ? 'vitesse inexploitable' : quality < 0.43 ? 'confiance insuffisante' :
+                state.speed < 0.65 ? 'vitesse trop faible' : state.constraint.reason, quality);
+        if (!trajectory.shape) {
+            const time = Math.min(age, trajectory.horizon);
+            const fade = 1 - time / trajectory.horizon;
+            const displacement = trajectory.speed * time * (1 + fade) / 2;
+            return { latitude: clamp(sample.latitude + trajectory.north * displacement, -90, 90),
+                longitude: longitudeDelta(sample.longitude + trajectory.east * displacement, 0),
+                speed: trajectory.speed * fade, bearing: trajectory.bearing, horizon: time, lead: 0,
+                confidence: quality * fade, measuredAt: sample.time, displacement,
+                mode: fade > 0 ? 'estimated' : 'limited', method: 'GPS + cap', reason: trajectory.reason };
+        }
         const time = Math.min(age, horizon);
         const fade = 1 - Math.max(0, time - cruiseUntil) / (horizon - cruiseUntil);
         const confidence = age >= horizon ? 0 : quality * (1 - 0.24 * time / horizon) * fade;
-        if (state.stationary) return gps(state, 'immobilisation mesurée', confidence);
-        if (quality < 0.43) return gps(state, 'confiance insuffisante', confidence);
-        if (state.speed < 0.65) return gps(state, 'vitesse trop faible', confidence);
-        if (!trajectory) return gps(state, state.constraint.reason, confidence);
-        const { progress, speed, stopped, usingAdvice } = trajectoryAt(trajectory, age);
+        let lead = 0, rate = 1;
+        const envelope = withLead && trajectory.lead;
+        if (envelope && age < envelope.end) {
+            const weight = Math.min(1, (envelope.end - age) / envelope.fadeLength);
+            lead = envelope.magnitude * weight ** 2 * (3 - 2 * weight);
+            rate -= envelope.magnitude * 6 * weight * (1 - weight) / envelope.fadeLength;
+        }
+        const { progress, speed, stopped, usingAdvice } = trajectoryAt(trajectory, time + lead);
         const limited = age >= horizon;
         return { ...pointAt(context.shape, progress), shape: context.shape, progress, displacement: progress - match.progress, confidence,
-            speed, measuredAt: sample.time, mode: stopped ? 'stop' : limited ? 'limited' : 'estimated',
-            reason: stopped ? trajectory.reason : limited ? 'horizon épuisé' : '',
+            speed: speed * rate, measuredAt: sample.time, horizon: time + lead, lead,
+            mode: stopped ? 'stop' : limited ? 'limited' : 'estimated',
+            reason: stopped ? trajectory.reason : limited ? 'horizon épuisé' : sample.source === 'flux' ? 'heure du flux seule' : '',
             method: trajectory.method + (usingAdvice ? ' + GTFS-RT' : '') };
     }
 
-    function createEngine() {
+    function createEngine(options = {}) {
+        const config = {};
+        for (const [key, value] of Object.entries(settings)) {
+            const maximum = key.endsWith('LeadSeconds') ? 5 : value;
+            const minimum = key === 'maxHorizonSeconds' ? 8 : 0;
+            config[key] = Number.isFinite(options[key]) ? clamp(options[key], minimum, maximum) : value;
+        }
         const states = new Map();
         const profile = { cadence: null, jitter: null, latency: null, speedTrust: 0.65, error: null };
         function update(id, context, now) {
@@ -429,10 +542,16 @@
             let record = received;
             const sameVehicle = state && state.record.identity === record.identity;
             const changedJourney = sameVehicle && state.instance !== instance;
+            if (changedJourney && state.sample?.source === 'GPS' && Number.isFinite(record.measuredAt) && record.measuredAt < state.sample.time) {
+                state.lastReceived = record;
+                state.observation = 'mesure hors ordre pour une autre course';
+                return state;
+            }
             const previousPosition = sameVehicle && state.published ? positionAt(state, now) : null;
             if (!sameVehicle || changedJourney) {
                 state = { instance, record, context, sample: null, prior: null, match: null, priorMatch: null, observedSpeed: null,
-                    speed: 0, speedEvidence: 0, cadence: null, latency: null, jitter: null, error: null, errorMean: null,
+                    speed: 0, speedEvidence: 0, cadence: null, latency: null, latencyJitter: null,
+                    jitter: null, error: null, errorMean: null, motionCount: 0,
                     published: Boolean(previousPosition) };
                 states.set(id, state);
             }
@@ -441,17 +560,26 @@
             const previousBlock = state.blocked;
             const previousStatus = state.context.shapeStatus;
             const previousConstraint = state.constraint;
-            let sample = sampleOf(record, route, now);
+            let timing = record === state.record && state.timing ? state.timing : timingOf(record, now);
+            let sample = sampleOf(record, route, timing, now);
+            if (sample?.source === 'flux' && state.sample) {
+                const datedPositionStillUsable = state.sample.source === 'GPS' && now - state.sample.time <= config.maxHorizonSeconds;
+                const repeatedCoordinates = distance(sample, state.sample) < 2;
+                if (datedPositionStillUsable || repeatedCoordinates) sample = null;
+            }
             if (received !== state.lastReceived) {
                 state.lastReceived = received;
                 state.observation = !sample ? (received.measuredAt == null ? 'heure GPS manquante' : 'heure GPS incohérente')
+                    : sample.source === 'flux' ? 'heure du flux seule'
                     : sample.time < state.sample?.time ? 'mesure hors ordre'
                     : sample.time === state.sample?.time ? (distance(sample, state.sample) > 3
                         ? 'coordonnées contradictoires au même timestamp' : 'mesure répétée') : 'nouvelle mesure';
             }
-            if (state.sample && (sample ? sample.time <= state.sample.time : now - state.sample.time <= 90)) {
+            const betterTimestamp = sample?.source === 'GPS' && state.sample?.source === 'flux' && sample.time === state.sample.time;
+            if (state.sample && (sample ? sample.time <= state.sample.time && !betterTimestamp : now - state.sample.time <= 90)) {
                 // A packet cannot replace an observed position or velocity without a newer valid GPS time.
                 record = state.record;
+                timing = state.timing;
                 sample = state.sample;
             } else if (state.sample && !sample) {
                 state.sample = state.prior = state.match = state.priorMatch = state.observedSpeed = null;
@@ -464,25 +592,31 @@
                     if (!suspect || sample.time > suspect.time) state.suspect = sample;
                     state.observation = 'position GPS incohérente, confirmation attendue';
                     record = state.record;
+                    timing = state.timing;
                     sample = state.sample;
                 } else {
+                    if (suspect && !physicallyReachable(state.sample, sample)) {
+                        state.sample = state.prior = state.match = state.priorMatch = state.observedSpeed = null;
+                        state.motionCount = 0;
+                    }
                     state.suspect = null;
                 }
             }
-            const fresh = sample && (!state.sample || sample.time > state.sample.time);
+            const fresh = sample && (!state.sample || sample.time > state.sample.time || betterTimestamp);
             if (fresh) {
                 state.error = null;
                 state.reconciliation = null;
                 const previous = state.sample;
-                if (previous && sample.time - previous.time <= 90) {
+                if (previous && sample.source === 'GPS' && previous.source === 'GPS' && sample.time - previous.time <= 90) {
                     const interval = sample.time - previous.time;
-                    if (interval >= 2) {
+                    if (interval >= 1) {
+                        state.motionCount++;
                         state.jitter = ema(state.jitter, Math.abs(interval - (state.cadence ?? interval)), 0.25);
                         state.cadence = ema(state.cadence, interval, 0.25);
                         profile.jitter = ema(profile.jitter, Math.abs(interval - (profile.cadence ?? interval)), 0.06);
                         profile.cadence = ema(profile.cadence, interval, 0.06);
                     }
-                    const predicted = estimate(state, sample.time);
+                    const predicted = estimate(state, sample.time, false);
                     if (shape === state.context.shape && predicted.mode !== 'gps') {
                         state.error = distance(predicted, sample);
                         state.reconciliation = { measuredAt: sample.time, expected: predicted, error: state.error };
@@ -494,12 +628,17 @@
                     state.prior = previous;
                     state.priorMatch = state.match;
                 } else {
-                    state.prior = state.priorMatch = state.observedSpeed = null;
+                    state.prior = previous?.source === 'flux' && sample.source === 'flux' && sample.time - previous.time <= 45 ? previous : null;
+                    state.priorMatch = state.observedSpeed = null;
+                    state.motionCount = 0;
                 }
                 state.sample = sample;
-                const latency = clamp((record.receivedAt ?? now) - sample.time, 0, 90);
-                state.latency = ema(state.latency, latency, 0.24);
-                profile.latency = ema(profile.latency, latency, 0.035);
+                if (sample.source === 'GPS') {
+                    const latency = clamp(timing.latency, 0, 90);
+                    state.latencyJitter = ema(state.latencyJitter, Math.abs(latency - (state.latency ?? latency)), 0.25);
+                    state.latency = ema(state.latency, latency, 0.24);
+                    profile.latency = ema(profile.latency, latency, 0.035);
+                }
             }
             if (geometryChanged && state.sample) {
                 state.sample.sequence = stopSequence(record.vehicle, route);
@@ -508,14 +647,16 @@
             }
             state.blocked = sample ? null : state.observation;
             state.record = record;
+            state.timing = timing;
             state.context = context;
             if ((fresh || geometryChanged) && state.sample) {
                 state.match = shape ? matchPosition(shape, route, state.sample, state.prior, state.priorMatch, state.speed) : null;
                 movement(state, profile);
+                state.quality = state.speedEvidence * (sample.source === 'flux' ? 0.66 : 1);
                 if (state.match) {
                     const networkError = profile.error ?? 0;
                     const expectedError = 0.6 * networkError + 0.4 * (state.errorMean ?? networkError);
-                    state.quality = (1 - state.match.residual / 155) * state.speedEvidence * clamp(1 - expectedError / 320, 0.55, 1);
+                    state.quality *= (1 - state.match.residual / 155) * clamp(1 - expectedError / 320, 0.55, 1);
                     const cadence = state.cadence ?? profile.cadence ?? 34;
                     const latency = state.latency ?? profile.latency ?? 0;
                     const regularity = clamp(1 - (state.jitter ?? profile.jitter ?? 0) / 120, 0.68, 1);
@@ -524,21 +665,26 @@
                     const knownMotion = state.priorMatch && state.cadence && state.quality >= 0.63;
                     const expectedAge = clamp(cadence + Math.min(latency, knownMotion ? 45 : 22), 10, 78);
                     const distanceLimit = 1150 / Math.max(1, state.speed);
-                    state.cruiseUntil = clamp(expectedAge * regularity * (0.5 + 0.5 * trust), 5, Math.min(78, distanceLimit));
-                    state.horizon = Math.min(88, state.cruiseUntil + 9 + 11 * trust);
+                    const maximum = sample.source === 'flux' ? Math.min(config.headerHorizonSeconds, config.maxHorizonSeconds) : config.maxHorizonSeconds;
+                    state.cruiseUntil = Math.min(maximum * (sample.source === 'flux' ? 0.25 : 0.9),
+                        clamp(expectedAge * regularity * (0.5 + 0.5 * trust), 5, Math.min(78, distanceLimit)));
+                    state.horizon = Math.min(maximum, state.cruiseUntil + 9 + 11 * trust);
                 }
             }
             if (state.match && shape) state.constraint = nextConstraint(state, context);
             else state.constraint = null;
+            const stop = shape ? null : headingStop(sample, record, context);
+            const stopChanged = state.headingStop !== stop;
+            state.headingStop = stop;
             const next = state.constraint;
-            const changed = fresh || geometryChanged || previousBlock !== state.blocked || previousStatus !== context.shapeStatus ||
+            const changed = fresh || geometryChanged || stopChanged || previousBlock !== state.blocked || previousStatus !== context.shapeStatus ||
                 (!state.trajectory && (previousRecord.latitude !== record.latitude || previousRecord.longitude !== record.longitude)) ||
                 next?.limit !== previousConstraint?.limit || next?.arrival !== previousConstraint?.arrival ||
                 next?.updateTimestamp !== previousConstraint?.updateTimestamp || next?.realtime !== previousConstraint?.realtime ||
                 next?.reason !== previousConstraint?.reason;
             if (changed) {
-                state.trajectory = compileTrajectory(state);
-                reconcilePosition(state, previousPosition, now, changedJourney, geometryChanged && !fresh);
+                state.trajectory = compileTrajectory(state, profile, config);
+                reconcilePosition(state, previousPosition, now, changedJourney, geometryChanged && !fresh, config.startupLeadSeconds);
             }
             return state;
         }
@@ -546,24 +692,33 @@
             const state = states.get(id);
             return state ? positionAt(state, now) : null;
         }
-        function initialPosition(id, now) {
+        function initialPosition(id, now, displayed) {
             const state = states.get(id);
             if (!state) return null;
             state.published = true;
             state.correction = null;
             state.positionOrigin = 'position initiale';
             const current = estimate(state, now);
-            if (current?.shape && current.confidence < 0.43) {
-                state.startupFallback = { sample: state.sample, reason: 'mesure trop ancienne au démarrage' };
-                return at(id, now);
+            const oldHeading = current.mode === 'limited' && !current.shape && now - state.sample.time > current.horizon + 3;
+            if (oldHeading || (current.shape && current.confidence < 0.43)) {
+                state.startupFallback = { sample: state.sample, shape: state.context.shape, reason: 'mesure trop ancienne au démarrage' };
             }
-            return current;
+            if (displayed) {
+                reconcilePosition(state, { ...displayed, speed: 0, mode: 'gps' }, now, false, false, config.startupLeadSeconds);
+                return positionAt(state, now);
+            }
+            if (state.startupFallback?.sample === state.sample) return positionAt(state, now);
+            return { ...current, active: current.speed > 0, origin: state.positionOrigin };
         }
-        return { update, at, initialPosition, referenceAt: (id, now) => states.has(id) ? estimate(states.get(id), now) : null,
+        function referenceAt(id, now, withLead = true) {
+            const state = states.get(id);
+            return state ? estimate(state, now, withLead) : null;
+        }
+        return { update, at, initialPosition, referenceAt, config,
             get: id => states.get(id), remove: id => states.delete(id), profile };
     }
 
-    function reconcilePosition(state, previous, now, changedJourney, geometryOnly) {
+    function reconcilePosition(state, previous, now, changedJourney, geometryOnly, startupLeadSeconds) {
         state.correction = null;
         state.positionOrigin = 'nouveau modèle';
         if (!previous) return;
@@ -571,9 +726,8 @@
         const gap = distance(previous, target);
         const shape = target.shape && target.shape === previous.shape ? target.shape : null;
         const limit = shape ? 65 : 40;
-        if (geometryOnly && !changedJourney && previous.mode === 'gps' && target.shape && gap > limit) {
-            // Late geometry alone does not confirm a large extrapolation from the GPS already displayed.
-            state.startupFallback = { sample: state.sample, reason: 'nouvelle mesure attendue après chargement du tracé' };
+        if (geometryOnly && previous.mode === 'gps' && target.shape && gap > limit && target.confidence < 0.52) {
+            state.startupFallback = { sample: state.sample, shape: target.shape, reason: 'confiance insuffisante après chargement du tracé' };
             state.positionOrigin = 'GPS conservé à l’arrivée du tracé';
             return;
         }
@@ -587,11 +741,17 @@
         const correctionSpeed = clamp(Math.max(previous.speed, target.speed, distanceToRecover / 4), 5, speedBudget);
         const easingFactor = shape ? 1.5 : 1 / (1 - GPS_CORRECTION_RAMP);
         let duration = Math.min(MAX_CORRECTION_TIME, 0.55 + easingFactor * distanceToRecover / correctionSpeed);
+        // Large confirmed relocations may take longer than ordinary tracking corrections.
+        const minimumDuration = easingFactor * distanceToRecover / speedBudget;
+        duration = Math.max(minimumDuration, duration);
+        if (shape && along < 0 && target.lead > startupLeadSeconds) {
+            duration = Math.max(duration, Math.sqrt(6 * distanceToRecover / LEAD_CATCHUP_ACCELERATION));
+        }
         let path;
         let projection = target;
         if (shape) {
             if (along > 0 && target.speed > 1) {
-                duration = Math.min(MAX_CORRECTION_TIME, Math.max(duration, 1.6 * along / target.speed));
+                duration = Math.max(duration, Math.min(MAX_CORRECTION_TIME, 1.6 * along / target.speed));
             }
             let end = estimate(state, now + duration);
             if (along > 0 && end.progress < previous.progress && end.speed > 0 && duration < MAX_CORRECTION_TIME) {
@@ -642,7 +802,7 @@
             else if (remainder < ramp) weight = remainder ** 2 / (2 * ramp * cruise);
             else weight = (remainder - ramp / 2) / cruise;
             position.correction = correction.gap * weight;
-            if (!position.shape) {
+            if (!position.shape && position.bearing == null) {
                 position.speed = Math.min(1, phase / ramp, remainder / ramp) * correction.gap / (duration * cruise);
             }
         }
@@ -655,7 +815,7 @@
         return Number.isFinite(previous) ? previous + longitudeDelta(target, previous) * fraction : target;
     }
 
-    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, sameJourney, canBootstrap, turnTowards };
+    const VehiclePrediction = { createEngine, buildShape, locateStops, pointAt, bearingAt, distance, sameJourney, settings, timingOf, turnTowards };
     if (typeof module !== 'undefined' && module.exports) module.exports = VehiclePrediction;
     else scope.VehiclePrediction = VehiclePrediction;
 })(globalThis);
