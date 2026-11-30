@@ -2541,11 +2541,6 @@
 }
 
 #bottom-sheet {
-    --bs-background-opacity: 0.35;
-    --bs-navigation-background: rgb(255 255 255 / var(--bs-background-opacity));
-    --bs-navigation-foreground: #171717;
-    --bs-navigation-icon-filter: brightness(0);
-
     position: fixed;
     left: 50%;
     bottom: 0;
@@ -2554,7 +2549,7 @@
     display: flex;
     flex-direction: column;
     color: #fff;
-    background: rgb(0 0 0 / var(--bs-background-opacity));
+    background: rgb(0 0 0 / 35%);
     backdrop-filter: blur(28px) saturate(180%);
     -webkit-backdrop-filter: blur(28px) saturate(180%);
     border-top-left-radius: 32px;
@@ -2576,21 +2571,10 @@
     overflow: hidden;
     font-family: "League Spartan", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-    #bottom-sheet {
-        --bs-navigation-background: rgb(0 0 0 / var(--bs-background-opacity));
-        --bs-navigation-foreground: #fff;
-        --bs-navigation-icon-filter: brightness(0) invert(1);
-    }
-}
 
 #bottom-sheet.bs-collapsed {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 0;
-    background: var(--bs-navigation-background);
-    color: var(--bs-navigation-foreground);
-    backdrop-filter: blur(28px) grayscale(1);
-    -webkit-backdrop-filter: blur(28px) grayscale(1);
 }
 #bottom-sheet.bs-collapsed :is(#bs-handle-row, #bs-content),
 #bottom-sheet:not(.bs-collapsed) #bs-navigation,
@@ -3049,13 +3033,12 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     margin: 6px 0 10px;
     padding-left: max(6px, env(safe-area-inset-left, 0px));
     padding-right: max(6px, env(safe-area-inset-right, 0px));
-    color: var(--bs-navigation-foreground);
     touch-action: none;
     -webkit-tap-highlight-color: transparent;
 }
 
 #bs-navigation img {
-    filter: var(--bs-navigation-icon-filter);
+    filter: brightness(0) invert(1);
 }
 
 .bs-tile {
