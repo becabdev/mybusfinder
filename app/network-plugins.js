@@ -13,6 +13,10 @@
     const LOCAL = /\.(?:localhost|local|localdomain|lan|internal|home|corp|arpa|test|invalid|onion|example)$/;
     const has = (value, key) => Object.hasOwn(value, key);
 
+    const safeId = value => typeof value === 'string' && /^[^\s<>"'&`\\]{1,160}$/u.test(value) &&
+        !/[\u0000-\u001f\u007f-\u009f]/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== 'prototype' ? value : '';
+    const cleanText = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim().slice(0, 500) : '';
+
     function fail(field, message) {
         throw new Error(field + ' - ' + message);
     }
@@ -207,7 +211,7 @@
         }
     }
 
-    const api = { FORMAT, MIME, MAX_FILE, MAX_PLUGINS, FEEDS, validate, parse, feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes };
+    const api = { FORMAT, MIME, MAX_FILE, MAX_PLUGINS, FEEDS, validate, parse, feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes, safeId, cleanText };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.NetworkPlugins = api;
 })(globalThis);

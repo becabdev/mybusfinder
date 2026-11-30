@@ -1,8 +1,7 @@
 (function (scope) {
     'use strict';
 
-    const { FEEDS, feedFor, publicFetch } = NetworkPlugins;
-    const { safeId, cleanText } = PluginGTFS;
+    const { FEEDS, feedFor, publicFetch, safeId, cleanText } = NetworkPlugins;
     const kinds = { vehpos: 'vehicle', tripupdate: 'tripUpdate', servicealerts: 'alert' };
 
     function toPluginId(value, prefix) {
@@ -56,25 +55,21 @@
             worker?.terminate();
             worker = null;
             for (const op of operations.values()) {
-                clearTimeout(op.timer);
-                op.reject(error);
+                op.finish(error);
             }
             operations.clear();
         }
         const abortError = () => new DOMException('Réseau fermé', 'AbortError');
         signal.addEventListener('abort', () => { close(abortError()); live.clear(); }, { once: true });
 
-        function query(action, input = {}) {
-            if (signal.aborted) return Promise.reject(abortError());
+        function query(action, input = {}, requestSignal) {
+            if (signal.aborted || requestSignal?.aborted) return Promise.reject(abortError());
             if (!worker) {
                 worker = new Worker('network-plugin-worker.js');
                 worker.onmessage = ({ data: event }) => {
                     const op = operations.get(event.id);
                     if (!op) return;
-                    operations.delete(event.id);
-                    clearTimeout(op.timer);
-                    if (event.error) op.reject(new Error(event.error));
-                    else op.resolve(event.result);
+                    op.finish(event.error ? new Error(event.error) : null, event.result);
                 };
                 worker.onerror = () => close(new Error('Le traitement GTFS a été interrompu'));
                 worker.postMessage({ id: 0, action: 'configure', input: plugin });
@@ -82,8 +77,18 @@
             return new Promise((resolve, reject) => {
                 const id = ++next;
                 const timer = setTimeout(() => close(new Error('Le traitement du GTFS a dépassé le délai autorisé')), 50000);
-                operations.set(id, { resolve, reject, timer });
-                worker.postMessage({ id, action, input });
+                const abort = () => finish(abortError());
+                const finish = (error, result) => {
+                    if (!operations.delete(id)) return;
+                    clearTimeout(timer);
+                    requestSignal?.removeEventListener('abort', abort);
+                    if (error) reject(error);
+                    else resolve(result);
+                };
+                operations.set(id, { finish });
+                requestSignal?.addEventListener('abort', abort, { once: true });
+                try { worker.postMessage({ id, action, input }); }
+                catch (error) { finish(error); }
             });
         }
 
@@ -94,7 +99,7 @@
             const entry = { pending: true, at: Date.now() };
             entry.promise = publicFetch(feed.url, { signal, limit: 2 * 1024 * 1024, timeout: 10000, withTiming: true })
                 .then(async ({ bytes, status, headers, receivedAt, requestDuration }) => ({
-                    status, message: normalizeMessage(await Transit.decode(bytes), plugin.options),
+                    status, message: normalizeMessage(await Transit.decode(bytes), plugin.options), entities: new Map(),
                     timing: Transit.responseTiming(headers, requestDuration, receivedAt)
                 })).catch(error => {
                     if (live.get(feed.url) === entry) live.delete(feed.url);
@@ -104,14 +109,26 @@
             return entry.promise;
         }
 
-        async function realtime(type, withTiming) {
+        async function snapshot(type) {
             const feed = feedFor(plugin, type);
             if (!feed) throw new Error('Aucun flux ' + FEEDS[type] + ' configuré');
-            const { message, timing } = await download(feed);
-            const entity = message.entity.filter(item => item[kinds[type]] || item.isDeleted);
-            if (!feed.entities && message.entity.length && !entity.length) throw new Error('Type d’entité GTFS-RT inattendu');
-            const filtered = { header: message.header, entity };
-            return withTiming ? { message: filtered, timing } : filtered;
+            const { message, timing, entities } = await download(feed);
+            if (!entities.has(type)) {
+                const entity = message.entity.filter(item => item[kinds[type]] || item.isDeleted);
+                if (!feed.entities && message.entity.length && !entity.length) throw new Error('Type d’entité GTFS-RT inattendu');
+                entities.set(type, { message: { header: message.header, entity }, timing });
+            }
+            return entities.get(type);
+        }
+
+        async function realtime(type, withTiming) {
+            const value = await snapshot(type);
+            return withTiming ? value : value.message;
+        }
+
+        async function tripUpdates() {
+            const value = await snapshot('tripupdate');
+            return value.normalized ??= Transit.normalizeFeed(value.message);
         }
 
         async function diagnose() {
@@ -176,7 +193,7 @@
             }
             return { staticFeed, realtime, warnings, error: staticError };
         }
-        return { query, realtime, diagnose };
+        return { query, realtime, tripUpdates, diagnose };
     }
 
     async function logo(url, signal) {

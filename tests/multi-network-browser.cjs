@@ -273,7 +273,8 @@ async function run() {
             return content.scrollTop;
         })()`);
         assert(before >= 80, 'The fixture must allow meaningful scrolling');
-        await expect('sheetScrollTest.pending >= 6');
+        await expect('sheetScrollTest.pending >= 2');
+        assert.equal(await evaluate('sheetScrollTest.pending'), 2, 'Identical favorite lookups share an in-flight computation');
         assert.equal(await evaluate("document.getElementById('bs-content').scrollTop"), before);
         assert(await evaluate('sheetScrollTest.toggle.isConnected && document.activeElement === sheetScrollTest.toggle'));
 
@@ -417,6 +418,18 @@ async function run() {
         failNice = false;
         await evaluate('networkManager.refresh()');
         await expect(`markerPool.has(${key('lignesdazur', 'V0')})`);
+        await evaluate(`(() => {
+            let hidden = true;
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+            if (transportClock != null || vehiclePrediction.frame != null) throw new Error('Transport still rendering when hidden');
+            hidden = false;
+            document.dispatchEvent(new Event('visibilitychange'));
+            const resumed = transportClock;
+            document.dispatchEvent(new Event('visibilitychange'));
+            delete document.hidden;
+            if (resumed == null || transportClock !== resumed) throw new Error('Duplicate or missing transport clock');
+        })()`);
         await evaluate("map.setView([20, 0], 4); void 0");
         await expect('networkManager.context.wide && markerPool.active.size === 0 && geoJsonLines.length === 0');
         await app.send('HeapProfiler.collectGarbage');

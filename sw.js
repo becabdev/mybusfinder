@@ -39,7 +39,8 @@ self.addEventListener('fetch', event => {
   } else {
     const { pathname, searchParams } = new URL(event.request.url);
     const staticFile = /\.(?:js|css|proto|png|jpe?g|webp|avif|svg|woff2?|ttf|ico)$/i.test(pathname)
-      || pathname.endsWith('/networks-index.json');
+      || pathname.endsWith('/networks-index.json') || pathname.endsWith('/networks/coverage.php')
+      || /\/locales\/[a-z-]+\.json$/i.test(pathname);
     const staticGtfs = pathname.endsWith('/proxy_gtfs.php')
       && ['core', 'routes', 'stops', 'route', 'trip_index'].includes(searchParams.get('action'));
     const useHttpCache = event.request.method === 'GET' && (staticFile || staticGtfs);

@@ -14,7 +14,7 @@ async function refresh() {
     });
     const hash = await crypto.subtle.digest('SHA-256', bytes);
     const next = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    if (next !== revision) data = await PluginGTFS.build(bytes, plugin, { ...Transit, readBytes: NetworkPlugins.readBytes });
+    if (next !== revision) data = await PluginGTFS.build(bytes, plugin, Transit);
     revision = next;
     refreshedAt = Date.now();
     data.summary.httpStatus = status;
@@ -25,7 +25,8 @@ async function query(action, input) {
         request ??= refresh().finally(() => { request = null; });
         await request;
     }
-    return { data: PluginGTFS.select(data, action, input), revision };
+    const unchanged = action === 'core' && input?.revision === revision;
+    return { data: unchanged ? null : PluginGTFS.select(data, action, input), revision };
 }
 
 self.onmessage = async ({ data: message }) => {

@@ -7,6 +7,8 @@
     const formatters = new Map();
     const serviceStarts = new Map();
     const servicesByCore = new WeakMap();
+    const liveByFeed = new WeakMap();
+    const noUpdates = Object.freeze([]);
 
     function timeSeconds(value) {
         const match = /^(\d{1,3}):([0-5]\d):([0-5]\d)$/.exec(value || '');
@@ -180,8 +182,23 @@
     }
 
     function liveUpdates(feed, now) {
-        if (!feed || (feed.timestamp !== null && !isFresh(feed.timestamp, now))) return [];
-        return feed.updates.filter(update => isFresh(update.timestamp, now));
+        if (!feed || (feed.timestamp !== null && !isFresh(feed.timestamp, now))) return noUpdates;
+        const old = liveByFeed.get(feed);
+        if (old && old.now <= now && now < old.until) return old.updates;
+        const updates = [];
+        let until = Infinity;
+        for (const update of feed.updates) {
+            const time = update.timestamp;
+            if (isFresh(time, now)) {
+                updates.push(update);
+                // An observation is still valid exactly at its expiry.
+                until = Math.min(until, time + REALTIME_MAX_AGE);
+            } else if (time != null && time > now + 30) {
+                until = Math.min(until, time - 30);
+            }
+        }
+        liveByFeed.set(feed, { now, until, updates });
+        return updates;
     }
 
     function snapshotTimestamp(time, entities, now) {
@@ -223,7 +240,8 @@
         const receivedAt = timing?.receivedAt ?? now;
         let latest = time;
         const vehicles = new Map();
-        const vehicleIds = new Set(message.entity.map(entity => entity.vehicle?.vehicle?.id).filter(Boolean));
+        const vehicleIds = new Set();
+        for (const { vehicle } of message.entity) if (vehicle?.vehicle?.id) vehicleIds.add(vehicle.vehicle.id);
         for (const entity of message.entity) {
             const vehicle = entity.vehicle;
             const type = relationship(vehicle?.trip?.scheduleRelationship, tripRelationships);
@@ -293,31 +311,42 @@
         return time == null || time < now ? null : Math.ceil((time - now) / 60);
     }
 
-    function vehicleUpcomingStops(stops, position, now, minimumSequence) {
-        const sameStop = stops.filter(stop => stop.stopId === position.stopId);
-        const observed = position.currentStopSequence ?? (sameStop.length === 1 ? sameStop[0].sequence : null);
+    function observedStopSequence(stops, position) {
+        if (position.currentStopSequence != null) return position.currentStopSequence;
+        let match;
+        for (const stop of stops) {
+            if (stop.stopId !== position.stopId) continue;
+            if (match) return null;
+            match = stop;
+        }
+        return match?.sequence ?? null;
+    }
+
+    function vehicleUpcomingStops(stops, position, now, minimumSequence, observed = observedStopSequence(stops, position)) {
         const sequence = Math.max(observed ?? -Infinity, minimumSequence ?? -Infinity);
-        return stops.flatMap(stop => {
-            if (stop.sequence != null && stop.sequence < sequence) return [];
+        const upcoming = [];
+        for (const stop of stops) {
+            if (stop.sequence != null && stop.sequence < sequence) continue;
             const atStop = position.currentStatus === 1 && observed != null && observed === sequence && stop.sequence === observed;
             const time = stop.arrivalTime ?? stop.departureTime;
             const remaining = minutesUntil(time, now);
-            if (!atStop && remaining === null && (time !== null || !Number.isFinite(sequence))) return [];
-            return [{ ...stop, time, remaining, atStop, computedDelay: stop.delay }];
-        });
+            if (!atStop && remaining === null && (time !== null || !Number.isFinite(sequence))) continue;
+            upcoming.push({ ...stop, time, remaining, atStop, computedDelay: stop.delay });
+        }
+        return upcoming;
     }
 
     function createPoll(task, interval, maxInterval = interval) {
-        let timer, running, stopped = false, delay = interval;
+        let timer, running, stopped = false, paused = false, delay = interval;
         function schedule(ms) {
-            if (stopped) return;
+            if (stopped || paused) return;
             clearTimeout(timer);
             timer = setTimeout(run, ms);
         }
         function run() {
-            if (stopped || running) return running;
+            if (stopped || paused || running) return running;
             clearTimeout(timer);
-            running = Promise.resolve().then(() => stopped ? undefined : task()).then(ok => {
+            running = Promise.resolve().then(() => stopped || paused ? undefined : task()).then(ok => {
                 delay = ok === false ? Math.min(maxInterval, Math.ceil(delay * 1.5)) : interval;
             }).catch(error => {
                 delay = Math.min(maxInterval, Math.ceil(delay * 1.5));
@@ -328,7 +357,16 @@
             });
             return running;
         }
-        return { run, stop() { stopped = true; clearTimeout(timer); } };
+        return {
+            run,
+            setPaused(value) {
+                if (paused === value) return;
+                paused = value;
+                if (paused) clearTimeout(timer);
+                else void run();
+            },
+            stop() { stopped = true; clearTimeout(timer); }
+        };
     }
 
     function normalizeRoute(data) {
@@ -341,12 +379,22 @@
             if (typeof trip?.trip_id !== 'string' || !trip.trip_id) continue;
             const rows = Object.hasOwn(data.stopTimes, trip.trip_id) ? data.stopTimes[trip.trip_id] : null;
             if (!Array.isArray(rows) || !rows.length) continue;
-            const stops = rows.filter(row => typeof row?.stop_id === 'string' && row.stop_id && Number.isInteger(row.stop_sequence))
-                .sort((a, b) => a.stop_sequence - b.stop_sequence);
+            const valid = row => typeof row?.stop_id === 'string' && row.stop_id && Number.isInteger(row.stop_sequence);
+            let previousSequence = -Infinity;
+            let ordered = true;
+            for (const row of rows) {
+                if (!valid(row) || row.stop_sequence < previousSequence) {
+                    ordered = false;
+                    break;
+                }
+                previousSequence = row.stop_sequence;
+            }
+            const stops = ordered ? rows : rows.filter(valid).sort((a, b) => a.stop_sequence - b.stop_sequence);
             if (!stops.length) continue;
             const tripId = String(trip.trip_id);
             const frequencies = Object.hasOwn(data.frequencies || {}, tripId) ? data.frequencies[tripId] : null;
-            journeys.set(tripId, { trip, stops, frequencies: Array.isArray(frequencies) ? frequencies.filter(Boolean) : [] });
+            const slots = Array.isArray(frequencies) ? (frequencies.every(Boolean) ? frequencies : frequencies.filter(Boolean)) : [];
+            journeys.set(tripId, { trip, stops, frequencies: slots });
             for (const stopId of new Set(stops.map(stop => stop.stop_id))) {
                 if (!tripsByStop.has(stopId)) tripsByStop.set(stopId, []);
                 tripsByStop.get(stopId).push(tripId);
@@ -803,7 +851,8 @@
 
     function normalizeBinaryTrips(buffer, signal) {
         const local = () => decode(buffer).then(normalizeFeed);
-        if (typeof Worker !== 'function' || signal.aborted) return local();
+        if (signal.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
+        if (typeof Worker !== 'function') return local();
         if (!tripWorker) {
             try { tripWorker = new Worker('worker.js'); }
             catch { return local(); }
@@ -858,14 +907,14 @@
             realtimeCache.clear();
         }, { once: true });
 
-        function json(query, options) {
+        function json(query, options, knownRevision) {
             if (controller.signal.aborted) return Promise.reject(abortError());
             if (adapter) {
                 const params = new URLSearchParams(query);
                 const input = options?.body ? JSON.parse(options.body) : {};
                 return adapter.query(params.get('action'), {
                     route: params.get('route_id') || input.route_id, stops: input.stop_id,
-                    services: input.service_id, trips: input.trip_id
+                    services: input.service_id, trips: input.trip_id, revision: knownRevision
                 });
             }
             return new Promise((resolve, reject) => {
@@ -891,7 +940,7 @@
             }
             const started = generation;
             const created = { until: Infinity };
-            created.promise = json(query, options).then(result => {
+            created.promise = json(query, options, isCore ? entry?.value?.revision : undefined).then(result => {
                 if (isCore && result.revision !== revision) {
                     revision = result.revision;
                     generation++;
@@ -904,7 +953,8 @@
                     }
                     throw new Error('Les horaires GTFS ont été renouvelés');
                 }
-                created.value = transform(result.data, result.revision);
+                created.value = isCore && result.revision && entry?.value?.revision === result.revision
+                    ? entry.value : transform(result.data, result.revision);
                 created.fetched = Date.now();
                 created.until = created.fetched + ttl;
                 return created.value;
@@ -981,6 +1031,10 @@
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
         function realtime(type = 'tripupdate', withTiming = false, decoder = decode) {
+            return loadRealtime(type, withTiming, decoder);
+        }
+
+        function loadRealtime(type, withTiming, decoder, normalized = false) {
             if (controller.signal.aborted) return Promise.reject(abortError());
             if (adapter) return adapter.realtime(type, withTiming);
             const feed = feeds?.[type] || type;
@@ -999,22 +1053,23 @@
                 }).finally(() => { entry.pending = false; });
                 realtimeCache.set(feed, entry);
             }
-            return entry.promise.then(async ({ buffer, timing }) => {
-                const message = await (decoder === decode ? (entry.decoded ||= decode(buffer)) : decoder(buffer));
-                return withTiming ? { message, timing } : message;
-            });
+            if (normalized && (!feeds?.tripupdate || feeds.tripupdate !== feeds.vehpos)) {
+                return entry.trips ||= entry.promise.then(({ buffer }) => normalizeBinaryTrips(buffer, controller.signal));
+            }
+            const message = decoder === decode
+                ? (entry.decoded ||= entry.promise.then(({ buffer }) => decode(buffer)))
+                : entry.promise.then(({ buffer }) => decoder(buffer));
+            if (normalized) return entry.trips ||= message.then(normalizeFeed);
+            return withTiming ? Promise.all([message, entry.promise]).then(([value, { timing }]) => ({ message: value, timing })) : message;
         }
         function tripUpdates() {
-            if (adapter || (feeds?.tripupdate && feeds.tripupdate === feeds.vehpos)) {
-                return realtime('tripupdate').then(normalizeFeed);
-            }
-            return realtime('tripupdate', false, buffer => normalizeBinaryTrips(buffer, controller.signal));
+            return adapter ? adapter.tripUpdates() : loadRealtime('tripupdate', false, decode, true);
         }
 
         function batch(action, parameter, ids, signal) {
             if (adapter) {
                 if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
-                return adapter.query(action, { ids });
+                return adapter.query(action, { ids }, signal);
             }
             const body = new URLSearchParams();
             for (const id of ids) body.append(parameter + '[]', id);
@@ -1039,7 +1094,7 @@
     const Transit = {
         REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
-        vehicleJourney, vehicleUpcomingStops, request, limitedRequest, direction, minutesUntil, lastPassengerStop,
+        vehicleJourney, vehicleUpcomingStops, observedStopSequence, request, limitedRequest, direction, minutesUntil, lastPassengerStop,
         acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = Transit;

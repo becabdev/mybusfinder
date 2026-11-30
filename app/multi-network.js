@@ -4,6 +4,7 @@
     const cellSize = 0.05;
     const maxParallel = 6;
     const maxWarmNetworks = 6;
+    const maxWarmRecords = 60000;
     const coverageLifetime = 30 * 86400000;
     const coverageKey = 'mbfCoverageV1';
     const preferencesKey = 'officialNetworkActivation';
@@ -186,6 +187,7 @@
             if (dropCore) {
                 entry.core = null;
                 entry.cachedAt = null;
+                entry.coreRecords = 0;
                 entry.discoveryAt = null;
             }
             if (hadSource || dropCore) onData('removed', entry);
@@ -222,7 +224,14 @@
                 }
             }
             warm.sort((a, b) => b.cachedAt - a.cachedAt);
-            for (const entry of warm.slice(maxWarmNetworks)) discard(entry, true);
+            let retainedRecords = 0, retainedNetworks = 0;
+            for (const entry of warm) {
+                if (retainedNetworks >= maxWarmNetworks || retainedRecords + entry.coreRecords > maxWarmRecords) discard(entry, true);
+                else {
+                    retainedNetworks++;
+                    retainedRecords += entry.coreRecords;
+                }
+            }
             context = { wide, area, networks, discovering, enabled: [...entries.values()].filter(enabled).length };
             onContext(context);
             pump();
@@ -231,13 +240,17 @@
         function task(entry, name, job) {
             const source = entry.source;
             const date = now() / 1000;
-            let result;
-            if (name === 'core') result = source.core();
-            else if (name === 'trips' && source.tripUpdates) result = source.tripUpdates();
-            else result = source.realtime(types[name], name === 'positions');
             running++;
             job.pending = true;
-            Promise.resolve(result).then(data => {
+            let request;
+            try {
+                if (name === 'core') request = source.core();
+                else if (name === 'trips' && source.tripUpdates) request = source.tripUpdates();
+                else request = source.realtime(types[name], name === 'positions');
+            } catch (error) {
+                request = Promise.reject(error);
+            }
+            Promise.resolve(request).then(data => {
                 if (entry.source !== source) return;
                 const time = now() / 1000;
                 let value;
@@ -267,7 +280,11 @@
                 job.failures = 0;
                 if (name === 'core') {
                     entry.cachedAt = now();
-                    if (changed) saveCoverage(entry, coverageFromStops(value.stops));
+                    if (changed) {
+                        entry.coreRecords = Object.keys(value.stops).length + Object.keys(value.routes || {}).length +
+                            Object.keys(value.calendar || {}).length + Object.keys(value.calendarDates || {}).length;
+                        saveCoverage(entry, coverageFromStops(value.stops));
+                    }
                 }
                 if (changed) onData(name, entry);
                 else if (recovered) onData('recovered', entry);
@@ -375,6 +392,7 @@
                 for (const entry of entries.values()) discard(entry, true);
                 entries.clear();
                 pins.clear();
+                context = { networks: [], area: [], wide: false, enabled: 0 };
             }
         };
     }

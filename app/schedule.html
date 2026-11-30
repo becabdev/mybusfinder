@@ -9,12 +9,8 @@
     <link href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
     <script src="../src/defer/protobuf.js"></script>
     <script src="../src/defer/leaflet.js"></script>
-    <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
-    <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" />
 
 <style>
 :root {
@@ -1035,7 +1031,10 @@ function stopLabel(id) {
 
 let leafletMap = null;
 let sheetMap = null;
-let mapMarker = null;
+let mapStyleRequest;
+let mapLibrary;
+let mapZoomControl;
+let mapResizeTimer;
 let mapExpanded = false;
 
 function showToast(msg, icon = '✓', dur = 2500) {
@@ -1235,27 +1234,37 @@ async function init() {
     });
     const interval = source.interval('tripupdate', 30000);
     const poll = Transit.createPoll(refreshScheduleView, interval, Math.max(interval, 60000));
+    let clock;
+    function syncVisibility() {
+        const hidden = document.hidden || source.signal.aborted;
+        if (hidden) {
+            clearInterval(clock);
+            clock = null;
+        } else {
+            clock ??= setInterval(updateScheduleClock, 1000);
+            updateScheduleClock();
+        }
+        poll.setPaused(hidden);
+    }
+    syncVisibility();
     void poll.run();
-    const clock = setInterval(updateScheduleClock, 1000);
-    source.signal.addEventListener('abort', () => { poll.stop(); clearInterval(clock); }, { once: true });
-    window.addEventListener('pagehide', event => {
-        if (event.persisted) return;
-        source.dispose();
+    source.signal.addEventListener('abort', () => {
         poll.stop();
         clearInterval(clock);
+        disposeStopMap();
+        geocodeObserver?.disconnect();
+        geocodeRequests?.abort();
+    }, { once: true });
+    window.addEventListener('pagehide', event => {
+        if (!event.persisted) source.dispose();
     });
     window.addEventListener('pageshow', event => {
         if (event.persisted) {
-            updateScheduleClock();
+            syncVisibility();
             void poll.run();
         }
     });
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            updateScheduleClock();
-            void poll.run();
-        }
-    });
+    document.addEventListener('visibilitychange', syncVisibility);
     window.addEventListener('online', () => {
         if (!state.core) void loadInitialView();
         else void poll.run();
@@ -1290,7 +1299,10 @@ async function loadInitialView() {
 function setView(view, routeId, stopId, destinationId, mode = 'push', directionId = null) {
     saveScroll(state.view);
     closeRtPanel();
-    if (view !== 'schedule' && leafletMap) { leafletMap.remove(); leafletMap = null; }
+    if (view !== 'schedule') disposeStopMap();
+    geocodeObserver?.disconnect();
+    geocodeRequests?.abort();
+    geocodeRequests = null;
     state.view = view;
     state.currentRoute = routeId;
     state.currentStop = stopId;
@@ -1546,6 +1558,7 @@ function updateStopsForDestination(routeId, destinationId, directionId) {
 function renderStopsList(stops, routeId, destinationId, directionId) {
     const list = document.getElementById('stops-list');
     geocodeObserver?.disconnect();
+    geocodeRequests ??= new AbortController();
     list.innerHTML = '';
     if (!stops.length) {
         list.innerHTML = '<div class="empty-state"><div class="empty-state-icon">🔍</div><div class="state-title">Aucun arrêt</div></div>';
@@ -1583,6 +1596,7 @@ function coordinates(stop) {
 }
 
 const geocodeCache = new Map();
+let geocodeRequests;
 const geocodeObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
     for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -1591,29 +1605,35 @@ const geocodeObserver = typeof IntersectionObserver === 'undefined' ? null : new
     }
 });
 async function fetchCityName(el) {
+    const controller = geocodeRequests;
+    if (!controller || controller.signal.aborted || !el.isConnected) return;
     const lat = Number(el.dataset.lat), lon = Number(el.dataset.lon);
     const key = lat.toFixed(4) + ',' + lon.toFixed(4);
-    try {
-        if (!geocodeCache.has(key)) {
-            if (geocodeCache.size >= 200) geocodeCache.delete(geocodeCache.keys().next().value);
-            const request = fetch(`networks/proxy-geocode.php?lat=${lat}&lon=${lon}`).then(async response => {
-                if (!response.ok) throw new Error('HTTP ' + response.status);
-                const d = await response.json();
-                const addr = d.address || {};
+    let entry = geocodeCache.get(key);
+    if (!entry || entry.controller?.signal.aborted) {
+        if (geocodeCache.size >= 200) geocodeCache.delete(geocodeCache.keys().next().value);
+        entry = { controller };
+        const current = entry;
+        entry.request = Transit.limitedRequest(`networks/proxy-geocode.php?lat=${lat}&lon=${lon}`, { signal: controller.signal })
+            .then(({ data }) => {
+                const addr = data.address || {};
                 const city = addr.city || addr.town || addr.village || addr.municipality;
                 const district = addr.suburb || addr.neighbourhood || addr.quarter;
+                current.controller = null;
                 return [addr.road, district, city].filter(Boolean).join(', ');
             }).catch(error => {
-                geocodeCache.delete(key);
+                if (geocodeCache.get(key) === current) geocodeCache.delete(key);
                 throw error;
             });
-            geocodeCache.set(key, request);
-        }
-        const label = await geocodeCache.get(key);
+        geocodeCache.set(key, entry);
+    }
+    try {
+        const label = await entry.request;
+        if (controller.signal.aborted || !el.isConnected) return;
         el.style.opacity = '1';
         el.textContent = label || 'Localisation inconnue';
     } catch (error) {
-        el.textContent = 'Localisation inconnue';
+        if (!controller.signal.aborted && el.isConnected) el.textContent = 'Localisation inconnue';
     }
 }
 
@@ -1659,12 +1679,11 @@ function showSchedule(routeId, stopId, destinationId, mode, directionId = null) 
 }
 
 function initStopMap(stop) {
-    const mapEl = document.getElementById('stop-map');
     const section = document.getElementById('map-section');
 
 
     const coords = coordinates(stop);
-    if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+    disposeStopMap();
     if (!coords || typeof L === 'undefined') {
         section.style.display = 'none';
         return;
@@ -1677,23 +1696,28 @@ function initStopMap(stop) {
         if (selection !== state.selection) return;
         const activeMap = leafletMap = L.map('stop-map', { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false })
             .setView([lat, lon], 16);
-        if (typeof L.maplibreGL === 'function') {
-            Transit.request('https://tiles.openfreemap.org/styles/liberty', {}, 8000).then(({ data: style }) => {
-                if (activeMap !== leafletMap) return;
-                if (style.sources?.openmaptiles) {
-                    style.layers.push({
-                        id: '3d-buildings', source: 'openmaptiles', 'source-layer': 'building',
-                        type: 'fill-extrusion', minzoom: 15,
-                        paint: { 'fill-extrusion-color': '#cccccc',
-                            'fill-extrusion-height': ['get', 'height'],
-                            'fill-extrusion-base': ['get', 'min_height'], 'fill-extrusion-opacity': 0.7 }
-                    });
-                }
-                L.maplibreGL({ style, attribution: '© OpenFreeMap contributors' }).addTo(activeMap);
-            }).catch(error => {
-                if (activeMap === leafletMap) console.warn('Fond de carte indisponible', error);
-            });
-        }
+        const controller = mapStyleRequest = new AbortController();
+        loadScheduleMapLibrary().then(() => {
+            if (controller.signal.aborted) return null;
+            return Transit.request('https://tiles.openfreemap.org/styles/liberty', { signal: controller.signal }, 8000);
+        }).then(result => {
+            if (!result || activeMap !== leafletMap) return;
+            const { data: style } = result;
+            if (style.sources?.openmaptiles) {
+                style.layers.push({
+                    id: '3d-buildings', source: 'openmaptiles', 'source-layer': 'building',
+                    type: 'fill-extrusion', minzoom: 15,
+                    paint: { 'fill-extrusion-color': '#cccccc',
+                        'fill-extrusion-height': ['get', 'height'],
+                        'fill-extrusion-base': ['get', 'min_height'], 'fill-extrusion-opacity': 0.7 }
+                });
+            }
+            L.maplibreGL({ style, attribution: '© OpenFreeMap contributors' }).addTo(activeMap);
+        }).catch(error => {
+            if (!controller.signal.aborted) console.warn('Fond de carte indisponible', error);
+        }).finally(() => {
+            if (mapStyleRequest === controller) mapStyleRequest = null;
+        });
         const pulse = L.divIcon({
             html: `<div style="position:relative;">
                 <div style="background:var(--accent-blue);width:20px;height:20px;border-radius:50%;border:3px solid white;box-shadow:0 4px 12px rgba(0,122,255,0.5);position:relative;z-index:2;"></div>
@@ -1701,7 +1725,7 @@ function initStopMap(stop) {
             </div>`,
             className: '', iconSize: [20, 20], iconAnchor: [10, 10]
         });
-        mapMarker = L.marker([lat, lon], { icon: pulse }).addTo(leafletMap);
+        L.marker([lat, lon], { icon: pulse }).addTo(activeMap);
         leafletMap.invalidateSize();
         mapExpanded = false;
         document.getElementById('stop-map').classList.remove('expanded');
@@ -1709,18 +1733,54 @@ function initStopMap(stop) {
     });
 }
 
+function disposeStopMap() {
+    clearTimeout(mapResizeTimer);
+    mapStyleRequest?.abort();
+    mapStyleRequest = null;
+    leafletMap?.remove();
+    leafletMap = mapZoomControl = null;
+}
+
+function loadScheduleMapLibrary() {
+    if (mapLibrary) return mapLibrary;
+    const base = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl';
+    function loadScript(src) {
+        return new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = src;
+            script.onload = resolve;
+            script.onerror = () => { script.remove(); reject(new Error('Fond de carte indisponible')); };
+            document.head.appendChild(script);
+        });
+    }
+    if (!document.getElementById('schedule-maplibre-style')) {
+        const style = document.createElement('link');
+        style.id = 'schedule-maplibre-style';
+        style.rel = 'stylesheet';
+        style.href = base + '.css';
+        document.head.appendChild(style);
+    }
+    const library = typeof maplibregl === 'undefined' ? loadScript(base + '.js') : Promise.resolve();
+    mapLibrary = library.then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
+        .catch(error => { mapLibrary = null; throw error; });
+    return mapLibrary;
+}
+
 function toggleMapExpand() {
     const mapEl = document.getElementById('stop-map');
     mapExpanded = !mapExpanded;
     mapEl.classList.toggle('expanded', mapExpanded);
     document.getElementById('map-expand-btn').textContent = mapExpanded ? 'Réduire' : 'Agrandir';
-    if (leafletMap) setTimeout(() => {
-        leafletMap.invalidateSize();
+    clearTimeout(mapResizeTimer);
+    const activeMap = leafletMap;
+    if (activeMap) mapResizeTimer = setTimeout(() => {
+        if (activeMap !== leafletMap) return;
+        activeMap.invalidateSize();
         if (mapExpanded) {
-            leafletMap.dragging.enable();
-            leafletMap.touchZoom.enable();
-            leafletMap.scrollWheelZoom.enable();
-            L.control.zoom({ position: 'topright' }).addTo(leafletMap);
+            activeMap.dragging.enable();
+            activeMap.touchZoom.enable();
+            activeMap.scrollWheelZoom.enable();
+            mapZoomControl ??= L.control.zoom({ position: 'topright' }).addTo(activeMap);
         }
     }, 400);
 }
@@ -1917,9 +1977,10 @@ async function refreshScheduleView() {
     if (selection !== state.selection) return;
     if (source.available('tripupdate') && !feedRequest && Date.now() - lastFeedAttempt >= source.interval('tripupdate', 15000)) {
         lastFeedAttempt = Date.now();
-        feedRequest = source.realtime().then(message => {
+        feedRequest = source.tripUpdates().then(feed => {
+            if (source.signal.aborted) return false;
             const now = Date.now() / 1000;
-            state.feed = Transit.acceptTripUpdates(state.feed, Transit.normalizeFeed(message), now);
+            state.feed = Transit.acceptTripUpdates(state.feed, feed, now);
             updateRealtimeExpiry(now);
             return true;
         }).catch(error => {
@@ -1927,11 +1988,12 @@ async function refreshScheduleView() {
             return false;
         }).finally(() => { feedRequest = null; });
     }
+    const previousFeed = state.feed;
     const updated = await feedRequest;
     if (selection !== state.selection) return updated;
     if (state.view === 'lines') {
         renderFavoritesList();
-    } else if (state.view === 'schedule') {
+    } else if (state.view === 'schedule' && (updated === false || previousCore !== state.core || previousFeed !== state.feed)) {
         renderCurrentSchedule();
     }
     return updated;

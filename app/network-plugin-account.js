@@ -78,6 +78,7 @@
         }
 
         function connect(userId, database, serverTimestamp) {
+            if (userId === uid && database === db && state.status !== 'error') return;
             unsubscribe?.();
             unsubscribe = null;
             finishSnapshotWait?.();

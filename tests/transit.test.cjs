@@ -490,3 +490,34 @@ test('le tracé de la course reste disponible si seul l’horaire absolu manque'
     const replacement = Transit.vehicleJourney(core(), journey, descriptor('loop'), new Map([['loop', changed.updates]]), now);
     assert.equal(replacement.shapeId, null);
 });
+
+test('les horaires temps réel expirent sans garder un index périmé', () => {
+    const feed = { timestamp: null, updates: [{ timestamp: 100 }, { timestamp: 220 }] };
+    const early = Transit.liveUpdates(feed, 188);
+    assert.deepEqual(early, [feed.updates[0]]);
+    assert.equal(Transit.liveUpdates(feed, 189), early);
+    assert.deepEqual(Transit.liveUpdates(feed, 190), feed.updates);
+    assert.deepEqual(Transit.liveUpdates(feed, 190.1), [feed.updates[1]]);
+    assert.deepEqual(Transit.liveUpdates(feed, 188), early);
+});
+
+test('la reprise du poll n’exécute qu’une actualisation', async t => {
+    let calls = 0;
+    let release;
+    const poll = Transit.createPoll(() => {
+        calls++;
+        return new Promise(resolve => { release = resolve; });
+    }, 60000);
+    t.after(() => poll.stop());
+    poll.setPaused(true);
+    assert.equal(poll.run(), undefined);
+    poll.setPaused(false);
+    const running = poll.run();
+    await Promise.resolve();
+    poll.setPaused(true);
+    poll.setPaused(false);
+    assert.equal(poll.run(), running);
+    assert.equal(calls, 1);
+    release();
+    await running;
+});

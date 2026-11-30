@@ -1944,13 +1944,24 @@ body {
         function updateAlertClock() {
             if (!document.hidden && Date.now() / 1000 >= alertBoundary) updateAlertSnapshot(Date.now() / 1000);
         }
-        const alertClock = setInterval(updateAlertClock, 1000);
+        let alertClock;
         alertSource?.signal.addEventListener('abort', () => { alertPoll.stop(); clearInterval(alertClock); }, { once: true });
+        function syncAlertVisibility() {
+            const paused = document.hidden || !alertSource?.available('servicealerts') || alertSource.signal.aborted;
+            if (paused) {
+                clearInterval(alertClock);
+                alertClock = null;
+            } else {
+                alertClock ??= setInterval(updateAlertClock, 1000);
+                updateAlertClock();
+            }
+            alertPoll.setPaused(paused);
+        }
         function resumeAlerts() {
-            if (document.hidden || !alertSource?.available('servicealerts') || alertSource.signal.aborted) return;
-            updateAlertClock();
+            syncAlertVisibility();
             void alertPoll.run();
         }
+        syncAlertVisibility();
         document.addEventListener('visibilitychange', resumeAlerts);
         window.addEventListener('online', resumeAlerts);
         window.addEventListener('pageshow', event => { if (event.persisted) resumeAlerts(); });
