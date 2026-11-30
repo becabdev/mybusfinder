@@ -1,6 +1,6 @@
 {
     "vehicle_position_setting": "TimeFeels",
-    "vehicle_position_description": "Estime la position des véhicules chaque seconde entre deux relevés GPS, à partir de leur itinéraire, de leur vitesse et de leurs horaires. Fonction expérimentale.",
+    "vehicle_position_description": "✨ Une innovation majeure pour suivre votre véhicule avec une fluidité exceptionnelle. TimeFeels estime sa position chaque seconde entre deux relevés GPS, à partir de son itinéraire, de sa vitesse et de ses horaires.",
     "line": "Ligne",
     "unknownline": "hors service commercial",
     "unknown_line": "inconnue",
