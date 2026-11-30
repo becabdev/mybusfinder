@@ -1,6 +1,6 @@
 {
     "vehicle_position_setting": "TimeFeels",
-    "vehicle_position_description": "✨ A major innovation for exceptionally smooth vehicle tracking. TimeFeels estimates your vehicle’s position every second between GPS readings using its route, speed and schedule.",
+    "vehicle_position_description": "A major innovation for exceptionally smooth vehicle tracking. TimeFeels estimates your vehicle’s position every second between GPS readings using its route, speed and schedule.",
     "line": "Line",
     "unknownline": "out of service",
     "unknown_line": "unknown",
