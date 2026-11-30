@@ -8436,6 +8436,14 @@ function paintPredictionDebug(marker) {
 
 }
 
+function showTimeFeelsInfo() {
+    showFluentPopup({
+        title: t('vehicle_position_setting'),
+        message: t('vehicle_position_description'),
+        buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
+    });
+}
+
 function updateVehiclePopupPrediction(marker) {
     const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
     if (badge) badge.hidden = !vehiclePrediction;
@@ -9248,7 +9256,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                                     </svg>
                                 </button>
                             </div>
-                            <span class="timefeels-badge"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></span>
+                            <button type="button" class="timefeels-badge" onclick="showTimeFeelsInfo()"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></button>
                         </div>
                     </div>
                     <div>

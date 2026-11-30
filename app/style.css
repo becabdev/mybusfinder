@@ -1565,7 +1565,9 @@
 
 .timefeels-badge {
     padding: 4px 7px;
+    border: 0;
     border-radius: 999px;
+    cursor: pointer;
     background-color: #2b190e;
     color: #ffad5c;
     font: 400 10px/1.2 "Krona One", sans-serif;
@@ -2539,7 +2541,7 @@
 }
 
 #bottom-sheet {
-    --bs-navigation-background: rgba(255, 255, 255, 0.82);
+    --bs-navigation-background: rgba(255, 255, 255, 0.62);
     --bs-navigation-foreground: #171717;
     --bs-navigation-icon-filter: brightness(0);
 
@@ -2575,7 +2577,7 @@
 }
 @media (prefers-color-scheme: dark) {
     #bottom-sheet {
-        --bs-navigation-background: rgba(0, 0, 0, 0.72);
+        --bs-navigation-background: rgba(0, 0, 0, 0.56);
         --bs-navigation-foreground: #fff;
         --bs-navigation-icon-filter: brightness(0) invert(1);
     }
@@ -2618,7 +2620,7 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px clamp(16px, 6vw, 43px) 8px;
+    padding: 4px 43px 8px;
 }
 .bs-handle-bar {
     width: 44px;
@@ -2957,6 +2959,12 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
         max-width: 560px;
         bottom: 9px;
         border-radius: 54px;
+    }
+}
+
+@media (max-width: 360px) {
+    #bs-handle-row {
+        padding-inline: 24px;
     }
 }
 
