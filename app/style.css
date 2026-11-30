@@ -2274,7 +2274,7 @@
 /* =====================================================
    Network switcher and Network Studio
    ===================================================== */
-.ns-modal-overlay, .mbf-studio::backdrop {
+.ns-modal-overlay, .mbf-studio::backdrop, .network-settings::backdrop {
     color-scheme: light dark;
     background-color: rgba(255, 255, 255, 0.5);
     background-color: light-dark(rgba(255, 255, 255, 0.5), rgba(0, 0, 0, 0.55));
@@ -2291,7 +2291,7 @@
     font-family: "League Spartan", sans-serif;
     padding: 20px;
 }
-.ns-modal-overlay.visible, .mbf-studio.is-visible::backdrop {
+.ns-modal-overlay.visible, .mbf-studio.is-visible::backdrop, .network-settings.is-visible::backdrop {
     opacity: 1;
 }
 .ns-modal-overlay.visible {
@@ -2324,15 +2324,15 @@
                 opacity 0.35s ease-out;
     will-change: transform, filter, opacity;
 }
-.ns-modal-overlay .ns-modal, .mbf-studio[open] {
+.ns-modal-overlay .ns-modal, .mbf-studio[open], .network-settings[open] {
     display: flex;
 }
-.ns-modal-overlay.visible .ns-modal, .mbf-studio.is-visible {
+.ns-modal-overlay.visible .ns-modal, .mbf-studio.is-visible, .network-settings.is-visible {
     transform: scale(1) translateY(0);
     filter: blur(0);
     opacity: 1;
 }
-.ns-modal-overlay.closing .ns-modal, .mbf-studio.is-closing {
+.ns-modal-overlay.closing .ns-modal, .mbf-studio.is-closing, .network-settings.is-closing {
     transform: scale(0.85) translateY(20px);
     filter: blur(8px);
     opacity: 0;
@@ -3866,50 +3866,222 @@ button.bs-departure-pill:focus-visible {
 }
 
 .network-settings {
+    --network-settings-edge: rgb(255 255 255 / 16%);
+    --network-settings-surface: rgb(255 255 255 / 8%);
+    --network-settings-hover: rgb(255 255 255 / 16%);
+    --network-settings-muted: rgb(255 255 255 / 75%);
+    --network-settings-highlight: #d1ebff;
+    --network-settings-highlight: color-mix(in srgb, var(--ns-accent) 30%, white);
     box-sizing: border-box;
     position: fixed;
     inset: 0;
     margin: auto;
-    width: min(560px, calc(100% - 28px));
-    max-height: 88vh;
-    max-height: 88dvh;
-    color: #172234;
-    border: 0;
+    width: min(540px, calc(100% - 28px));
+    max-height: min(88vh, calc(100% - 28px));
+    max-height: min(88dvh, calc(100% - 28px));
+    padding: 0;
+    border: 1px solid var(--network-settings-edge);
+    border-radius: 28px;
+    color: white;
+    color-scheme: dark;
+    background-color: #242831;
+    background-image: radial-gradient(ellipse at 12% 0%, var(--ns-accent-soft), transparent 72%);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 38%), inset 0 1px 0 rgb(255 255 255 / 12%);
 }
 
-.network-settings::backdrop { background: rgba(0, 0, 0, 0.56); }
-.network-settings-actions { display: flex; gap: 8px; margin-top: 8px; }
-.network-settings-actions button { flex: 1; }
-.network-settings .ns-body { min-height: 80px; }
-.network-settings .ns-item { text-align: start; color: inherit; }
-.network-settings .network-setting-row { cursor: default; }
-.network-settings .network-setting-row > img { object-fit: contain; }
-.network-settings .network-setting-row > button { width: auto; margin: 0; }
-.network-settings input[role="switch"] {
-    appearance: none;
-    display: inline-flex;
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .network-settings {
+        background-color: rgb(22 24 30 / 84%);
+        -webkit-backdrop-filter: blur(28px) saturate(180%);
+        backdrop-filter: blur(28px) saturate(180%);
+    }
+}
+
+.network-settings::backdrop {
+    background-color: rgb(0 0 0 / 35%);
+    -webkit-backdrop-filter: blur(6px) saturate(140%);
+    backdrop-filter: blur(6px) saturate(140%);
+}
+
+.network-settings.is-closing { pointer-events: none; }
+
+.network-settings-header, .network-settings-footer {
+    flex: none;
+    padding: 14px clamp(14px, 4vw, 24px);
+}
+.network-settings-header {
+    background: linear-gradient(135deg, var(--ns-accent-soft), transparent 85%);
+    border-bottom: 1px solid var(--network-settings-edge);
+}
+.network-settings-title-row {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    flex: 0 0 42px;
-    width: 42px;
-    height: 24px;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+.network-settings-title-row h2 {
     margin: 0;
+    font-size: 25px;
+    font-weight: 650;
+}
+
+.network-settings input[type="search"] {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 15px;
+    border: 1px solid var(--network-settings-edge);
+    border-radius: 22px;
+    background: rgb(0 0 0 / 20%);
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+}
+.network-settings input[type="search"]::placeholder { color: var(--network-settings-muted); }
+
+.network-settings-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+}
+.network-settings-button {
+    position: relative;
+    overflow: hidden;
+    min-height: 44px;
+    padding: 6px 12px;
+    border: 1px solid var(--network-settings-edge);
+    border-radius: 14px;
+    background: var(--network-settings-surface);
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease, transform 0.25s cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+.network-settings-button:hover:enabled { background: var(--network-settings-hover); }
+.network-settings-button:active:enabled { transform: scale(0.96); }
+.network-settings-button:disabled { opacity: 0.45; cursor: default; }
+.network-settings-close {
+    width: 44px;
+    padding: 0;
+    border-radius: 50%;
+}
+.network-settings-footer {
+    border-top: 1px solid var(--network-settings-edge);
+}
+.network-settings-footer button { width: 100%; }
+
+.network-settings-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 clamp(12px, 3vw, 20px) 14px;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 24%) transparent;
+}
+.network-settings-body h3 {
+    margin: 16px 4px 8px;
+    color: var(--network-settings-muted);
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+}
+.network-setting-row {
+    display: flex;
+    align-items: center;
+    gap: clamp(6px, 2vw, 12px);
+    padding: 6px 9px;
+    margin-bottom: 6px;
+    border: 1px solid var(--network-settings-edge);
+    border-radius: 16px;
+    background: var(--network-settings-surface);
+}
+.network-settings-logo {
+    flex: none;
+    object-fit: contain;
     padding: 3px;
-    border: 1px solid currentColor;
-    border-radius: 20px;
-    color: #555;
-    background: #e5e7eb;
+    box-sizing: border-box;
+    border-radius: 9px;
+    background: rgb(255 255 255 / 94%);
+}
+.network-settings-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.network-settings-identity strong { font-size: 16px; }
+.network-settings-identity small {
+    display: block;
+    margin-top: 3px;
+    color: var(--network-settings-muted);
+    font-size: 13px;
+    line-height: 1.15;
+}
+.network-setting-row button { flex: none; padding-inline: 8px; font-size: 14px; }
+
+.network-settings-switch {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 46px;
+    height: 44px;
+}
+.network-settings-switch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
     cursor: pointer;
 }
-.network-settings input[role="switch"]::before {
-    content: "";
+.network-settings-switch-track {
+    box-sizing: border-box;
+    width: 42px;
+    height: 24px;
+    padding: 3px;
+    border: 1px solid rgb(255 255 255 / 25%);
+    border-radius: 20px;
+    background: rgb(255 255 255 / 15%);
+    transition: background-color 0.2s ease;
+    pointer-events: none;
+}
+.network-settings-switch-track::before {
+    display: block;
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: currentColor;
+    background: #fff;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
+    content: "";
+    transition: transform 0.25s cubic-bezier(0.25, 1.5, 0.5, 1);
 }
-.network-settings input[role="switch"]:checked { background: #006699; color: white; justify-content: end; }
-.network-settings input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
-.network-settings input[type="search"], #network-directory input[type="search"] {
+.network-settings-switch input:checked + .network-settings-switch-track {
+    background: var(--ns-accent);
+    background: color-mix(in srgb, var(--ns-accent) 72%, white);
+}
+.network-settings-switch input:checked + .network-settings-switch-track::before { transform: translateX(18px); }
+.network-settings-switch input:disabled { cursor: default; }
+.network-settings-switch input:disabled + .network-settings-switch-track { opacity: 0.5; }
+.network-settings :is(button, input[type="search"]):focus-visible,
+.network-settings-switch input:focus-visible + .network-settings-switch-track {
+    outline: 2px solid var(--network-settings-highlight);
+    outline-offset: 2px;
+}
+.network-settings-empty { margin: 20px 4px 6px; color: var(--network-settings-muted); }
+.network-settings [hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+    .network-settings,
+    .network-settings::backdrop,
+    .network-settings.is-closing,
+    .network-settings-button,
+    .network-settings-switch-track,
+    .network-settings-switch-track::before { transition: none; }
+}
+
+#network-directory input[type="search"] {
     box-sizing: border-box;
     width: 100%;
     padding: 10px 12px;
@@ -3938,15 +4110,8 @@ button.bs-departure-pill:focus-visible {
 .menu-network-heading { color: white; font-size: 1.12rem; margin: 10px 15px 6px; }
 .menu-network-status { color: white; margin: 8px 15px; }
 .vehicle-network-name { opacity: 0.78; font-size: 0.82em; }
-.network-settings[open] {
-    display: flex;
-    opacity: 1;
-    transform: none;
-    filter: none;
-    background: #fff;
-}
 @media (prefers-color-scheme: dark) {
-    .network-settings[open], #network-directory, #network-directory-back {
+    #network-directory, #network-directory-back {
         background: #1a1a24;
         color: #f1f1f5;
     }

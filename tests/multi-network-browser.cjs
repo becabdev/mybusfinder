@@ -301,14 +301,26 @@ async function run() {
             stopId: ${key('palmbus', 'B')}, destinationId: 'C', directionId: '0' })`);
         await expect("new URL(document.getElementById('webview-frame').src).searchParams.get('network') === 'palmbus'");
         await evaluate("closeUpdatePopup(); map.setView([43.55, 7.02], 14); openNetworkSwitcher(); void 0");
-        await expect("document.querySelector('dialog.network-settings')?.open");
-        await evaluate("document.querySelector('[data-network=lignesdazur][role=switch]').click()");
+        await expect("document.querySelector('dialog.network-settings.is-visible')?.open");
+        await evaluate(`(() => {
+            const search = document.querySelector('.network-settings input[type="search"]');
+            search.value = 'Lignes';
+            search.dispatchEvent(new Event('input'));
+            window.testNetworkToggle = document.querySelector('[data-network=lignesdazur][role=switch]');
+        })()`);
+        assert(await evaluate("document.querySelectorAll('.network-setting-row:not([hidden])').length === 1"));
+        await evaluate("testNetworkToggle.focus(); testNetworkToggle.click()");
         await expect(`!visibleNetworkIds.has('lignesdazur') && !markerPool.has(${key('lignesdazur', 'V0')})`);
+        assert(await evaluate('document.activeElement === testNetworkToggle && !testNetworkToggle.checked'));
         failNice = true;
         await evaluate("document.querySelector('[data-network=lignesdazur][role=switch]').click(); closeNetworkSwitcher()");
         await expect(`networkManager.entries.get('lignesdazur').errors.has('positions') &&
             markerPool.has(${key('palmbus', 'V0')})`);
         assert(await evaluate('map === initialMap'));
+        await expect("networkManager.entries.get('lignesdazur').core && document.getElementById('map-network-status').hidden");
+        await evaluate("document.getElementById('bs-network-lines').click()");
+        await expect("document.querySelector('.menu-network-status')?.textContent.includes(networkText('networkUnavailable'))");
+        await evaluate('closeMenu()');
         failNice = false;
         await evaluate('networkManager.refresh()');
         await expect(`markerPool.has(${key('lignesdazur', 'V0')})`);
@@ -337,9 +349,19 @@ async function run() {
 
         const mobile = await tab('', true);
         await mobile.expect('markerPool.active.size === ' + fleetSize * 2);
+        await mobile.evaluate("changeColorBkg('barbie')");
         await mobile.evaluate('openNetworkSwitcher()');
-        await mobile.expect("document.querySelector('.network-settings')?.getBoundingClientRect().width < 390");
+        await mobile.expect("document.querySelector('.network-settings.is-visible')?.getBoundingClientRect().width < 390");
+        assert(await mobile.evaluate(`(() => {
+            const dialog = document.querySelector('.network-settings');
+            return getComputedStyle(dialog).getPropertyValue('--ns-accent').trim() === '#860b4f' &&
+                getComputedStyle(dialog).backdropFilter.includes('blur') &&
+                getComputedStyle(dialog, '::backdrop').backdropFilter.includes('blur');
+        })()`));
         console.log('mobile layout', await mobile.evaluate(`({ width: innerWidth, dialogWidth: Math.round(document.querySelector('.network-settings').getBoundingClientRect().width) })`));
+        await mobile.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await mobile.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await mobile.expect("!document.querySelector('.network-settings')");
         assert.equal(mobile.exceptions.length, 0, JSON.stringify(mobile.exceptions));
         await mobile.close();
 

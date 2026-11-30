@@ -1461,6 +1461,7 @@ async function changeColorBkg(selectedTheme = null) {
 
     document.documentElement.style.backgroundColor = colorWithAlpha;
     window.colorbkg = baseColor;
+    _applyAccentToModal(document.getElementById('network-switcher-overlay'), baseColor);
 }
 
 
@@ -11503,9 +11504,12 @@ function contextMessage(view = 'map') {
         if (networkManager.context.discovering) return networkText('networkLoading');
         return networkText(area.length ? 'networksDisabled' : 'noNetworkHere');
     }
-    const failed = networks.filter(entry => entry.errors.size);
-    if (failed.length) return networkText('networkUnavailable') + ' · ' + failed.map(entry => entry.name).join(', ');
-    if (networks.some(entry => !entry.core || (view === 'vehicles' && entry.source?.available('vehpos') && !entry.positions))) {
+    if (view !== 'map') {
+        const failed = networks.filter(entry => entry.errors.size);
+        if (failed.length) return networkText('networkUnavailable') + ' · ' + failed.map(entry => entry.name).join(', ');
+    }
+    if (networks.some(entry => (!entry.core && !entry.errors.has('core')) ||
+        (view === 'vehicles' && entry.source?.available('vehpos') && !entry.positions))) {
         return networkText('networkLoading');
     }
     if (view === 'vehicles' && ![...markerPool.active.values()].some(marker => visibleNetworkIds.has(marker._network))) {
@@ -11563,7 +11567,7 @@ function updateNetworkDirectory() {
     const alerts = directoryUrl.pathname.endsWith('/alerts.html');
     const entries = (networkManager?.context.networks || []).filter(entry => !alerts || entry.alerts);
     const host = document.getElementById('network-directory');
-    const message = contextMessage();
+    const message = contextMessage('directory');
     const summaries = new Map();
     if (alerts) for (const entry of entries) summaries.set(entry.id,
         Transit.activeServiceAlerts(entry.serviceAlerts, Date.now() / 1000).map(([id, alert]) =>
@@ -11664,9 +11668,13 @@ function updateNetworkDirectory() {
     if (focus) search.focus({ preventScroll: true });
 }
 
-function closeNetworkSwitcher() {
+async function closeNetworkSwitcher() {
     const dialog = document.getElementById('network-switcher-overlay');
-    dialog?.close();
+    if (!dialog?.open || dialog.classList.contains('is-closing')) return;
+    dialog.classList.replace('is-visible', 'is-closing');
+    const transition = dialog.getAnimations?.().find(animation => animation.transitionProperty === 'transform');
+    await transition?.finished.catch(() => {});
+    if (dialog.open) dialog.close();
 }
 
 const changingPlugins = new Set();
@@ -11697,97 +11705,165 @@ function openNetworkSwitcher() {
     dialog.id = 'network-switcher-overlay';
     dialog.className = 'ns-modal network-settings';
     _applyAccentToModal(dialog, window.colorbkg);
+    dialog.setAttribute('aria-labelledby', 'network-settings-title');
+
     const header = document.createElement('header');
-    header.className = 'ns-header';
+    header.className = 'network-settings-header';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'network-settings-title-row';
     const heading = document.createElement('h2');
     heading.id = 'network-settings-title';
     heading.textContent = networkText('myNetworks');
-    header.append(heading);
-    dialog.setAttribute('aria-labelledby', 'network-settings-title');
-    const search = document.createElement('input');
-    search.type = 'search';
-    search.placeholder = 'Rechercher un réseau ou une zone';
-    search.setAttribute('aria-label', search.placeholder);
-    const body = document.createElement('div');
-    body.className = 'ns-body';
-    const actions = document.createElement('div');
-    actions.className = 'network-settings-actions';
     const button = (label, action) => {
         const element = document.createElement('button');
         element.type = 'button';
-        element.className = 'ns-item';
+        element.className = 'network-settings-button ripple-container';
         element.textContent = label;
         element.onclick = action;
         return element;
     };
+    const close = button('✕', closeNetworkSwitcher);
+    close.classList.add('network-settings-close');
+    close.setAttribute('aria-label', 'Fermer');
+    titleRow.append(heading, close);
+
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'Rechercher un réseau ou une zone';
+    search.setAttribute('aria-label', search.placeholder);
+
+    const actions = document.createElement('div');
+    actions.className = 'network-settings-actions';
     actions.append(button('Tout activer', () => setNetworkActivation([...networkManager.entries.values()], true)),
         button('Tout désactiver', () => setNetworkActivation([...networkManager.entries.values()], false)));
-    const close = button('Fermer', closeNetworkSwitcher);
-    const studio = button('Gérer les réseaux personnalisés', () => { closeNetworkSwitcher(); NetworkStudio.open(); });
-    header.append(search, actions);
-    dialog.append(header, body, studio, close);
-    let previous;
+    header.append(titleRow, search, actions);
+
+    const body = document.createElement('div');
+    body.className = 'network-settings-body';
+    const empty = document.createElement('p');
+    empty.className = 'network-settings-empty';
+    empty.setAttribute('role', 'status');
+    empty.textContent = 'Aucun réseau trouvé.';
+
+    const footer = document.createElement('footer');
+    footer.className = 'network-settings-footer';
+    footer.append(button('Gérer les réseaux personnalisés', async () => {
+        await closeNetworkSwitcher();
+        NetworkStudio.open();
+    }));
+    dialog.append(header, body, footer);
+
+    function createRow(entry) {
+        const row = document.createElement('div');
+        row.className = 'network-setting-row';
+        const logo = entry.plugin ? NetworkStudio.badge(entry.plugin) : document.createElement('img');
+        if (entry.logo) {
+            logo.className = 'network-settings-logo';
+            logo.alt = '';
+            logo.width = logo.height = 34;
+            logo.loading = 'lazy';
+            logo.src = entry.logo;
+            logo.onerror = () => { logo.hidden = true; };
+        }
+        if (entry.logo || entry.plugin) row.append(logo);
+
+        const identity = document.createElement('div');
+        identity.className = 'network-settings-identity';
+        const name = document.createElement('strong');
+        name.textContent = entry.name;
+        identity.append(name);
+        if (entry.region) {
+            const region = document.createElement('small');
+            region.textContent = entry.region;
+            identity.append(region);
+        }
+
+        const center = button('Centrer', () => selectNetwork(entry.id));
+        center.setAttribute('aria-label', 'Centrer sur ' + entry.name);
+
+        const switchControl = document.createElement('label');
+        switchControl.className = 'network-settings-switch';
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.setAttribute('role', 'switch');
+        toggle.setAttribute('aria-label', 'Afficher ' + entry.name);
+        toggle.dataset.network = entry.id;
+        toggle.onchange = () => {
+            const current = networkManager.entries.get(entry.id);
+            if (current) void setNetworkActivation([current], toggle.checked);
+        };
+        const track = document.createElement('span');
+        track.className = 'network-settings-switch-track';
+        track.setAttribute('aria-hidden', 'true');
+        switchControl.append(toggle, track);
+        row.append(identity, center, switchControl);
+        return { row, center, toggle, text: normalizedSearch(entry.name + ' ' + (entry.region || '')) };
+    }
+
+    let catalogue;
+    let sections = [];
     networkSettingsView = () => {
         const entries = [...networkManager.entries.values()];
-        const signature = JSON.stringify([search.value, window.PluginAccount.state.status,
-            entries.map(entry => [entry.id, entry.name, networkManager.enabled(entry), changingPlugins.has(entry.id)])]);
-        if (signature === previous) return;
-        previous = signature;
-        const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
-        body.replaceChildren();
-        const query = normalizedSearch(search.value);
-        let count = 0;
-        for (const custom of [false, true]) {
-            const matches = entries.filter(entry => !!entry.plugin === custom &&
-                normalizedSearch(entry.name + ' ' + entry.region).includes(query));
-            if (!matches.length) continue;
-            count += matches.length;
-            const title = document.createElement('h3');
-            title.className = 'ns-group-label';
-            title.textContent = custom ? 'Réseaux personnalisés' : 'Réseaux officiels';
-            body.append(title);
-            for (const entry of matches) {
-                const row = document.createElement('div');
-                row.className = 'ns-item network-setting-row';
-                const logo = entry.plugin ? NetworkStudio.badge(entry.plugin) : document.createElement('img');
-                if (entry.logo) {
-                    logo.alt = '';
-                    logo.width = logo.height = 30;
-                    logo.loading = 'lazy';
-                    logo.src = entry.logo;
-                    logo.onerror = () => { logo.hidden = true; };
-                }
-                const identity = document.createElement('div');
-                identity.className = 'ns-item-text';
-                const name = document.createElement('strong');
-                name.textContent = entry.name;
-                const region = document.createElement('small');
-                region.className = 'ns-item-region';
-                region.textContent = entry.region;
-                identity.append(name, region);
-                const toggle = document.createElement('input');
-                toggle.type = 'checkbox';
-                toggle.setAttribute('role', 'switch');
-                toggle.setAttribute('aria-label', 'Afficher ' + entry.name);
-                toggle.dataset.network = entry.id;
-                toggle.checked = networkManager.enabled(entry);
-                toggle.disabled = !!entry.record && (changingPlugins.has(entry.id) || window.PluginAccount.state.status !== 'synced');
-                toggle.onchange = () => void setNetworkActivation([entry], toggle.checked);
-                const center = button('Centrer', () => selectNetwork(entry.id));
-                center.disabled = !toggle.checked;
-                row.append(logo, identity, center, toggle);
-                body.append(row);
-                if (focused === entry.id) toggle.focus({ preventScroll: true });
+        const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin }) =>
+            [id, name, region, logo, plugin?.network.logo, plugin?.network.shortName,
+                plugin?.network.defaultColor, plugin?.network.defaultTextColor]));
+        if (signature !== catalogue) {
+            const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
+            catalogue = signature;
+            sections = [];
+            body.replaceChildren();
+            for (const custom of [false, true]) {
+                const group = entries.filter(entry => !!entry.plugin === custom);
+                if (!group.length) continue;
+                const section = document.createElement('section');
+                const title = document.createElement('h3');
+                title.textContent = custom ? 'Réseaux personnalisés' : 'Réseaux officiels';
+                section.append(title);
+                const rows = group.map(entry => createRow(entry));
+                for (const { row } of rows) section.append(row);
+                body.append(section);
+                sections.push({ section, rows });
             }
+            body.append(empty);
+            if (focused) body.querySelector(`[data-network="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
-        if (!count) body.textContent = 'Aucun réseau trouvé.';
+
+        const query = normalizedSearch(search.value);
+        const canManagePlugins = window.PluginAccount.state.status === 'synced';
+        let hasMatch = false;
+        for (const { section, rows } of sections) {
+            let groupMatches = false;
+            for (const { row, center, toggle, text } of rows) {
+                const entry = networkManager.entries.get(toggle.dataset.network);
+                const match = text.includes(query);
+                row.hidden = !match;
+                toggle.checked = networkManager.enabled(entry);
+                toggle.disabled = !!entry.record && (!canManagePlugins || changingPlugins.has(entry.id));
+                center.disabled = !toggle.checked;
+                groupMatches ||= match;
+            }
+            section.hidden = !groupMatches;
+            hasMatch ||= groupMatches;
+        }
+        empty.hidden = hasMatch;
     };
     search.oninput = networkSettingsView;
     dialog.addEventListener('close', () => { networkSettingsView = null; dialog.remove(); }, { once: true });
-    dialog.addEventListener('click', event => { if (event.target === dialog) closeNetworkSwitcher(); });
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        void closeNetworkSwitcher();
+    });
+    let pressedBackdrop = false;
+    dialog.addEventListener('pointerdown', event => { pressedBackdrop = event.target === dialog; });
+    dialog.addEventListener('click', event => {
+        if (pressedBackdrop && event.target === dialog) void closeNetworkSwitcher();
+    });
     document.body.append(dialog);
     networkSettingsView();
     dialog.showModal();
+    // Establish the initial styles after the dialog enters the top layer.
+    dialog.getBoundingClientRect();
+    dialog.classList.add('is-visible');
 }
 
 window.openNetworkSwitcher  = openNetworkSwitcher;
