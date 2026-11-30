@@ -92,10 +92,10 @@
             const old = live.get(feed.url);
             if (old && (old.pending || (reuse && Date.now() - old.at < 15000))) return old.promise;
             const entry = { pending: true, at: Date.now() };
-            entry.promise = publicFetch(feed.url, { signal, limit: 2 * 1024 * 1024, timeout: 10000 })
-                .then(async ({ bytes, status }) => ({
+            entry.promise = publicFetch(feed.url, { signal, limit: 2 * 1024 * 1024, timeout: 10000, withTiming: true })
+                .then(async ({ bytes, status, headers, receivedAt, requestDuration }) => ({
                     status, message: normalizeMessage(await Transit.decode(bytes), plugin.options),
-                    timing: { receivedAt: Date.now() / 1000 }
+                    timing: Transit.responseTiming(headers, requestDuration, receivedAt)
                 })).catch(error => {
                     if (live.get(feed.url) === entry) live.delete(feed.url);
                     throw error;

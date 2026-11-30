@@ -1,5 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { createContext, runInContext } = require('node:vm');
 const Transit = require('../app/transit.js');
 
 const zone = 'Europe/Paris';
@@ -280,6 +283,61 @@ test('les positions utilisent la mesure par véhicule et les omissions du flux c
     assert.ok(!next.vehicles.has('v2'));
     assert.equal(Transit.acceptVehiclePositions(next, snapshot(now + 2), now + 2).vehicles.size, 0);
     assert.throws(() => Transit.acceptVehiclePositions(next, { header: { incrementality: 1 }, entity: [] }, now), /différentiel/);
+});
+
+test('un en-tête répété laisse passer les nouvelles mesures GPS sans appliquer les omissions', () => {
+    const vehicle = (id, timestamp) => ({ id, vehicle: { timestamp, position: { latitude: 43, longitude: 2 } } });
+    const packet = (...entity) => ({ header: { timestamp: now }, entity });
+    const first = Transit.acceptVehiclePositions(null, packet(vehicle('v1', now - 5), vehicle('v2', now)), now);
+    const second = Transit.acceptVehiclePositions(first, packet(vehicle('v1', now - 1)), now + 2);
+    assert.equal(second.vehicles.get('feed-entity:v1').measuredAt, now - 1);
+    assert.equal(second.vehicles.get('feed-entity:v2'), first.vehicles.get('feed-entity:v2'));
+    assert.equal(Transit.acceptVehiclePositions(second, packet(vehicle('v1', now - 2)), now + 3), second);
+});
+
+test('les flux officiels et combinés conservent la réception et les en-têtes sans requête supplémentaire', async t => {
+    const source = file => readFileSync(join(__dirname, '../app', file), 'utf8');
+    const { parse } = require('../src/defer/protobuf.js');
+    const root = parse(source('gtfs-realtime.proto')).root;
+    const type = root.lookupType('transit_realtime.FeedMessage');
+    const now = Math.floor(Date.now() / 1000);
+    const bytes = type.encode(type.fromObject({ header: { gtfsRealtimeVersion: '2.0', timestamp: now - 5 }, entity: [
+        { id: 'vehicle', vehicle: { timestamp: now - 8, position: { latitude: 43, longitude: 2, speed: 8, bearing: 90 } } },
+        { id: 'trip', tripUpdate: { trip: { tripId: 'Operator:run' } } }
+    ] })).finish();
+    const requests = [];
+    const fetcher = async url => {
+        requests.push(url);
+        return new Response(bytes, { headers: { Age: '3', 'X-GTFS-Fetched-At': String(now - 4) } });
+    };
+    t.mock.method(globalThis, 'fetch', fetcher);
+    const runtime = createContext({ AbortController, DOMException, URLSearchParams, Uint8Array, performance, setTimeout, clearTimeout,
+        fetch: fetcher, NetworkPlugins: require('../app/network-plugins.js'), PluginGTFS: require('../app/network-plugin-gtfs.js'),
+        protobuf: { load: async () => root } });
+    runInContext(source('transit.js'), runtime);
+    runInContext(source('network-plugin-source.js'), runtime);
+
+    const official = runtime.Transit.createSource('tango');
+    const plugin = runtime.Transit.createSource('custom', {
+        feeds: { gtfsRealtime: { combined: { enabled: true, url: 'https://example.org/live.pb', refreshInterval: 30,
+            entities: ['vehiclePositions', 'tripUpdates'] } } },
+        options: { tripIdPrefix: 'Operator:' }
+    });
+    const [fromOfficial, fromPlugin, fromUpdate] = await Promise.all([
+        official.realtime('vehpos', true), plugin.realtime('vehpos', true), plugin.realtime('tripupdate', true)
+    ]);
+    assert.equal(requests.length, 2);
+    assert.equal(fromPlugin.message.entity.length, 1);
+    assert.equal(fromUpdate.message.entity[0].tripUpdate.trip.tripId, 'run');
+    assert.equal(fromPlugin.timing, fromUpdate.timing);
+    for (const { message, timing } of [fromOfficial, fromPlugin]) {
+        const snapshot = runtime.Transit.acceptVehiclePositions(null, message, timing.receivedAt, timing);
+        const record = snapshot.vehicles.get('feed-entity:vehicle');
+        assert.equal(record.measuredAt, now - 8);
+        assert.equal(record.proxyFetchedAt, now - 4);
+        assert.equal(record.cacheAge, 3);
+        assert.ok(record.receivedAt >= now && record.requestDuration >= 0);
+    }
 });
 
 test('une mise à jour du mauvais véhicule ou du jour suivant ne touche pas la course affichée', () => {

@@ -8,7 +8,7 @@ const radians = Math.PI / 180;
 
 // A file contains { vehicles: [{ id, instance, shape, rawStops, stopCoordinates, stops, samples }] }.
 // Shape rows are [latitude, longitude, optional distance]; samples are accepted position records
-// with a measuredAt in Unix seconds, optional receivedAt, and optional labels in tags.
+// with a measuredAt in Unix seconds, optional receivedAt, tags, and ground-truth routeProgress in metres.
 function project(origin, metres, bearing) {
     const angular = metres / radius;
     const lat = origin.latitude * radians;
@@ -59,7 +59,11 @@ function replay(vehicles, latency) {
     const delivered = refs.map(ref => ({ ...ref, available: Math.max(ref.time + latency, ref.sample.receivedAt ?? ref.time) }))
         .sort((a, b) => a.available - b.available);
     const last = new Map();
-    const errors = { all: [[], [], []], visible: [[], [], []] };
+    const models = ['gps', 'constantSpeed', 'engine', 'displayed'];
+    const errorSeries = () => models.map(() => []);
+    const errors = { all: errorSeries(), visible: errorSeries() };
+    const displayedById = new Map();
+    const displayedSteps = [], backwardSteps = [], alongErrors = [], apparentDelay = [];
     let index = 0, corrections = 0, compared = 0, reliable = 0, terminalOverruns = 0;
     let nextSecond = Math.ceil(delivered[0]?.available ?? Infinity);
     let reliableSeconds = 0, eligibleVehicleSeconds = 0;
@@ -73,6 +77,7 @@ function replay(vehicles, latency) {
             last.set(v.id, { record, previous });
             const state = engine.update(v.id, { record, shape: v.shape, route: v.route,
                 instance: v.instance, stops: incoming.stops || v.stops, updateTimestamp: incoming.updateTimestamp }, available);
+            if (!previous) engine.initialPosition(v.id, available);
             if (state.error !== null) {
                 compared++;
                 if (state.error > 65) corrections++;
@@ -85,29 +90,46 @@ function replay(vehicles, latency) {
             for (const [id, { record }] of last) {
                 if (nextSecond - record.measuredAt > 90) continue;
                 eligibleVehicleSeconds++;
-                if (isReliable(engine.at(id, nextSecond))) reliableSeconds++;
+                const pose = engine.at(id, nextSecond);
+                if (isReliable(pose)) reliableSeconds++;
+                const previous = displayedById.get(id);
+                if (previous?.time === nextSecond - 1) {
+                    displayedSteps.push(Prediction.distance(previous.pose, pose));
+                    const step = pose.progress - previous.pose.progress;
+                    if (step < -0.5) backwardSteps.push(-step);
+                }
+                displayedById.set(id, { time: nextSecond, pose });
             }
             nextSecond++;
         }
         acceptThrough(time);
         const prior = last.get(vehicle.id);
         if (!prior) continue;
-        const estimate = engine.at(vehicle.id, time);
+        const estimate = engine.referenceAt(vehicle.id, time);
+        const displayed = engine.at(vehicle.id, time);
         const linear = plainExtrapolation(prior.record, prior.previous, time);
-        const distances = [prior.record, linear, estimate].map(position => Prediction.distance(position, sample));
+        const distances = [prior.record, linear, estimate, displayed].map(position => Prediction.distance(position, sample));
         distances.forEach((error, i) => errors.all[i].push(error));
         if (time - prior.record.measuredAt <= 90) distances.forEach((error, i) => errors.visible[i].push(error));
         for (const tag of sample.tags || []) {
-            errors[tag] ||= [[], [], []];
+            errors[tag] ||= errorSeries();
             distances.forEach((error, i) => errors[tag][i].push(error));
         }
         if (isReliable(estimate)) reliable++;
-        if (vehicle.route && estimate.progress > vehicle.route.terminal + 1) terminalOverruns++;
+        if (vehicle.route && displayed.progress > vehicle.route.terminal + 1) terminalOverruns++;
+        if (Number.isFinite(sample.routeProgress) && Number.isFinite(displayed.progress)) {
+            const delta = displayed.progress - sample.routeProgress;
+            alongErrors.push(delta);
+            const speed = sample.vehicle?.position?.speed;
+            if (speed >= 2) apparentDelay.push(-delta / speed);
+        }
     }
     return { latency, reliability: reliable / (errors.all[0].length || 1), corrections, compared, terminalOverruns,
+        displayedStepsMetres: stats(displayedSteps), backwardStepsMetres: stats(backwardSteps),
+        alongErrorMetres: stats(alongErrors), apparentDelaySeconds: stats(apparentDelay),
         coverage: { reliableSeconds, eligibleVehicleSeconds, rate: reliableSeconds / (eligibleVehicleSeconds || 1) },
         errors: Object.fromEntries(Object.keys(errors).map(tag => [tag, Object.fromEntries(
-            ['gps', 'constantSpeed', 'engine'].map((model, i) => [model, stats(errors[tag][i])]))])) };
+            models.map((model, i) => [model, stats(errors[tag][i])]))])) };
 }
 
 function synthetic() {
@@ -138,7 +160,7 @@ function synthetic() {
                 if (Math.min(Math.abs(s - 460), Math.abs(s - 940)) < 85) tags.push('turn');
                 if (rawStops.some(stop => Math.abs(stop.s - s) < 40)) tags.push('nearStop');
                 const atStop = s === rawStops[next - 1]?.s && speed === 0;
-                samples.push({ ...point, measuredAt, tags, feedTimestamp: measuredAt + 2,
+                samples.push({ ...point, measuredAt, tags, routeProgress: s, feedTimestamp: measuredAt + 2,
                     vehicle: { currentStatus: atStop ? 1 : 2,
                         currentStopSequence: Math.min(atStop ? next : next + 1, 3), position: { speed, bearing: s < 460 || s >= 940 ? 90 : 0 } } });
             }

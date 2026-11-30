@@ -172,12 +172,13 @@
         return bytes;
     }
 
-    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store' }) {
+    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store', withTiming = false }) {
         const controller = new AbortController();
         const abort = () => controller.abort();
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const timer = setTimeout(abort, timeout);
+        const start = withTiming ? performance.now() : null;
         try {
             const response = await fetch(publicURL(url, 'Source'), {
                 mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
@@ -189,7 +190,13 @@
                 throw new Error('Réponse trop volumineuse');
             }
             const bytes = await readBytes(response.body, limit);
-            return { bytes, status: response.status, contentType: response.headers.get('content-type') || '' };
+            const result = { bytes, status: response.status, contentType: response.headers.get('content-type') || '' };
+            if (withTiming) {
+                result.headers = response.headers;
+                result.receivedAt = Date.now() / 1000;
+                result.requestDuration = (performance.now() - start) / 1000;
+            }
+            return result;
         } catch (error) {
             if (controller.signal.aborted && !signal?.aborted) throw new Error('Délai de réponse dépassé');
             if (error instanceof TypeError) throw new Error('Source inaccessible (CORS, redirection ou connexion)');

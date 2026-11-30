@@ -208,6 +208,7 @@
             throw new Error('Le flux ne contient pas de positions');
         }
         const time = timestamp(message.header.timestamp);
+        const receivedAt = timing?.receivedAt ?? now;
         let latest = time;
         const vehicles = new Map();
         const vehicleIds = new Set(message.entity.map(entity => entity.vehicle?.vehicle?.id).filter(Boolean));
@@ -231,11 +232,21 @@
             const old = vehicles.get(id);
             if (!old || old.timestamp <= positionTime) vehicles.set(id, {
                 identity, vehicle, latitude, longitude, timestamp: positionTime, measuredAt: measured,
-                feedTimestamp: time, receivedAt: timing?.receivedAt ?? now, proxyFetchedAt: timing?.proxyFetchedAt,
-                cacheAge: timing?.cacheAge
+                feedTimestamp: time, receivedAt, proxyFetchedAt: timing?.proxyFetchedAt,
+                cacheAge: timing?.cacheAge, requestDuration: timing?.requestDuration
             });
         }
-        if (!validateSnapshot(latest, previous?.order, now)) return previous;
+        if (!validateSnapshot(latest, previous?.order, now)) {
+            // Some publishers reuse the header timestamp while individual GPS observations advance.
+            let advanced;
+            for (const [id, position] of vehicles) {
+                const old = previous.vehicles.get(id);
+                if (!old || old.identity !== position.identity || !(position.measuredAt > old.timestamp)) continue;
+                advanced ??= new Map(previous.vehicles);
+                advanced.set(id, position);
+            }
+            return advanced ? { order: latest, vehicles: advanced } : previous;
+        }
         for (const [id, position] of vehicles) {
             const old = previous?.vehicles.get(id);
             if (old?.identity === position.identity && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
@@ -661,6 +672,12 @@
         return [...unique.values()].sort((a, b) => a.time - b.time);
     }
 
+    function responseTiming(headers, requestDuration, receivedAt = Date.now() / 1000) {
+        const cacheAge = finiteNumber(headers?.get('Age'));
+        return { receivedAt, requestDuration, cacheAge: cacheAge >= 0 ? cacheAge : null,
+            proxyFetchedAt: timestamp(headers?.get('X-GTFS-Fetched-At')) };
+    }
+
     async function request(url, options = {}, timeout = 15000) {
         const { signal, binary, text, withTiming, ...fetchOptions } = options;
         const controller = new AbortController();
@@ -668,15 +685,14 @@
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const timer = setTimeout(() => controller.abort(), timeout);
+        const start = withTiming ? performance.now() : null;
         try {
             const response = await fetch(url, { cache: 'no-store', ...fetchOptions, signal: controller.signal });
             if (!response.ok) throw new Error('HTTP ' + response.status);
             if (binary) {
                 const buffer = await response.arrayBuffer();
                 if (!withTiming) return buffer;
-                return { buffer, timing: { receivedAt: Date.now() / 1000,
-                    proxyFetchedAt: timestamp(response.headers.get('X-GTFS-Fetched-At')),
-                    cacheAge: finiteNumber(response.headers.get('Age')) } };
+                return { buffer, timing: responseTiming(response.headers, (performance.now() - start) / 1000) };
             }
             return {
                 data: text ? await response.text() : await response.json(), revision: response.headers.get('X-GTFS-Revision')
@@ -853,7 +869,7 @@
 
     const Transit = {
         REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
-        isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode,
+        isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
         vehicleJourney, vehicleUpcomingStops, request, direction, minutesUntil, lastPassengerStop,
         acceptTripUpdates, acceptVehiclePositions, validateSnapshot, createPoll
     };
