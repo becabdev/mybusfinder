@@ -640,7 +640,7 @@
             if ([before, after].some(value => value && typeof value === 'object' && !Array.isArray(value))) {
                 changes.push(...differences(before, after, label + '.'));
             } else {
-                changes.push(label + ' · ' + (before ?? '—') + ' → ' + (after ?? '—'));
+                changes.push(label + ' · ' + (before ?? '-') + ' → ' + (after ?? '-'));
             }
         }
         return changes;
