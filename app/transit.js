@@ -1,0 +1,862 @@
+(function (scope) {
+    'use strict';
+
+    const DAY = 86400;
+    const REALTIME_MAX_AGE = 90;
+    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const formatters = new Map();
+    const serviceStarts = new Map();
+
+    function timeSeconds(value) {
+        const match = /^(\d{1,3}):([0-5]\d):([0-5]\d)$/.exec(value || '');
+        return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null;
+    }
+
+    function finiteNumber(value) {
+        if (value == null || value === '' || typeof value === 'boolean') return null;
+        const number = Number(value);
+        return Number.isFinite(number) ? number : null;
+    }
+
+    function timestamp(value) {
+        const number = finiteNumber(value);
+        return Number.isSafeInteger(number) && number > 0 && number <= 8640000000000 ? number : null;
+    }
+
+    function timezone(value, network) {
+        if (value) {
+            try {
+                new Intl.DateTimeFormat('en', { timeZone: value });
+                return value;
+            } catch (error) {
+                console.warn('Fuseau GTFS invalide', value, error);
+            }
+        }
+        return network === 'mta-ny' ? 'America/New_York' : 'Europe/Paris';
+    }
+
+    function formatter(zone, type) {
+        const key = zone + ':' + type;
+        if (!formatters.has(key)) {
+            const date = { year: 'numeric', month: '2-digit', day: '2-digit' };
+            const time = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
+            const fields = type === 'date' ? date : type === 'time' ? time : { ...date, ...time };
+            formatters.set(key, new Intl.DateTimeFormat('en-GB', { timeZone: zone, ...fields }));
+        }
+        return formatters.get(key);
+    }
+
+    function dateParts(time, zone, type) {
+        return Object.fromEntries(formatter(zone, type).formatToParts(time * 1000).map(part => [part.type, part.value]));
+    }
+
+    function dateKey(time, zone) {
+        const { year, month, day } = dateParts(time, zone, 'date');
+        return year + month + day;
+    }
+
+    function utcDate(date) {
+        if (!/^\d{8}$/.test(date || '')) return NaN;
+        const time = Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8));
+        return new Date(time).toISOString().slice(0, 10).replace(/-/g, '') === date ? time : NaN;
+    }
+
+    function shiftDate(date, offset) {
+        return new Date(utcDate(date) + offset * DAY * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+    }
+
+    function serviceStart(date, zone) {
+        const key = zone + ':' + date;
+        if (serviceStarts.has(key)) return serviceStarts.get(key);
+        const utcNoon = utcDate(date) / 1000 + DAY / 2;
+        if (!Number.isFinite(utcNoon)) return NaN;
+        let noon = utcNoon;
+        for (let i = 0; i < 3; i++) {
+            const { year, month, day, hour, minute, second } = dateParts(noon, zone, 'both');
+            const local = Date.UTC(+year, +month - 1, +day, +hour % 24, +minute, +second) / 1000;
+            if (local === utcNoon) break;
+            noon += utcNoon - local;
+        }
+        const start = noon - DAY / 2;
+        if (serviceStarts.size >= 128) serviceStarts.delete(serviceStarts.keys().next().value);
+        serviceStarts.set(key, start);
+        return start;
+    }
+
+    function formatTime(time, zone, separator = ':') {
+        const { hour, minute } = dateParts(time, zone, 'time');
+        return String(+hour % 24).padStart(2, '0') + separator + minute;
+    }
+
+    function activeServices(core, date) {
+        const ids = new Set();
+        const day = days[new Date(utcDate(date)).getUTCDay()];
+        for (const [id, calendar] of Object.entries(core.calendar || {})) {
+            if (calendar.start_date <= date && date <= calendar.end_date && String(calendar[day]) === '1') ids.add(id);
+        }
+        const exceptions = core.calendarDates?.[date];
+        for (const id of exceptions?.added || []) ids.add(String(id));
+        for (const id of exceptions?.removed || []) ids.delete(String(id));
+        return ids;
+    }
+
+    const tripRelationships = {
+        0: 'SCHEDULED', 1: 'ADDED', 2: 'UNSCHEDULED', 3: 'CANCELED',
+        5: 'REPLACEMENT', 6: 'DUPLICATED', 7: 'DELETED', 8: 'NEW'
+    };
+    const stopRelationships = { 0: 'SCHEDULED', 1: 'SKIPPED', 2: 'NO_DATA', 3: 'UNSCHEDULED' };
+    const relationship = (value, values) => value == null ? 'SCHEDULED' : values[value] || String(value).toUpperCase();
+    const removed = update => ['CANCELED', 'DELETED', 'REPLACEMENT'].includes(update?.relationship);
+    const extra = update => ['NEW', 'ADDED', 'REPLACEMENT', 'DUPLICATED', 'UNSCHEDULED'].includes(update.relationship);
+    const event = value => ({ time: timestamp(value?.time), delay: finiteNumber(value?.delay),
+        uncertainty: finiteNumber(value?.uncertainty) });
+
+    function normalizeFeed(message) {
+        if (!message?.header || !Array.isArray(message.entity)) throw new Error('Flux GTFS-RT invalide');
+        if (message.header.incrementality === 1 || message.header.incrementality === 'DIFFERENTIAL') {
+            throw new Error('Flux GTFS-RT différentiel indisponible');
+        }
+        if (message.entity.length && !message.entity.some(entity => entity?.tripUpdate || entity?.isDeleted)) {
+            throw new Error('Le flux ne contient pas de mises à jour de courses');
+        }
+        const feedTimestamp = timestamp(message.header.timestamp);
+        const updates = new Map();
+        for (const entity of message.entity) {
+            const update = entity?.tripUpdate;
+            const trip = update?.trip;
+            if (entity?.isDeleted || !trip) continue;
+            const type = relationship(trip.scheduleRelationship, tripRelationships);
+            const properties = update.tripProperties;
+            const duplicate = type === 'DUPLICATED';
+            const startDate = duplicate ? properties?.startDate : trip.startDate;
+            const startTime = duplicate ? properties?.startTime : trip.startTime;
+            if ((startDate && !Number.isFinite(utcDate(startDate))) || (startTime && timeSeconds(startTime) === null)) continue;
+            const tripId = duplicate ? properties?.tripId : trip.tripId;
+            if (!tripId && !(type === 'SCHEDULED' && trip.routeId && trip.directionId != null && startDate && startTime)) continue;
+            if (duplicate && (!trip.tripId || !startDate || !startTime)) continue;
+            const stops = [];
+            for (const stop of update.stopTimeUpdate || []) {
+                if (!stop) continue;
+                const stopId = stop.stopId || '';
+                const rawSequence = finiteNumber(stop.stopSequence);
+                const sequence = Number.isSafeInteger(rawSequence) && rawSequence >= 0 ? rawSequence : null;
+                if (!stopId && sequence === null) continue;
+                stops.push({
+                    stopId, sequence, assignedStopId: stop.stopTimeProperties?.assignedStopId || '',
+                    relationship: relationship(stop.scheduleRelationship, stopRelationships),
+                    arrival: event(stop.arrival), departure: event(stop.departure),
+                    pickupType: stop.stopTimeProperties?.pickupType, dropOffType: stop.stopTimeProperties?.dropOffType
+                });
+            }
+            const item = {
+                tripId: tripId || '', templateId: trip.tripId || '', routeId: trip.routeId || '',
+                directionId: trip.directionId ?? null, startDate: startDate || '', startTime: timeSeconds(startTime),
+                relationship: type, delay: finiteNumber(update.delay), timestamp: timestamp(update.timestamp) ?? feedTimestamp,
+                vehicleId: update.vehicle?.id || null, vehicleLabel: update.vehicle?.label || null, stops
+            };
+            const key = JSON.stringify([item.tripId, item.startDate, item.startTime, item.tripId ? '' : item.routeId,
+                item.tripId ? null : item.directionId, item.vehicleId]);
+            item.key = key;
+            const old = updates.get(key);
+            if (!old || item.timestamp > old.timestamp || (item.timestamp === old.timestamp && removed(item))) updates.set(key, item);
+        }
+        return { timestamp: feedTimestamp, updates: [...updates.values()] };
+    }
+
+    function isFresh(time, now, maxAge = REALTIME_MAX_AGE) {
+        return time != null && time <= now + 30 && time >= now - maxAge;
+    }
+
+    function liveUpdates(feed, now) {
+        if (!feed || (feed.timestamp !== null && !isFresh(feed.timestamp, now))) return [];
+        return feed.updates.filter(update => isFresh(update.timestamp, now));
+    }
+
+    function snapshotTimestamp(time, entities, now) {
+        if (time !== null) return time;
+        let latest = null;
+        for (const entity of entities) {
+            if (isFresh(entity.timestamp, now) && (latest === null || entity.timestamp > latest)) latest = entity.timestamp;
+        }
+        return latest;
+    }
+
+    function validateSnapshot(time, previous, now, maxAge) {
+        if (!isFresh(time, now, maxAge)) throw new Error('Flux GTFS-RT sans horodatage exploitable ou obsolète');
+        if (previous != null && time < previous) throw new Error('Instantané GTFS-RT plus ancien que le dernier reçu');
+        return time !== previous;
+    }
+
+    function acceptTripUpdates(previous, feed, now) {
+        const order = snapshotTimestamp(feed.timestamp, feed.updates, now);
+        if (!validateSnapshot(order, previous?.order, now)) return previous;
+        const prior = new Map((previous?.updates || []).map(item => [item.key, item]));
+        return {
+            ...feed, order,
+            updates: feed.updates.map(update => {
+                const old = prior.get(update.key);
+                return old && old.timestamp > update.timestamp && isFresh(old.timestamp, now) ? old : update;
+            })
+        };
+    }
+
+    function acceptVehiclePositions(previous, message, now, timing = null) {
+        if (message.header.incrementality === 1 || message.header.incrementality === 'DIFFERENTIAL') {
+            throw new Error('Flux de positions différentiel');
+        }
+        if (message.entity.length && !message.entity.some(entity => entity.vehicle || entity.isDeleted)) {
+            throw new Error('Le flux ne contient pas de positions');
+        }
+        const time = timestamp(message.header.timestamp);
+        let latest = time;
+        const vehicles = new Map();
+        const vehicleIds = new Set(message.entity.map(entity => entity.vehicle?.vehicle?.id).filter(Boolean));
+        for (const entity of message.entity) {
+            const vehicle = entity.vehicle;
+            const type = relationship(vehicle?.trip?.scheduleRelationship, tripRelationships);
+            if (!vehicle || entity.isDeleted || type === 'CANCELED' || type === 'DELETED') continue;
+            const vehicleId = vehicle.vehicle?.id;
+            const fallback = entity.id ? 'feed-entity:' + entity.id : vehicle.vehicle?.label && 'feed-label:' + vehicle.vehicle.label;
+            let id = vehicleId || fallback;
+            if (!id) continue;
+            if (!vehicleId) while (vehicleIds.has(id)) id = ':' + id;
+            const identity = vehicleId ? JSON.stringify(['vehicle', vehicleId]) : fallback;
+            const latitude = finiteNumber(vehicle.position?.latitude);
+            const longitude = finiteNumber(vehicle.position?.longitude);
+            const measured = timestamp(vehicle.timestamp);
+            const positionTime = measured ?? time;
+            if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 ||
+                !isFresh(positionTime, now)) continue;
+            if (time === null && (latest === null || latest < positionTime)) latest = positionTime;
+            const old = vehicles.get(id);
+            if (!old || old.timestamp <= positionTime) vehicles.set(id, {
+                identity, vehicle, latitude, longitude, timestamp: positionTime, measuredAt: measured,
+                feedTimestamp: time, receivedAt: timing?.receivedAt ?? now, proxyFetchedAt: timing?.proxyFetchedAt,
+                cacheAge: timing?.cacheAge
+            });
+        }
+        if (!validateSnapshot(latest, previous?.order, now)) return previous;
+        for (const [id, position] of vehicles) {
+            const old = previous?.vehicles.get(id);
+            if (old?.identity === position.identity && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
+        }
+        return { order: latest, vehicles };
+    }
+
+    function minutesUntil(time, now) {
+        return time == null || time < now ? null : Math.ceil((time - now) / 60);
+    }
+
+    function vehicleUpcomingStops(stops, position, now, minimumSequence) {
+        const sameStop = stops.filter(stop => stop.stopId === position.stopId);
+        const observed = position.currentStopSequence ?? (sameStop.length === 1 ? sameStop[0].sequence : null);
+        const sequence = Math.max(observed ?? -Infinity, minimumSequence ?? -Infinity);
+        return stops.flatMap(stop => {
+            if (stop.sequence != null && stop.sequence < sequence) return [];
+            const atStop = position.currentStatus === 1 && observed != null && observed === sequence && stop.sequence === observed;
+            const time = stop.arrivalTime ?? stop.departureTime;
+            const remaining = minutesUntil(time, now);
+            if (!atStop && remaining === null && (time !== null || !Number.isFinite(sequence))) return [];
+            return [{ ...stop, time, remaining, atStop, computedDelay: stop.delay }];
+        });
+    }
+
+    function createPoll(task, interval, maxInterval = interval) {
+        let timer, running, stopped = false, delay = interval;
+        function schedule(ms) {
+            if (stopped) return;
+            clearTimeout(timer);
+            timer = setTimeout(run, ms);
+        }
+        function run() {
+            if (stopped || running) return running;
+            clearTimeout(timer);
+            running = Promise.resolve().then(() => stopped ? undefined : task()).then(ok => {
+                delay = ok === false ? Math.min(maxInterval, Math.ceil(delay * 1.5)) : interval;
+            }).catch(error => {
+                delay = Math.min(maxInterval, Math.ceil(delay * 1.5));
+                console.warn('Actualisation des transports indisponible', error);
+            }).finally(() => {
+                running = null;
+                schedule(typeof document !== 'undefined' && document.hidden ? Math.max(delay, 15000) : delay);
+            });
+            return running;
+        }
+        return { run, stop() { stopped = true; clearTimeout(timer); } };
+    }
+
+    function normalizeRoute(data) {
+        if (!Array.isArray(data?.trips) || !data.stopTimes || typeof data.stopTimes !== 'object') {
+            throw new Error('Horaires de ligne invalides');
+        }
+        const journeys = new Map();
+        const tripsByStop = new Map();
+        for (const trip of data.trips) {
+            if (typeof trip?.trip_id !== 'string' || !trip.trip_id) continue;
+            const rows = Object.hasOwn(data.stopTimes, trip.trip_id) ? data.stopTimes[trip.trip_id] : null;
+            if (!Array.isArray(rows) || !rows.length) continue;
+            const stops = rows.filter(row => typeof row?.stop_id === 'string' && row.stop_id && Number.isInteger(row.stop_sequence))
+                .sort((a, b) => a.stop_sequence - b.stop_sequence);
+            if (!stops.length) continue;
+            const tripId = String(trip.trip_id);
+            const frequencies = Object.hasOwn(data.frequencies || {}, tripId) ? data.frequencies[tripId] : null;
+            journeys.set(tripId, { trip, stops, frequencies: Array.isArray(frequencies) ? frequencies.filter(Boolean) : [] });
+            for (const stopId of new Set(stops.map(stop => stop.stop_id))) {
+                if (!tripsByStop.has(stopId)) tripsByStop.set(stopId, []);
+                tripsByStop.get(stopId).push(tripId);
+            }
+        }
+        return { ...data, journeys, tripsByStop };
+    }
+
+    function matchUpdates(stops, updates) {
+        if (!updates?.length) return new Map();
+        const bySequence = new Map();
+        const byId = new Map();
+        for (const stop of stops) {
+            bySequence.set(stop.stop_sequence, stop);
+            byId.set(stop.stop_id, byId.has(stop.stop_id) ? null : stop);
+        }
+        const result = new Map();
+        for (const update of updates) {
+            const stop = update.sequence !== null ? bySequence.get(update.sequence) : byId.get(update.stopId);
+            if (!stop || (update.stopId && update.stopId !== stop.stop_id && update.stopId !== update.assignedStopId)) continue;
+            result.set(stop.stop_sequence, update);
+        }
+        return result;
+    }
+
+    function stopTimesAt(stop, base, shift) {
+        const arrival = timeSeconds(stop.arrival_time);
+        const departure = timeSeconds(stop.departure_time);
+        return {
+            arrival: arrival === null ? null : base + arrival + shift,
+            departure: departure === null ? null : base + departure + shift
+        };
+    }
+
+    function predict(event, planned, fallbackDelay) {
+        if (event?.time != null) return event.time;
+        if (planned === null) return null;
+        return planned + (event?.delay ?? fallbackDelay ?? 0);
+    }
+
+    function measuredTime(event) {
+        return event?.uncertainty === 0 ? event.time : null;
+    }
+
+    function lastPassengerStop(stops) {
+        let index = stops.length - 1;
+        while (index >= 0 && (stops[index].dropoff === false || String(stops[index].drop_off_type) === '1')) index--;
+        return index;
+    }
+
+    function applyUpdate(journey, base, shift, update, core) {
+        const changes = matchUpdates(journey.stops, update?.stops);
+        let delay = update?.delay ?? null;
+        const result = [];
+        for (const stop of journey.stops) {
+            const change = changes.get(stop.stop_sequence);
+            if (change?.relationship === 'SKIPPED') continue;
+            if (change?.relationship === 'NO_DATA') delay = null;
+            const arrival = change?.relationship === 'NO_DATA' ? null : change?.arrival;
+            const departure = change?.relationship === 'NO_DATA' ? null : change?.departure;
+            const planned = stopTimesAt(stop, base, shift);
+            const arrivalDelay = arrival?.time != null && planned.arrival !== null
+                ? arrival.time - planned.arrival : arrival?.delay;
+            const departureDelay = departure?.time != null && planned.departure !== null
+                ? departure.time - planned.departure : departure?.delay;
+            const arrivalTime = predict(arrival, planned.arrival, departureDelay ?? delay);
+            const departureTime = predict(departure, planned.departure, arrivalDelay ?? delay);
+            const hasPrediction = arrival?.time != null || departure?.time != null ||
+                (arrivalDelay ?? departureDelay ?? delay) != null;
+            delay = departureDelay ?? arrivalDelay ?? delay;
+            result.push({
+                stopId: change?.assignedStopId && Object.hasOwn(core.stops || {}, change.assignedStopId)
+                    ? change.assignedStopId : stop.stop_id,
+                sequence: stop.stop_sequence, headsign: stop.stop_headsign,
+                pickup: String(stop.pickup_type) !== '1', dropoff: String(stop.drop_off_type) !== '1',
+                arrivalTime, departureTime, measuredArrival: measuredTime(arrival), measuredDeparture: measuredTime(departure),
+                realtime: !!update && hasPrediction,
+                delay: hasPrediction && planned.departure !== null && departureTime !== null ? departureTime - planned.departure
+                    : hasPrediction && planned.arrival !== null && arrivalTime !== null ? arrivalTime - planned.arrival : null
+            });
+        }
+        return result;
+    }
+
+    function frequencyStarts(frequencies, min = 0, max = Infinity) {
+        const starts = new Set();
+        for (const frequency of frequencies) {
+            if (String(frequency.exact_times) !== '1') continue;
+            const start = timeSeconds(frequency.start_time);
+            const end = timeSeconds(frequency.end_time);
+            const headway = Number(frequency.headway_secs);
+            if (start === null || end === null || !Number.isInteger(headway) || headway < 1) continue;
+            const begin = start + Math.max(0, Math.ceil((min - start) / headway)) * headway;
+            for (let time = begin; time < end && time <= max; time += headway) starts.add(time);
+        }
+        return [...starts];
+    }
+
+    function firstTime(journey) {
+        const stop = journey.stops[0];
+        return timeSeconds(stop?.departure_time) ?? timeSeconds(stop?.arrival_time);
+    }
+
+    function lastTime(journey) {
+        for (let index = journey.stops.length - 1; index >= 0; index--) {
+            const stop = journey.stops[index];
+            const time = timeSeconds(stop.departure_time) ?? timeSeconds(stop.arrival_time);
+            if (time !== null) return time;
+        }
+        return null;
+    }
+
+    function direction(value) {
+        return value === 0 || value === 1 || value === '0' || value === '1' ? String(value) : 'unknown';
+    }
+
+    function updateMatchesJourney(update, journey) {
+        const trip = journey.trip;
+        return (!update.routeId || update.routeId === trip.route_id)
+            && (update.directionId == null || trip.direction_id === '' || trip.direction_id == null ||
+                String(update.directionId) === String(trip.direction_id));
+    }
+
+    function instanceForUpdate(update, journey, instances) {
+        const eligible = instances.filter(instance => (!update.startDate || update.startDate === instance.date)
+            && (update.startTime === null || update.startTime === instance.start));
+        if (!eligible.length || (journey.frequencies.length && update.startTime === null)) return null;
+        if (update.startDate && eligible.length === 1) return eligible[0];
+        const changes = matchUpdates(journey.stops, update.stops);
+        const anchor = journey.stops.find(stop => {
+            const change = changes.get(stop.stop_sequence);
+            return change?.departure.time != null || change?.arrival.time != null;
+        });
+        const change = changes.get(anchor?.stop_sequence);
+        const observed = change?.departure.time ?? change?.arrival.time ?? update.timestamp;
+        if (observed === null) return null;
+        const ranked = eligible.map(instance => {
+            const planned = anchor && stopTimesAt(anchor, instance.base, instance.shift);
+            const begin = planned ? (change.departure.time != null ? planned.departure : planned.arrival) : instance.base + instance.start;
+            const end = planned ? begin : instance.base + instance.shift + (lastTime(journey) ?? instance.start);
+            return { instance, distance: begin === null ? Infinity : Math.max(begin - observed, observed - end, 0) };
+        }).sort((a, b) => a.distance - b.distance);
+        return ranked[0].distance <= 6 * 3600 && ranked[0].distance !== ranked[1]?.distance ? ranked[0].instance : null;
+    }
+
+    function explicitStops(update, core) {
+        return update.stops.filter(stop => stop.stopId && Object.hasOwn(core.stops || {}, stop.assignedStopId || stop.stopId)
+            && stop.relationship !== 'SKIPPED' && stop.relationship !== 'NO_DATA')
+            .map(stop => ({
+                stopId: stop.assignedStopId || stop.stopId, sequence: stop.sequence,
+                pickup: String(stop.pickupType) !== '1', dropoff: String(stop.dropOffType) !== '1',
+                arrivalTime: stop.arrival.time, departureTime: stop.departure.time,
+                measuredArrival: measuredTime(stop.arrival), measuredDeparture: measuredTime(stop.departure),
+                realtime: true, delay: null
+            })).sort((a, b) => (a.sequence ?? Infinity) - (b.sequence ?? Infinity));
+    }
+
+    function vehicleJourney(core, journey, descriptor, updates, now, { vehicleId, positionTime = now } = {}) {
+        const tripId = descriptor?.tripId;
+        if (!tripId) return { stops: [], destination: '' };
+        const candidates = (updates.get(tripId) || []).filter(update => update.tripId === tripId &&
+            (!descriptor.routeId || !update.routeId || update.routeId === descriptor.routeId) &&
+            (descriptor.directionId == null || update.directionId == null || direction(descriptor.directionId) === direction(update.directionId)) &&
+            (vehicleId === undefined || !update.vehicleId || vehicleId === update.vehicleId) &&
+            (!descriptor.startDate || !update.startDate || descriptor.startDate === update.startDate) &&
+            (!descriptor.startTime || update.startTime === null || timeSeconds(descriptor.startTime) === update.startTime));
+        let update = candidates.length === 1 ? candidates[0] : null;
+        const matchingStatic = journey && updateMatchesJourney(descriptor, journey);
+        if (!matchingStatic) {
+            if (update?.startDate && !descriptor.startDate && (!vehicleId || update.vehicleId !== vehicleId)) update = null;
+            if (update && ['CANCELED', 'DELETED'].includes(update.relationship)) return { stops: [], destination: '', canceled: true };
+            const stops = update ? explicitStops(update, core) : [];
+            const last = update && ['NEW', 'REPLACEMENT'].includes(update.relationship) ? stops[stops.length - 1] : null;
+            return { stops, date: update?.startDate, startTime: update?.startTime,
+                routeId: update?.routeId, directionId: update?.directionId,
+                destination: core.stops?.[last?.stopId]?.n || '' };
+        }
+
+        const { trip, stops, frequencies } = journey;
+        const first = firstTime(journey);
+        const routeId = trip.route_id;
+        const directionId = trip.direction_id;
+        const last = stops[stops.length - 1];
+        const destination = trip.trip_headsign || core.stops?.[last.stop_id]?.n || '';
+        const type = relationship(descriptor.scheduleRelationship, tripRelationships);
+        const shapeId = ['SCHEDULED', 'DUPLICATED'].includes(type) ? trip.shape_id : null;
+        const details = { routeId, directionId, destination };
+        // The trip's geometry is independent of the scheduled instance and its absolute times.
+        const unresolved = { ...details, stops: [], shapeId: candidates.some(candidate =>
+            removed(candidate) || ['NEW', 'ADDED', 'REPLACEMENT'].includes(candidate.relationship)) ? null : shapeId };
+        if (first === null) return unresolved;
+        const start = timeSeconds(descriptor.startTime) ?? (frequencies?.length || update?.relationship === 'DUPLICATED'
+            ? update?.startTime ?? null : first);
+        if (start === null) return unresolved;
+        const date = descriptor.startDate || (update?.relationship === 'DUPLICATED' ? update.startDate : '');
+        const today = dateKey(positionTime, core.timezone);
+        const duration = Math.max(0, (lastTime(journey) ?? first) - first);
+        const daysBack = Math.ceil((start + duration) / DAY);
+        const dates = date ? [date] : Array.from({ length: daysBack + 2 }, (_, i) => shiftDate(today, i - daysBack));
+        const instances = dates.filter(date => activeServices(core, date).has(String(trip.service_id)) || update?.relationship === 'DUPLICATED')
+            .map(date => ({ date, start, base: serviceStart(date, core.timezone), shift: start - first }));
+        const instance = instanceForUpdate({ startDate: date, startTime: start, timestamp: positionTime }, journey, instances);
+        if (!instance) return unresolved;
+        update = candidates.filter(candidate => instanceForUpdate(candidate, journey, instances) === instance)
+            .sort((a, b) => b.timestamp - a.timestamp || Number(removed(b)) - Number(removed(a)))[0];
+        if (update && ['CANCELED', 'DELETED'].includes(update.relationship)) return { stops: [], destination: '', canceled: true };
+        if (update && ['NEW', 'ADDED', 'REPLACEMENT'].includes(update.relationship)) {
+            const stops = explicitStops(update, core);
+            const last = update.relationship === 'ADDED' ? null : stops[stops.length - 1];
+            return { ...details, date: instance.date, startTime: instance.start, stops, destination: core.stops?.[last?.stopId]?.n || '' };
+        }
+        let predicted = applyUpdate(journey, instance.base, instance.shift, update, core);
+        if (frequencies?.length && !frequencyStarts(frequencies, start, start).length && update?.relationship !== 'DUPLICATED') {
+            predicted = predicted.map(stop => stop.realtime ? stop : { ...stop, arrivalTime: null, departureTime: null });
+        }
+        const destinationStop = predicted[predicted.length - 1];
+        return { ...details, date: instance.date, startTime: instance.start, stops: predicted,
+            shapeId, updateTimestamp: update?.timestamp,
+            destination: trip.trip_headsign || core.stops?.[destinationStop?.stopId]?.n || destination };
+    }
+
+    function collectDepartures(core, routes, stopIds, options = {}) {
+        const { now = Date.now() / 1000, routeId, destinationId, directionId, serviceDate, feed, includeStops } = options;
+        const zone = core.timezone;
+        if (serviceDate && !Number.isFinite(utcDate(serviceDate))) return [];
+        const today = dateKey(now, zone);
+        const forward = dateKey(now + DAY, zone) > shiftDate(today, 1) ? 2 : 1;
+        const targeted = new Set(stopIds);
+        const routeEntries = [...routes];
+        const services = new Map();
+        const dateRanges = new Map();
+        const results = [];
+        const updates = liveUpdates(feed, now);
+        const byTrip = new Map();
+        for (const update of updates) {
+            if (!byTrip.has(update.templateId)) byTrip.set(update.templateId, []);
+            byTrip.get(update.templateId).push(update);
+        }
+        function active(id, date) {
+            if (!services.has(date)) services.set(date, activeServices(core, date));
+            return services.get(date).has(String(id));
+        }
+
+        function add(stops, journey, update, instance, route, complete = true) {
+            const terminal = complete ? stops[stops.length - 1] : null;
+            const finished = terminal?.measuredDeparture ?? terminal?.measuredArrival;
+            if (!serviceDate && finished != null && finished < now) return;
+            const lastDropoff = complete ? lastPassengerStop(stops) : Infinity;
+            const last = stops[lastDropoff];
+            const destination = last?.stopId || '';
+            const travelDirection = direction(update?.directionId ?? journey?.trip.direction_id);
+            if (directionId != null && travelDirection !== directionId) return;
+            if (destinationId && destinationId !== destination) return;
+            for (const [index, stop] of stops.entries()) {
+                if (!targeted.has(stop.stopId) || !stop.pickup || index >= lastDropoff) continue;
+                const time = stop.departureTime ?? stop.arrivalTime;
+                if (time === null || (!serviceDate && (time < now || time > now + DAY))) continue;
+                results.push({
+                    time, routeId: route, tripId: update?.tripId || String(journey?.trip.trip_id),
+                    stopId: stop.stopId, stopSequence: stop.sequence, destinationId: destination, directionId: travelDirection,
+                    destination: stop.headsign || journey?.trip.trip_headsign || core.stops?.[destination]?.n || '',
+                    realtime: stop.realtime, date: instance?.date || update?.startDate,
+                    startTime: instance?.start ?? update?.startTime,
+                    vehicleId: update?.vehicleId || null, vehicleLabel: update?.vehicleLabel || null,
+                    journeyStops: includeStops ? stops : undefined
+                });
+            }
+        }
+
+        const extraUpdates = new Set(updates.filter(extra));
+        for (const [route, data] of routeEntries) {
+            if (routeId && routeId !== route) continue;
+            const candidates = new Set(stopIds.flatMap(stop => data.tripsByStop.get(stop) || []));
+            const unkeyed = (byTrip.get('') || []).filter(update => update.routeId === route &&
+                [...data.journeys.values()].filter(journey => !journey.frequencies.length &&
+                    firstTime(journey) === update.startTime && updateMatchesJourney(update, journey) &&
+                    active(journey.trip.service_id, update.startDate)).length === 1);
+            for (const update of updates) {
+                if (update.stops.some(stop => targeted.has(stop.assignedStopId))) candidates.add(update.templateId);
+            }
+            for (const id of candidates) {
+                const journey = data.journeys.get(id);
+                if (!journey) continue;
+                if (directionId != null && direction(journey.trip.direction_id) !== directionId &&
+                    direction(journey.trip.direction_id) !== 'unknown') continue;
+                const first = firstTime(journey);
+                if (first === null) continue;
+                const tripUpdates = [...(byTrip.get(id) || []), ...unkeyed.filter(update => update.startTime === first)]
+                    .filter(update => updateMatchesJourney(update, journey));
+                const duration = Math.max(0, (lastTime(journey) ?? first) - first);
+                const latest = journey.frequencies.reduce((end, slot) => Math.max(end, timeSeconds(slot.end_time) ?? 0), first);
+                const lookback = Math.ceil((duration + latest) / DAY);
+                if (!dateRanges.has(lookback)) dateRanges.set(lookback, Array.from({ length: lookback + forward + 1 },
+                    (_, index) => shiftDate(today, index - lookback)));
+                const dates = serviceDate ? [serviceDate] : dateRanges.get(lookback);
+                const instances = [];
+                for (const date of dates) {
+                    if (!active(journey.trip.service_id, date)) continue;
+                    const base = serviceStart(date, zone);
+                    const from = serviceDate ? 0 : now - base - duration;
+                    const to = serviceDate ? Infinity : now + DAY - base;
+                    const specified = tripUpdates.filter(update => update.startDate === date && update.startTime !== null)
+                        .flatMap(update => frequencyStarts(journey.frequencies, update.startTime, update.startTime));
+                    const starts = journey.frequencies.length
+                        ? new Set([...frequencyStarts(journey.frequencies, from, to), ...specified]) : [first];
+                    for (const start of starts) instances.push({ date, base, start, shift: start - first });
+                }
+                for (const update of tripUpdates) {
+                    if (update.relationship === 'DUPLICATED' ||
+                        (update.relationship === 'UNSCHEDULED' && update.startDate && update.startTime !== null &&
+                            journey.frequencies.length && !frequencyStarts(journey.frequencies, update.startTime, update.startTime).length)) {
+                        if (!serviceDate || serviceDate === update.startDate) {
+                            const base = serviceStart(update.startDate, zone);
+                            if (Number.isFinite(base)) {
+                                const instance = { date: update.startDate, start: update.startTime };
+                                const stops = applyUpdate(journey, base, update.startTime - first, update, core);
+                                // Frequency-only times are estimates only where the producer supplied a prediction.
+                                if (update.relationship === 'UNSCHEDULED') {
+                                    for (const stop of stops) {
+                                        if (!stop.realtime) stop.arrivalTime = stop.departureTime = null;
+                                    }
+                                }
+                                add(stops, journey, update, instance, route);
+                                extraUpdates.delete(update);
+                            }
+                        }
+                        continue;
+                    }
+                    if (['NEW', 'ADDED', 'UNSCHEDULED'].includes(update.relationship)) continue;
+                    const instance = instanceForUpdate(update, journey, instances);
+                    if (instance && (!instance.update || update.timestamp > instance.update.timestamp ||
+                        (update.timestamp === instance.update.timestamp && removed(update)))) instance.update = update;
+                }
+                for (const instance of instances) {
+                    if (removed(instance.update)) continue;
+                    if (!serviceDate && !instance.update &&
+                        (instance.base + instance.start + duration < now || instance.base + instance.start > now + DAY)) continue;
+                    add(applyUpdate(journey, instance.base, instance.shift, instance.update, core),
+                        journey, instance.update, instance, route);
+                }
+            }
+        }
+
+        for (const update of extraUpdates) {
+            if (update.relationship === 'DUPLICATED' || (serviceDate && update.startDate !== serviceDate)) continue;
+            const route = update.routeId || routeEntries.find(([, data]) => data.journeys.has(update.templateId))?.[0];
+            if (!route || !Object.hasOwn(core.routes || {}, route) || (routeId && route !== routeId)) continue;
+            const stops = explicitStops(update, core);
+            const complete = ['NEW', 'REPLACEMENT'].includes(update.relationship)
+                && stops.length > 1 && stops.every(stop => stop.sequence !== null);
+            add(stops, null, update, null, route, complete);
+        }
+        const unique = new Map();
+        for (const item of results) {
+            const key = JSON.stringify([item.routeId, item.tripId, item.date, item.startTime, item.stopSequence ?? item.time, item.stopId]);
+            if (!unique.has(key) || item.realtime) unique.set(key, item);
+        }
+        return [...unique.values()].sort((a, b) => a.time - b.time);
+    }
+
+    async function request(url, options = {}, timeout = 15000) {
+        const { signal, binary, text, withTiming, ...fetchOptions } = options;
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+        const timer = setTimeout(() => controller.abort(), timeout);
+        try {
+            const response = await fetch(url, { cache: 'no-store', ...fetchOptions, signal: controller.signal });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            if (binary) {
+                const buffer = await response.arrayBuffer();
+                if (!withTiming) return buffer;
+                return { buffer, timing: { receivedAt: Date.now() / 1000,
+                    proxyFetchedAt: timestamp(response.headers.get('X-GTFS-Fetched-At')),
+                    cacheAge: finiteNumber(response.headers.get('Age')) } };
+            }
+            return {
+                data: text ? await response.text() : await response.json(), revision: response.headers.get('X-GTFS-Revision')
+            };
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abort);
+        }
+    }
+
+    let feedMessage;
+    async function decode(buffer) {
+        if (!feedMessage) {
+            feedMessage = protobuf.load('gtfs-realtime.proto').then(root => root.lookupType('transit_realtime.FeedMessage'));
+            feedMessage.catch(() => { feedMessage = null; });
+        }
+        const type = await feedMessage;
+        const message = type.decode(new Uint8Array(buffer));
+        const data = type.toObject(message, { longs: String, arrays: true });
+        if (!data.header?.gtfsRealtimeVersion) throw new Error('En-tête GTFS-RT manquant');
+        return data;
+    }
+
+    function createSource(network, plugin) {
+        const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
+        const cache = new Map();
+        const controller = new AbortController();
+        const adapter = plugin && scope.PluginTransit.create(plugin, controller.signal);
+        const available = type => !plugin || !!scope.NetworkPlugins.feedFor(plugin, type);
+        const interval = (type, official) => plugin ? (scope.NetworkPlugins.feedFor(plugin, type)?.refreshInterval ?? 60) * 1000 : official;
+        let revision = null;
+        let generation = 0;
+        const pending = [];
+        let requests = 0;
+
+        function json(query, options) {
+            if (adapter) {
+                const params = new URLSearchParams(query);
+                const input = options?.body ? JSON.parse(options.body) : {};
+                return adapter.query(params.get('action'), {
+                    route: params.get('route_id') || input.route_id, stops: input.stop_id,
+                    services: input.service_id, trips: input.trip_id
+                });
+            }
+            return new Promise((resolve, reject) => {
+                pending.push(() => request(base + 'proxy_gtfs.php?' + query, { ...options, signal: controller.signal }, 45000).then(resolve, reject));
+                drain();
+            });
+        }
+        function drain() {
+            while (requests < 3 && pending.length) {
+                requests++;
+                pending.shift()().finally(() => { requests--; drain(); });
+            }
+        }
+        function cached(key, query, transform, ttl, isCore = false, options) {
+            const entry = cache.get(key);
+            if (entry && entry.until > Date.now()) {
+                cache.delete(key);
+                cache.set(key, entry);
+                return entry.promise;
+            }
+            const started = generation;
+            const created = { until: Infinity };
+            created.promise = json(query, options).then(result => {
+                if (isCore && result.revision !== revision) {
+                    revision = result.revision;
+                    generation++;
+                    for (const key of cache.keys()) if (key !== 'core') cache.delete(key);
+                } else if (result.revision && revision && result.revision !== revision) {
+                    if (started === generation) {
+                        cache.clear();
+                        revision = null;
+                        generation++;
+                    }
+                    throw new Error('Les horaires GTFS ont été renouvelés');
+                }
+                created.value = transform(result.data, result.revision);
+                created.fetched = Date.now();
+                created.until = created.fetched + ttl;
+                return created.value;
+            }).catch(error => {
+                if (!controller.signal.aborted && started === generation && entry?.value && Date.now() - entry.fetched < DAY * 1000) {
+                    created.value = entry.value;
+                    created.fetched = entry.fetched;
+                    created.until = Date.now() + 30000;
+                    return entry.value;
+                }
+                if (cache.get(key) === created) cache.delete(key);
+                throw error;
+            });
+            cache.set(key, created);
+            function trimCache() {
+                for (const [prefix, limit] of [['route:', 4], ['stops:', 24]]) {
+                    const entries = [...cache].filter(([name]) => name.startsWith(prefix));
+                    const overflow = entries.length - limit;
+                    if (overflow <= 0) continue;
+                    for (const [name] of entries.filter(([, entry]) => entry.until !== Infinity).slice(0, overflow)) {
+                        cache.delete(name);
+                    }
+                }
+            }
+            void created.promise.then(trimCache, trimCache);
+            return created.promise;
+        }
+
+        const core = () => cached('core', 'action=core', (data, revision) => {
+            if (!Object.keys(data?.routes || {}).length || !Object.keys(data?.stops || {}).length) {
+                throw new Error('Réseau GTFS incomplet');
+            }
+            return { ...data, revision, timezone: timezone(data.timezone, network) };
+        }, 5 * 60000, true);
+        const route = id => cached('route:' + id, 'action=route&route_id=' + encodeURIComponent(id), normalizeRoute, 5 * 60000);
+
+        async function forStops(ids, routeId, feed) {
+            const metadata = await core();
+            const current = generation;
+            const now = Date.now() / 1000;
+            const today = dateKey(now, metadata.timezone);
+            const forward = dateKey(now + DAY, metadata.timezone) > shiftDate(today, 1) ? 2 : 1;
+            const daysBack = Math.max(0, Math.min(84, Math.floor(Number(metadata.serviceDaysBack)) || 2));
+            const services = new Set();
+            for (let offset = -daysBack; offset <= forward; offset++) {
+                for (const service of activeServices(metadata, shiftDate(today, offset))) services.add(service);
+            }
+            const sorted = [...new Set(ids)].sort();
+            const target = new Set(sorted);
+            const extraIds = [...new Set(liveUpdates(feed, now)
+                .filter(update => update.relationship === 'DUPLICATED' ||
+                    update.stops.some(stop => target.has(stop.assignedStopId)))
+                .map(update => update.templateId).filter(Boolean))].sort();
+            const serviceIds = [...services].sort();
+            const routes = new Map();
+            for (let i = 0; i < sorted.length; i += 100) {
+                const slice = sorted.slice(i, i + 100);
+                const key = 'stops:' + JSON.stringify([slice, routeId || '', extraIds, serviceIds]);
+                const body = JSON.stringify({ stop_id: slice, route_id: routeId || '', service_id: serviceIds, trip_id: extraIds });
+                const data = await cached(key, 'action=stop_journeys',
+                    value => Object.entries(value).map(([id, route]) => [id, normalizeRoute(route)]),
+                    5 * 60000, false, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+                if (generation !== current) throw new Error('Les horaires GTFS ont été renouvelés');
+                if (sorted.length <= 100) return { core: metadata, routes: data };
+                for (const [id, dataForRoute] of data) {
+                    if (!routes.has(id)) routes.set(id, { trips: new Map(), stopTimes: Object.create(null), frequencies: Object.create(null) });
+                    const compact = routes.get(id);
+                    for (const trip of dataForRoute.trips) compact.trips.set(trip.trip_id, trip);
+                    Object.assign(compact.stopTimes, dataForRoute.stopTimes);
+                    Object.assign(compact.frequencies, dataForRoute.frequencies);
+                }
+            }
+            return { core: metadata, routes: [...routes].map(([id, data]) =>
+                [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
+        }
+        function realtime(type = 'tripupdate', withTiming = false) {
+            if (adapter) return adapter.realtime(type, withTiming);
+            return request(base + 'proxy_' + type + '.php', { binary: true, withTiming, signal: controller.signal }, 10000)
+                .then(async result => withTiming ? { message: await decode(result.buffer), timing: result.timing } : decode(result));
+        }
+        function batch(action, parameter, ids, signal) {
+            if (adapter) {
+                if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
+                return adapter.query(action, { ids });
+            }
+            const body = new URLSearchParams();
+            for (const id of ids) body.append(parameter + '[]', id);
+            return request(base + 'proxy_gtfs.php?action=' + action, { method: 'POST', body, signal: signal || controller.signal }, 8000);
+        }
+        function geometry() {
+            return adapter ? adapter.query('geometry') : request(base + 'proxy_geojson.php', { signal: controller.signal });
+        }
+        return { core, route, forStops, realtime, batch, geometry, available, interval,
+            signal: controller.signal, dispose: () => controller.abort() };
+    }
+
+    const Transit = {
+        REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
+        isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode,
+        vehicleJourney, vehicleUpcomingStops, request, direction, minutesUntil, lastPassengerStop,
+        acceptTripUpdates, acceptVehiclePositions, validateSnapshot, createPoll
+    };
+    if (typeof module !== 'undefined' && module.exports) module.exports = Transit;
+    else scope.Transit = Transit;
+})(globalThis);

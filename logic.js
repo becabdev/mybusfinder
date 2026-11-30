@@ -244,7 +244,7 @@
         }, 1000);
     });
 
-    VERSION_NAME = '3.5.1';
+    VERSION_NAME = '4.0.0';
 
     document.addEventListener('gesturestart', function (e) {
     e.preventDefault();

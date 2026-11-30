@@ -1,4 +1,6 @@
 {
+  "vehicle_position_setting": "TimeFeels",
+  "vehicle_position_description": "✨ Una grande innovazione per seguire il tuo veicolo con una fluidità eccezionale. TimeFeels ne stima la posizione ogni secondo tra due rilevamenti GPS, in base al percorso, alla velocità e agli orari.",
   "line": "Linea",
   "unknownline": "fuori servizio commerciale",
   "unknown_line": "sconosciuta",
@@ -446,6 +448,8 @@
 
   "error": "Errore",
   "next_departures": "Prossimi passaggi",
+  "show_more_departures": "Mostra altri orari",
+  "hide_more_departures": "Nascondi gli orari aggiuntivi",
   "discoverdsheet": "Scopri Dynamic Sheet.",
   "favorites_caption": "Le tue fermate a colpo d'occhio",
   "selectedstop_caption": "Una fermata specifica? Nessun problema.",

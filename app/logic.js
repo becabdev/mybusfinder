@@ -27,15 +27,17 @@
             'theme', 'colorbkg', 'isStandardView', 'locateonstart',
             'transparency', 'vibrations', 'soundsux', 'filterlinesonselect',
             'nepasafficheraccueil', 'preferredLanguage', 'darkmap',
-            'favoriteLines'
+            'favoriteLines', 'improvedVehiclePositions'
         ]);
 
         const SYNCED_PREFIXES = [
             'favoriteSchedules',
-            'favoriteStops'
+            'favoriteStops',
+            'favoriteLines_'
         ];
 
         function isSyncedKey(key) {
+            if (key.includes('_mbf:')) return false;
             if (SYNCED_KEYS.has(key)) return true;
             return SYNCED_PREFIXES.some(prefix => key.startsWith(prefix));
         }
@@ -57,6 +59,7 @@
         window.MBF_Auth = {
             get currentUid() { return currentUid; },
             get isLoggedIn() { return !!currentUid; },
+            get initialSettingsPending() { return !!currentUid && !authReady; },
             get currentUser() {
                 return (window.firebase && firebase.apps.length && firebase.auth().currentUser) || null;
             }
@@ -171,6 +174,7 @@
             try {
                 Object.entries(settings).forEach(([sanitized, value]) => {
                     const key = unsanitizeKey(sanitized);
+                    if (key.includes('_mbf:')) return;
                     if (value === undefined || value === null) return;
                     const current = localStorage.getItem(key);
                     const stringValue = String(value);
@@ -193,8 +197,8 @@
                 changeColorBkg();
             }
             if (changedKeys.has('isStandardView') && typeof applyMapView === 'function') {
-                window.isStandardView = localStorage.getItem('isStandardView') === 'true';
-                applyMapView();
+                isStandardView = localStorage.getItem('isStandardView') === 'true';
+                if (map) applyMapView();
             }
             if ([...changedKeys].some(k => k.startsWith('favoriteSchedules') || k.startsWith('favoriteStops'))) {
                 if (typeof _refreshBottomSheetFavorites === 'function') {
@@ -226,9 +230,10 @@
         }
 
         window.SettingsSyncReady = new Promise((resolve) => {
-            function waitForSdkThenInit() {
-            if (!ensureFirebaseApp()) {
-                setTimeout(waitForSdkThenInit, 100);
+            window.firebaseReady.then(ready => {
+            if (!ready || !ensureFirebaseApp()) {
+                authReady = true;
+                resolve();
                 return;
             }
 
@@ -262,9 +267,16 @@
 
                 authReady = true;
                 resolve();
+            }, error => {
+                console.warn('Synchronisation Firebase indisponible', error);
+                authReady = true;
+                resolve();
             });
-            }
-            waitForSdkThenInit();
+            }).catch(error => {
+                console.warn('Initialisation Firebase indisponible', error);
+                authReady = true;
+                resolve();
+            });
         });
         })();
 
@@ -284,16 +296,76 @@
             try {
                 const params = new URLSearchParams(window.location.search);
                 const requested = params.get('network');
-                if (requested && /^[a-z0-9-]+$/i.test(requested)) {
+                if (NetworkPlugins.networkId(requested)) {
                     localStorage.setItem('activeNetwork', requested);
-                    const cleanUrl = window.location.pathname + window.location.hash;
-                    window.history.replaceState({}, '', cleanUrl);
                 }
             } catch (_) {  }
         })();
 
-        window.ACTIVE_NETWORK = localStorage.getItem('activeNetwork') || 'palmbus';
-        window.NETWORK_BASE  = `networks/${window.ACTIVE_NETWORK}`;
+        const storedNetwork = localStorage.getItem('activeNetwork') || 'palmbus';
+        window.ACTIVE_NETWORK = NetworkPlugins.networkId(storedNetwork) ? storedNetwork : 'palmbus';
+        let runningPlugin;
+        let requestedPlugin = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? window.ACTIVE_NETWORK : null;
+        let pluginMapWrite;
+        let pluginMapPosition;
+        const pluginPreference = (key, id = window.ACTIVE_NETWORK) => window.PluginAccount.preference(id, key);
+        function readNetworkPreference(key, id = window.ACTIVE_NETWORK) {
+            return NetworkPlugins.customId(id) ? pluginPreference(key, id) : localStorage.getItem(key + '_' + id);
+        }
+        function writeNetworkPreference(key, value, id = window.ACTIVE_NETWORK) {
+            if (!NetworkPlugins.customId(id)) {
+                localStorage.setItem(key + '_' + id, value);
+                return;
+            }
+            return window.PluginAccount.savePreference(id, key, value).catch(error => {
+                if (id !== window.ACTIVE_NETWORK) return;
+                if (key !== 'mapPosition') {
+                    loadFavoriteLines();
+                    updateMenu();
+                    _refreshBottomSheetFavorites(true);
+                    toastBottomRight?.error?.(error.message);
+                }
+            });
+        }
+        window.PluginAccount = PluginAccounts.create((state, previous) => {
+            const id = window.ACTIVE_NETWORK;
+            const record = window.PluginAccount.find(id);
+            window.dispatchEvent(new CustomEvent('mbf-plugins-changed', { detail: { state, previous } }));
+            if (NetworkPlugins.customId(id) && runningPlugin) {
+                if (!record?.enabled) {
+                    transitSource?.dispose();
+                    _stopAllTimers();
+                    void softSwitchNetwork(__networksIndexCache?.default || 'palmbus');
+                } else if (JSON.stringify(record.plugin) !== JSON.stringify(runningPlugin)) {
+                    void softSwitchNetwork(id, true, true);
+                } else if (JSON.stringify(record.preferences) !== JSON.stringify(previous.entries.find(entry => entry.instance === record.instance)?.preferences)) {
+                    loadFavoriteLines();
+                    updateMenu();
+                    _refreshBottomSheetFavorites(true);
+                }
+            }
+            if (!startingNetwork && requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+                const id = requestedPlugin;
+                requestedPlugin = null;
+                void softSwitchNetwork(id);
+            }
+        });
+        window.PluginAccount.activeSource = id => {
+            if (id === window.ACTIVE_NETWORK && runningPlugin && window.PluginAccount.find(id)?.enabled) {
+                const source = currentTransitSource();
+                if (!source.signal.aborted) return source;
+            }
+            return null;
+        };
+        let pluginAuthReady;
+        const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
+        window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
+            window.PluginAccount.connect(uid, uid ? firebase.firestore() : null,
+                () => firebase.firestore.FieldValue.serverTimestamp());
+            pluginAuthReady();
+        });
+        window.firebaseReady.then(ready => { if (!ready) pluginAuthReady(); });
+        window.NETWORK_BASE = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? '' : 'networks/' + window.ACTIVE_NETWORK;
 
         window.netPath = function netPath(rel) {
             if (!rel) return rel;
@@ -579,7 +651,7 @@
     defaultLang: 'fr',
     
     getBrowserLanguage() {
-        const fullLang = navigator.language || navigator.userLanguage;
+        const fullLang = navigator.language || navigator.userLanguage || this.defaultLang;
         const primaryLang = fullLang.split('-')[0];
         
         if (this.supportedLanguages.includes(primaryLang)) {
@@ -592,24 +664,26 @@
     getLanguageFromUrl() {
         const urlParams = new URLSearchParams(window.location.search);
         const lang = urlParams.get('lang');
-        return lang || localStorage.getItem('preferredLanguage') || this.defaultLang;
+        const requested = lang || localStorage.getItem('preferredLanguage');
+        return this.supportedLanguages.includes(requested) ? requested : this.getBrowserLanguage();
     },
     
     async loadTranslations() {
         this.currentLang = this.getLanguageFromUrl();
         localStorage.setItem('preferredLanguage', this.currentLang);
-        
-        try {
-        const response = await fetch(`../locales/${this.currentLang}.json`);
-        this.translations = await response.json();
-        document.dispatchEvent(new CustomEvent('translationsLoaded'));
-        return this.translations;
-        } catch (error) {
-        console.error("Erreur lors du chargement des traductions:", error);
-        return {};
+        for (const language of new Set([this.currentLang, this.defaultLang])) {
+            try {
+                const { data } = await Transit.request(`../locales/${language}.json`, {}, 5000);
+                this.translations = data;
+                document.dispatchEvent(new CustomEvent('translationsLoaded'));
+                return data;
+            } catch (error) {
+                console.warn('Traductions indisponibles', language, error);
+            }
         }
+        return {};
     },
-    
+
     t(key, params = {}) {
         let text = this.translations[key] || key;
         
@@ -634,9 +708,9 @@
         
         if (browserLang !== this.defaultLang) {
         const currentUrl = new URL(window.location.href);
-        if (!currentUrl.searchParams.has('lang')) {
+        if (!currentUrl.searchParams.has('lang') && !localStorage.getItem('preferredLanguage')) {
             currentUrl.searchParams.set('lang', browserLang);
-            window.history.replaceState({}, '', currentUrl.toString());
+            window.history.replaceState(history.state, '', currentUrl.toString());
         }
         }
         
@@ -656,17 +730,6 @@
     };
 
     window.t = (key, params) => i18n.t(key, params);
-
-    function waitForTranslations() {
-    return new Promise(resolve => {
-        if (Object.keys(i18n.translations).length > 0) {
-        resolve();
-        } else {
-        document.addEventListener('translationsLoaded', () => resolve(), { once: true });
-        }
-    });
-    }
-
 
     const fluentPopupStyles = `
     .fluent-popup-overlay {
@@ -913,18 +976,16 @@
 
                         const url = new URL(window.location);
                         url.searchParams.delete('redirectedfromlegacy');
-                        window.history.replaceState({}, '', url);
+                        window.history.replaceState(history.state, '', url);
                     }
                 }
             });
         }
     }, 1500);
 
-    if (localStorage.getItem('premiereuutilisation') !== 'true') {
-        if (localStorage.getItem('transparency') !== 'true') {
-            localStorage.setItem('transparency', true);
-            localStorage.setItem('premiereUtilisation', true);
-        }
+    if (localStorage.getItem('premiereUtilisation') !== 'true') {
+        if (localStorage.getItem('transparency') === null) localStorage.setItem('transparency', 'true');
+        localStorage.setItem('premiereUtilisation', 'true');
     }
 
     i18n.init().then(() => {
@@ -932,7 +993,6 @@
         if (langSwitcher && langSwitcher.updateCurrentLanguage) {
         langSwitcher.updateCurrentLanguage(i18n.currentLang);
         }
-        waitForTranslations().then(() => {
             const settingsmbf = t("settingsmbf");
             const general = t("general");
             const advanced = t("advanced");
@@ -990,6 +1050,10 @@
             FluentSettingsMenu.createSection("myacc", myacc);
             FluentSettingsMenu.createSection("general", general);
             FluentSettingsMenu.createSection("about", about);
+            FluentSettingsMenu.addSubmenu("general", "customNetworks", {
+                icon: "🚌", label: "Mes réseaux personnalisés", description: "Network Studio et fichiers .mbf",
+                onclick: () => NetworkStudio.open()
+            });
 
             window.addEventListener('mbf-auth-state-changed', (e) => {
                 if (typeof FluentSettingsMenu === 'undefined') return;
@@ -1156,6 +1220,18 @@
                 }
             });
 
+            FluentSettingsMenu.addToggle("general", predictionPreference, {
+                icon: "📍",
+                label: t('vehicle_position_setting'),
+                description: t('vehicle_position_description'),
+                value: isVehiclePredictionEnabled(),
+                onChange(value) {
+                    localStorage.setItem(predictionPreference, value);
+                    applyVehiclePredictionPreference();
+                    soundsUX(value ? 'MBF_SettingOn' : 'MBF_SettingOff');
+                }
+            });
+
             FluentSettingsMenu.addLanguageSwitcher("general", {
                 icon: "🌐",
                 label: selectlanguage,
@@ -1290,7 +1366,6 @@
                     });
                 }
             });
-        });
 
     });
     });
@@ -1298,8 +1373,6 @@
     window.i18n = i18n;
 
 document.addEventListener('DOMContentLoaded', function() {
-    const menuItems = document.querySelectorAll('.menubottom-ul li a');
-
     if (localStorage.getItem('transparency') === 'true') {
         const map = document.getElementById('map');
         map.classList.remove('hiddennotransition');
@@ -1313,84 +1386,57 @@ document.addEventListener('DOMContentLoaded', function() {
         map.classList.remove('hiddennotransition');
         map.classList.remove('appearnotransition');
     }
-
-    
-    menuItems.forEach(item => {
-        item.addEventListener('touchstart', function() {
-            safeVibrate(50);
-        });
-        
-        item.addEventListener('touchend', function() {
-            safeVibrate(50);
-        });
-    });
 });
 
 
+let networkEpoch = 0;
 let globalSettings = {};
-
-async function getSetvar() {
-    try {
-        const fileConfigs = [
-            { key: 'colorbkg',    path: netPath('setvar/settings/theme/maincolor.txt') },
-            { key: 'view',        path: netPath('setvar/settings/map/defaultzoom.txt') },
-            { key: 'nomdureseau', path: netPath('setvar/settings/networkname.txt') },
-            { key: 'boutique',    path: netPath('setvar/settings/linkboutique.txt') }
-        ];
-
-        const filePromises = fileConfigs.map(async (config) => {
-            const response = await fetch(config.path);
-            const text = await response.text();
-            return { key: config.key, value: text.trim() };
-        });
-
-        const results = await Promise.all(filePromises);
-
-        const settings = {};
-        results.forEach(result => {
-            settings[result.key] = result.value;
-        });
-
-        const boutiqueCheckPromise = checkBoutiqueAvailability(settings.boutique);
-        globalSettings = settings;
-
-        boutiqueCheckPromise.catch(() => {
-            window.boutiqueAvailable = false;
-        });
-
-        return settings;
-
-    } catch (error) {
-        console.error('Erreur chargement setvar ! ', error);
-        window.boutiqueAvailable = false;
-        throw error; 
-    }
-}
-
-async function checkBoutiqueAvailability(boutiqueUrl) {
-    window.boutiqueAvailable = true;
-}
-
 let settingsCache = null;
-let cacheTimestamp = null;
-const CACHE_DURATION = 5 * 60 * 1000; 
+let settingsRequest = null;
+const CACHE_DURATION = 5 * 60 * 1000;
 
-async function getSetvarWithCache() {
-    const now = Date.now();
-    
-    if (settingsCache && cacheTimestamp && (now - cacheTimestamp) < CACHE_DURATION) {
-        return settingsCache;
+function getSetvar() {
+    if (runningPlugin) {
+        const { network, metadata } = runningPlugin;
+        const position = network.map;
+        window.boutiqueAvailable = false;
+        globalSettings = {
+            colorbkg: network.defaultColor, nomdureseau: metadata.name, boutique: '',
+            view: position ? '[' + position.latitude + ', ' + position.longitude + '], ' + position.zoom : ''
+        };
+        return Promise.resolve(globalSettings);
     }
-    
-    const settings = await getSetvar();
-    
-    settingsCache = settings;
-    cacheTimestamp = now;
-    
-    return settings;
+    if (settingsCache?.until > Date.now()) return Promise.resolve(settingsCache.data);
+    if (settingsRequest) return settingsRequest;
+    const epoch = networkEpoch;
+    const files = {
+        colorbkg: 'theme/maincolor.txt', view: 'map/defaultzoom.txt',
+        nomdureseau: 'networkname.txt', boutique: 'linkboutique.txt'
+    };
+    settingsRequest = Promise.all(Object.entries(files).map(async ([key, file]) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+            const response = await fetch(netPath('setvar/settings/' + file), { signal: controller.signal });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return [key, (await response.text()).trim()];
+        } catch (error) {
+            console.warn('Paramètre réseau indisponible', key, error);
+            return [key, globalSettings[key] || ''];
+        } finally {
+            clearTimeout(timer);
+        }
+    })).then(entries => {
+        const data = Object.fromEntries(entries);
+        if (epoch === networkEpoch) {
+            globalSettings = data;
+            window.boutiqueAvailable = /^https?:\/\//i.test(data.boutique);
+            settingsCache = { data, until: Date.now() + (data.view && data.nomdureseau ? CACHE_DURATION : 30000) };
+        }
+        return data;
+    }).finally(() => { if (epoch === networkEpoch) settingsRequest = null; });
+    return settingsRequest;
 }
-
-getSetvar();
 
 const vehicleModels = {};
 
@@ -1405,7 +1451,9 @@ const vehicleTypes = {
 let map;
 
 async function changeColorBkg(selectedTheme = null) {
+    const epoch = networkEpoch;
     const data = await getSetvar();
+    if (epoch !== networkEpoch) return;
     const defaultColor = data && data.colorbkg ? data.colorbkg : "#005A9E";
 
     const themes = {
@@ -1426,21 +1474,10 @@ async function changeColorBkg(selectedTheme = null) {
     localStorage.setItem("theme", theme);
     localStorage.setItem("colorbkg", baseColor);
 
-    document.getElementById("menubtm").style.backgroundColor = colorWithAlpha;
     document.documentElement.style.backgroundColor = colorWithAlpha;
-
-    // Bottom-sheet expanded background uses the active network color
-    // with a deeper alpha so the glass blur stays readable.
-    document.documentElement.style.setProperty('--bs-bg', `${baseColor}c4`);
-
     window.colorbkg = baseColor;
-    window.colorbkg9c = colorWithAlpha;
 }
 
-
-(async () => {
-    await changeColorBkg();
-})();
 
 setTimeout(() => {
     const logoscr = document.getElementById('logoscr');
@@ -1487,8 +1524,11 @@ async function initMap() {
             const viewConfig = data.view.match(/\[(.*?)\],\s*(\d+)/);
             if (viewConfig && viewConfig.length >= 3) {
                 const coords = viewConfig[1].split(',').map(coord => parseFloat(coord.trim()));
-                defaultCoords = [coords[0], coords[1]];
-                defaultZoom = parseInt(viewConfig[2]);
+                if (coords.length === 2 && coords.every(Number.isFinite) &&
+                    Math.abs(coords[0]) <= 90 && Math.abs(coords[1]) <= 180) {
+                    defaultCoords = coords;
+                    defaultZoom = Number(viewConfig[2]);
+                }
             }
         } catch (error) {
             console.error('Erreur parsing des coord gps', error);
@@ -1496,8 +1536,15 @@ async function initMap() {
     }
     
     // Position scoped per network so each network keeps its own zoom/center.
-    const storageKey = `mapPosition_${window.ACTIVE_NETWORK}`;
-    const savedPosition = JSON.parse(localStorage.getItem(storageKey) || "null");
+    const networkId = window.ACTIVE_NETWORK;
+    let savedPosition;
+    try {
+        const saved = JSON.parse(readNetworkPreference('mapPosition', networkId) || 'null');
+        if (saved?.center?.length === 2 && saved.center.every(Number.isFinite) &&
+            Math.abs(saved.center[0]) <= 90 && Math.abs(saved.center[1]) <= 180 && Number.isFinite(saved.zoom)) savedPosition = saved;
+    } catch (error) {
+        console.warn('Position de carte enregistrée illisible', error);
+    }
 
     if (L) { 
         window.mapInstance = L.map('map', {
@@ -1505,21 +1552,29 @@ async function initMap() {
             zoomSnap: 0,
             zoomDelta: 0.25,
             zoomAnimation: true,
-            minZoom: 6,
+            minZoom: runningPlugin && !data.view && !savedPosition ? 2 : 6,
             maxZoom: 19
         }).setView(
-            savedPosition && savedPosition.center ? savedPosition.center : defaultCoords,
-            savedPosition && savedPosition.zoom ? savedPosition.zoom : defaultZoom
+            savedPosition?.center ?? (runningPlugin && !data.view ? [0, 0] : defaultCoords),
+            savedPosition?.zoom ?? (runningPlugin && !data.view ? 2 : defaultZoom)
         );
     } 
 
-    mapInstance.on("moveend", () => {
-        const center = mapInstance.getCenter();
-        const zoom = mapInstance.getZoom();
-        localStorage.setItem(storageKey, JSON.stringify({
-            center: [center.lat, center.lng],
-            zoom: zoom
-        }));
+    const activeMap = window.mapInstance;
+    activeMap.on('moveend', () => {
+        const center = activeMap.getCenter();
+        const zoom = activeMap.getZoom();
+        if (!NetworkPlugins.customId(networkId)) {
+            writeNetworkPreference('mapPosition', JSON.stringify({ center: [center.lat, center.lng], zoom }), networkId);
+        } else if (zoom >= 6 && window.PluginAccount.find(networkId)?.enabled) {
+            const position = JSON.stringify({ center: [center.lat, center.wrap().lng], zoom });
+            clearTimeout(pluginMapWrite);
+            pluginMapPosition = position;
+            pluginMapWrite = setTimeout(() => {
+                pluginMapPosition = null;
+                void writeNetworkPreference('mapPosition', position, networkId);
+            }, 1400);
+        }
     });
 
     
@@ -1554,58 +1609,9 @@ async function initMap() {
         );
     });
 
-    const isStandardView = localStorage.getItem('isStandardView') === 'true';
-    
-    if (!isStandardView) {
-        fetch('https://tiles.openfreemap.org/styles/liberty')
-            .then(response => response.json())
-            .then(style => {
-                style.layers.push({
-                    "id": "3d-buildings",
-                    "source": "openmaptiles",
-                    "source-layer": "building",
-                    "type": "fill-extrusion",
-                    "minzoom": 15,
-                    "paint": {
-                        "fill-extrusion-color": "#cccccc",
-                        "fill-extrusion-height": ["get", "height"],
-                        "fill-extrusion-base": ["get", "min_height"],
-                        "fill-extrusion-opacity": 0.7
-                    }
-                });
-                L.maplibreGL({
-                    style: style,
-                    minZoom: 6,
-                    maxZoom: 19
-                }).addTo(mapInstance);
-            })
-            .catch(error => {
-                console.error('Erreur chargement style OpenFreeMap:', error);
-                L.maplibreGL({
-                    style: 'https://tiles.openfreemap.org/styles/liberty',
-                    minZoom: 6,
-                    maxZoom: 19
-                }).addTo(mapInstance);
-            });
+    applyMapView(window.mapInstance);
 
-
-} else {
-    const mapPane = mapInstance.getPanes().tilePane;
-    mapPane.style.filter = 'none';
-    
-    L.tileLayer('https://data.geopf.fr/wmts?REQUEST=GetTile&SERVICE=WMTS&VERSION=1.0.0&STYLE={style}&TILEMATRIXSET=PM&FORMAT={format}&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
-        minZoom: 6,
-        maxZoom: 19,
-        format: 'image/jpeg',
-        style: 'normal',
-    }).addTo(mapInstance);
-
-}
-
-
-
-
-mapInstance.attributionControl.setPrefix('');
+    mapInstance.attributionControl.setPrefix('');
 
     mapInstance.on('locationfound', onLocationFound);
     mapInstance.on('locationerror', onLocationError);
@@ -1690,15 +1696,6 @@ function _findNearestStopCluster(latlng) {
     return best ? { cluster: best, distance: bestDist } : null;
 }
 
-function _stopPassageSignature(passages) {
-    if (!passages) return '';
-    return Object.values(passages)
-        .filter(g => g.times && g.times.length > 0)
-        .map(g => `${g.routeId}|||${g.dest}`)
-        .sort()
-        .join('~~');
-}
-
 async function _findNearestServedStops(latlng, maxResults = 10, maxCandidates = 40) {
     if (!window._stopClusters || !window._stopClusters.length) return [];
 
@@ -1708,25 +1705,24 @@ async function _findNearestServedStops(latlng, maxResults = 10, maxCandidates = 
         .slice(0, maxCandidates);
 
     const results = [];
-    const seenSignatures = new Set();
-
-    for (const { cluster, distance } of sorted) {
-        if (results.length >= maxResults) break;
-        try {
-            const passages = await _computeStopPassages(cluster.stopIds);
-            const hasService = Object.values(passages).some(g => g.times && g.times.length > 0);
-            if (!hasService) continue;
-
-            const signature = _stopPassageSignature(passages);
-            if (signature && seenSignatures.has(signature)) continue;
-            if (signature) seenSignatures.add(signature);
-
-            results.push({ cluster, distance, passages });
-        } catch (e) {
-            console.warn('Erreur vérif desserte arret', e);
+    const epoch = networkEpoch;
+    const stops = sorted.flatMap(item => item.cluster.stopIds);
+    try {
+        const departures = await _collectStopDepartures(stops);
+        if (epoch !== networkEpoch) return [];
+        for (const { cluster, distance } of sorted) {
+            const ids = new Set(cluster.stopIds);
+            const passages = Object.create(null);
+            for (const departure of departures) {
+                if (!ids.has(departure.stopId)) continue;
+                addStopPassage(passages, departure);
+            }
+            if (Object.keys(passages).length) results.push({ cluster, distance, passages });
+            if (results.length >= maxResults) break;
         }
+    } catch (error) {
+        console.warn('Horaires des arrêts proches indisponibles', error);
     }
-
     return results;
 }
 
@@ -1783,51 +1779,37 @@ function onLocationFound(e) {
     _updateNearestStopWidget(e.latlng);
 }
 
-async function _updateNearestStopWidget(latlng) {
+async function _updateNearestStopWidget(latlng, force = false) {
     const state = window._nearestStopState;
-
-    if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') {
-        return;
-    }
-
-    if (state.lastComputedLatLng &&
-        latlng.distanceTo(state.lastComputedLatLng) < state.updateThresholdMeters &&
-        state.nearbyStops && state.nearbyStops.length > 0) {
-        return;
-    }
-
-    if (!window._stopClusters || !window._stopClusters.length) {
-        setTimeout(() => _updateNearestStopWidget(latlng), 1500);
+    const showingStop = () => document.getElementById('bottom-sheet')?.dataset.stopView === 'true';
+    if (showingStop() || !window._stopClusters?.length) return;
+    if (!force && state.lastComputedLatLng &&
+        latlng.distanceTo(state.lastComputedLatLng) < state.updateThresholdMeters && state.nearbyStops.length) return;
+    if (state.pending) {
+        state.queuedLocation = latlng;
         return;
     }
 
     state.lastComputedLatLng = latlng;
+    if (!state.nearbyStops.length && !state.dismissed) _showNearestStopSkeleton();
 
-    if (!state.nearbyStops || !state.nearbyStops.length) {
-        if (!state.dismissed) {
-            _showNearestStopSkeleton();
-        }
-    }
+    const pending = state.pending = _findNearestServedStops(latlng, 10, 40);
+    const served = await pending;
+    if (state.pending !== pending) return;
+    state.pending = null;
+    const queued = state.queuedLocation;
+    state.queuedLocation = null;
+    if (showingStop()) return;
 
-    const served = await _findNearestServedStops(latlng, 10, 40);
-
-    if (state.lastComputedLatLng !== latlng) return;
-
-    if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') {
-        return;
-    }
-
-    if (!served.length) {
+    if (served.length) {
+        const previousClosest = state.nearbyStops[0]?.cluster?.name;
+        if (previousClosest !== served[0].cluster.name) state.dismissed = false;
+        state.nearbyStops = served;
+        _renderNearestStopWidget();
+    } else {
         _hideNearestStopWidget();
-        return;
     }
-
-    const previousClosest = state.nearbyStops?.[0]?.cluster?.name;
-    const newClosest      = served[0]?.cluster?.name;
-    if (previousClosest !== newClosest) state.dismissed = false;
-
-    state.nearbyStops = served;
-    _renderNearestStopWidget();
+    if (queued) void _updateNearestStopWidget(queued, true);
 }
 
 function onLocationError(e) {
@@ -1842,9 +1824,7 @@ function locateUser() {
     locateMe();
 }
 
-(async function() {
-    map = await initMap();
-})();
+
 
 const sunOverlay = document.getElementById('sun-overlay');
     let isSunOrientationVisible = false; 
@@ -1945,188 +1925,103 @@ function toggleSunOrientation(forceState) {
     if (isSunOrientationVisible) {
         sunOverlay.style.opacity = 1; 
         updateSunOrientation();
-        window.nearbyVehiclesControl.show();
-        window.nearbyVehiclesControl.collapse();
+        window.nearbyVehiclesControl?.show();
+        window.nearbyVehiclesControl?.collapse();
     } else {
         sunOverlay.style.opacity = 0; 
         setTimeout(() => sunOverlay.innerHTML = '', 500); 
-        window.nearbyVehiclesControl.hide();
+        window.nearbyVehiclesControl?.hide();
     }
 }
 
 
-const markers = {};
-let lineColors = {};
-let lineName = {};
+let lineColors = Object.create(null);
+let lineName = Object.create(null);
 let stopIds = [];
-let stopNameMap = {}
+let stopNameMap = Object.create(null);
 let selectedLine = null;
 let geoJsonLines = []; 
-let tripUpdates = {};
+let transitFeed = null;
+let transitSource;
+let transitCore;
+let staticJourneys = new Map();
+
+function currentTransitSource() {
+    if (!transitSource) transitSource = Transit.createSource(window.ACTIVE_NETWORK, runningPlugin);
+    return transitSource;
+}
+
+function escapeTransitHtml(value) {
+    const chars = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value ?? '').replace(/[&<>"']/g, char => chars[char]);
+}
 let loadingInterval;
 
-// ==================== MARKER POOL ====================
-class MarkerPool {
-    constructor(maxSize = 200) {
-        this.pool = [];
-        this.active = new Map();
-        this.maxSize = maxSize;
+let VehicleMapMarker;
+
+function createVehicleMapMarker(latitude, longitude) {
+    if (!VehicleMapMarker) {
+        VehicleMapMarker = L.Marker.extend({
+            setLatLng(position) {
+                const stats = this._predictionStats;
+                if (!vehiclePrediction?.metrics || !stats) return L.Marker.prototype.setLatLng.call(this, position);
+                const before = this.getLatLng();
+                const source = stats.writing ?? 'écriture externe';
+                stats.source = source;
+                L.Marker.prototype.setLatLng.call(this, position);
+                recordVehiclePositionTrace(this, 'setLatLng', before, source);
+                return this;
+            },
+            update() {
+                if (!vehiclePrediction || !this._icon || !this._map || this._map._animatingZoom) {
+                    return L.Marker.prototype.update.call(this);
+                }
+                // Leaflet rounds layer coordinates. Keep fractional pixels for moving icons only.
+                const point = this._map.project(this.getLatLng()).subtract(this._map.getPixelOrigin());
+                L.DomUtil.setPosition(this._icon, point);
+                if (this._shadow) L.DomUtil.setPosition(this._shadow, point);
+                this._zIndex = Math.round(point.y) + this.options.zIndexOffset;
+                this._resetZIndex();
+                return this;
+            }
+        });
     }
-    
-    acquire(id, lat, lon, routeId, bearing) {
-        let marker = this.pool.pop();
-        
-        if (!marker) {
-            marker = createColoredMarker(lat, lon, routeId, bearing);
-        } else {
-            marker.setLatLng([lat, lon]);
-            this.updateMarkerStyle(marker, routeId, bearing);
-        }
-        
+    return new VehicleMapMarker([latitude, longitude]);
+}
+
+// Keep one Leaflet marker for each active vehicle.
+const markerPool = {
+    active: new Map(),
+
+    acquire(id, lat, lon) {
+        const marker = createVehicleMapMarker(lat, lon);
         marker.id = id;
         this.active.set(id, marker);
         return marker;
-    }
-    
+    },
+
     release(id) {
         const marker = this.active.get(id);
         if (!marker) return;
-
-        marker._popupGenerated = false;
-        
-        if (marker.isPopupOpen()) {
-            marker.closePopup();
-        }
-        
-        if (marker.minimalPopup) {
-            map.removeLayer(marker.minimalPopup);
-            marker.minimalPopup = null;
-        }
-        
-        map.removeLayer(marker);
         this.active.delete(id);
-        
-        if (this.pool.length < this.maxSize) {
-            this.pool.push(marker);
-        }
-    }
-    
-    updateMarkerStyle(marker, routeId, bearing) {
-        const color = lineColors[routeId] || '#000000';
-        
-        if (marker._icon) {
-            const markerIcon = marker._icon.querySelector('.marker-icon');
-            if (markerIcon) {
-                markerIcon.style.backgroundColor = color;
-            }
-            
-            const arrowElement = marker._icon.querySelector('.marker-arrow');
-            if (arrowElement) {
-                arrowElement.style.transform = `rotate(${bearing - 90}deg)`;
-            }
-        }
-    }
-    
-    get(id) {
-        return this.active.get(id);
-    }
-    
-    has(id) {
-        return this.active.has(id);
-    }
-    
-    clear() {
-        this.active.forEach((marker, id) => this.release(id));
-        this.pool = [];
-    }
-}
-
-const markerPool = new MarkerPool();
-// ==================== FIN MARKER POOL ====================
-
-// ==================== EVENT MANAGER ====================
-class EventManager {
-    constructor() {
-        this.listeners = new Map();
-    }
-    
-    on(target, event, handler, id) {
-        const key = `${id}-${event}`;
-        this.off(target, event, id);
-        target.on(event, handler);
-        this.listeners.set(key, { target, event, handler });
-    }
-    
-    off(target, event, id) {
-        const key = `${id}-${event}`;
-        const listener = this.listeners.get(key);
-        if (listener) {
-            listener.target.off(event, listener.handler);
-            this.listeners.delete(key);
-        }
-    }
-    
-    clear() {
-        this.listeners.forEach(({ target, event, handler }) => {
-            target.off(event, handler);
-        });
-        this.listeners.clear();
-    }
-}
-
-const eventManager = new EventManager();
-// ==================== FIN EVENT MANAGER ====================
-
-// ==================== STYLE MANAGER ====================
-const StyleManager = {
-    styles: new Map(),
-    maxStyles: 10,
-    
-    applyMenuStyle(textColor) {
-        document.querySelectorAll('.menu-color-style').forEach(style => {
-            if (!this.styles.has(style.id)) {
-                style.remove();
-            }
-        });
-        
-        if (this.styles.size >= this.maxStyles) {
-            const oldestId = this.styles.keys().next().value;
-            const oldStyle = document.getElementById(oldestId);
-            if (oldStyle) oldStyle.remove();
-            this.styles.delete(oldestId);
-        }
-        
-        const styleId = `style-${Date.now()}`;
-        const styleSheet = document.createElement('style');
-        styleSheet.id = styleId;
-        styleSheet.classList.add('menu-color-style');
-        
-        styleSheet.textContent = `
-            #menubtm * {
-                color: ${textColor};
-            }
-        `;
-        
-        document.head.appendChild(styleSheet);
-        this.styles.set(styleId, Date.now());
-        
-        return styleId;
+        recordVehiclePositionTrace(marker, 'destruction');
+        vehiclePrediction?.engine.remove(id);
+        vehiclePrediction?.rendering.delete(marker);
+        AnimationManager.cancelAnimation(id);
+        removeMinimalTooltip(marker);
+        marker.closePopup();
+        marker.unbindPopup();
+        map.removeLayer(marker);
+        marker.off();
+        marker._renderPopup = null;
     },
-    
-    removeStyle(styleId) {
-        const style = document.getElementById(styleId);
-        if (style) {
-            style.remove();
-            this.styles.delete(styleId);
-        }
-    },
-    
-    clearAll() {
-        this.styles.forEach((_, id) => this.removeStyle(id));
+
+    get(id) { return this.active.get(id); },
+    has(id) { return this.active.has(id); },
+    clear() {
+        for (const id of this.active.keys()) this.release(id);
     }
 };
-// ==================== FIN STYLE MANAGER ====================
-
 
 function showLoadingScreen() {
     const loadingScreen = document.getElementById('loading-screen');
@@ -2139,7 +2034,8 @@ let globalStopSpinner = null;
 let HorairesCharges = false;
 
 function showUpdatePopupPourHoraires() {
-    window.open('schedule.html?lang=' + (window.i18n ? window.i18n.currentLang : 'fr'), '_blank');
+    const query = new URLSearchParams({ lang: window.i18n?.currentLang || 'fr', network: window.ACTIVE_NETWORK });
+    window.open('schedule.html?' + query, '_blank');
 }
 
 function showUpdatePopupLocalBus(link) {
@@ -2164,13 +2060,11 @@ function showUpdatePopupLocalBus(link) {
     
     
     
-    popup.style.display = 'flex'; 
+    popup.classList.add('is-open');
     
     if (selectedLine) {
         resetMapView();            
     }
-
-    setMenuBtmVisible(false);
 }
 
 
@@ -2179,23 +2073,14 @@ function showUpdatePopup(link) {
     const boutonFermer = document.getElementById('close-popup');
     boutonFermer.style.display = 'flex';
     const iframe = document.getElementById('webview-frame');
-    const currentLang = i18n.currentLang;
-    const hasParams = link.includes('?');
-    const langParam = `lang=${currentLang}`;
+    const url = new URL(link, location.href);
+    url.searchParams.set('lang', i18n.currentLang);
+    if (url.origin === location.origin) url.searchParams.set('network', window.ACTIVE_NETWORK);
     popup.classList.remove('closepop');
-    
-
-    const popupContent = document.querySelector('.popup-content');
-    popupContent.style.position = 'relative';
-    
-    if (hasParams) {
-        iframe.src = `${link}&${langParam}`;
-    } else {
-        iframe.src = `${link}?${langParam}`;
-    }
+    document.querySelector('.popup-content').style.position = 'relative';
+    iframe.src = url.href;
         
-    popup.style.display = 'flex'; 
-    setMenuBtmVisible(false);
+    popup.classList.add('is-open');
     if (selectedLine) {
         resetMapView();            
     }
@@ -2231,6 +2116,7 @@ function startWindowsSpinnerAnimation(elementId, interval = 30) {
 
 function showUpdatePopupmusic(link) {
     const popup = document.getElementById('update-popup');
+    popup.classList.remove('closepop');
     const iframe = document.getElementById('webview-frame');
     const currentLang = i18n.currentLang;
     const hasParams = link.includes('?');
@@ -2244,22 +2130,10 @@ function showUpdatePopupmusic(link) {
         iframe.src = `${link}?${langParam}`;
     }
     
-    popup.style.display = 'flex'; 
-    const menubottom1 = document.getElementById('menubtm');
-    const menu = document.getElementById('menu');
-    const menubotom = document.getElementById('menubottom');
-
-    menubottom1.classList.remove('slide-downb');
-    menubottom1.classList.add('slide-upb');
+    popup.classList.add('is-open');
     if (selectedLine) {
         resetMapView();            
     }
-
-    menubottom1.addEventListener('transitionend', () => {
-        if (menubottom1.classList.contains('slide-up')) {
-            menubottom1.style.display = 'none';
-        }
-    }, { once: true });
 }
 
 window.addEventListener('message', function(event) {
@@ -2284,7 +2158,7 @@ function focusOnVehicle(vehicleId) {
     try {        
         closeUpdatePopup();
         
-        const marker = Object.values(markers).find(m => m.id === vehicleId);
+        const marker = findMarkerByVehicleId(vehicleId);
         
         if (!marker) {
             toastBottomRight.error('La position du véhicule est indisponible');
@@ -2294,10 +2168,11 @@ function focusOnVehicle(vehicleId) {
         
         
         try {
+            if (!map.hasLayer(marker)) resetMapView();
             smoothFlyTo(marker.getLatLng(), Math.max(mapInstance.getZoom(), 15));
             marker.openPopup();
-            
-            const markerIcon = marker._icon.querySelector('.marker-icon');
+
+            const markerIcon = marker.getElement()?.querySelector('.marker-icon');
             if (!markerIcon) {
                 toastBottomRight.error('La position du véhicule est indisponible');
                 soundsUX('MBF_NotificationError');
@@ -2373,28 +2248,19 @@ function closeUpdatePopup() {
     const iframe = document.getElementById('webview-frame');
     hideLanguageSwitcher();
 
-    if (iframe.dataset.originalSrc) {
-        const timestamp = new Date().getTime();
-        iframe.src = iframe.dataset.originalSrc + (iframe.dataset.originalSrc.includes('?') ? '&' : '?') + 'cache=' + timestamp;
-    } else {
-        if (iframe.src && iframe.src !== "") {
-            iframe.dataset.originalSrc = iframe.src;
-            const timestamp = new Date().getTime();
-            iframe.src = iframe.src + (iframe.src.includes('?') ? '&' : '?') + 'cache=' + timestamp;
-        } else {
-            iframe.src = "";
-        }
+    iframe.removeAttribute('src');
+    if (!navWindow || navWindow.closed) {
+        clearInterval(navIntervalId);
+        navIntervalId = null;
+        navVehicleId = null;
     }
 
     popup.classList.add('closepop');
     setTimeout(() => {
-        popup.style.display = 'none';
-        popup1.style.display = 'none';
+        if (!popup.classList.contains('closepop')) return;
+        popup.classList.remove('is-open');
+        if (popup1) popup1.style.display = 'none';
     }, 300);
-
-    if (!BottomSheet.expanded) {
-        setMenuBtmVisible(true);
-    }
 }
 
 
@@ -2419,68 +2285,31 @@ function setStatusBarColor(color) {
 function hideLoadingScreen() {
     const loadingScreen = document.getElementById('loading-screen');
 
-    if (localStorage.getItem('buildversion') !== window.BUILD_VERSION) {
-        setTimeout(() => {
-        localStorage.setItem('termsconds', 'false');
-        localStorage.setItem('locateonstart', 'true');
-        window.updating = true;
-        disparaitrelelogo();
-        const loadingtext = document.getElementById('loading-text');
-        loadingtext.textContent = 'Mise à jour en cours ' + window.VERSION_NAME;
-        ProgressOverlay.setLabel('Copying logic-' + window.VERSION_NAME + '-' + window.BUILD_VERSION + '.js');
-        let progress = 0;
+    localStorage.setItem('buildversion', window.BUILD_VERSION);
+    const logoscr = document.getElementById('logoscr');
+    logoscr.classList.add('logoscrappp');
+    loadingScreen.classList.add('logoscrapppp');
+    loadingScreen.style.pointerEvents = 'none';
+    window.isMenuShowed = false;
 
-        const intervalId = setInterval(() => {
-            progress++;
-            updateLoadingProgress(progress);
-
-            if (progress >= 100) {
-                clearInterval(intervalId); 
-                window.location.reload();
-            }
-        }, 30);
-
-        soundsUX('MBF_NotificationInfo');
-        localStorage.setItem('buildversion', window.BUILD_VERSION);
-
-        }, 500);
-
-
-    } else {
-        const logoscr = document.getElementById('logoscr');
-        logoscr.classList.add('logoscrappp');
-        loadingScreen.classList.add('logoscrapppp');
-        loadingScreen.style.pointerEvents = 'none';
-        const menubottom1 = document.getElementById('menubtm');
-        menubottom1.style.display = 'flex';
-        window.isMenuShowed = false;
-
-        if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
-            MyBusFinderWelcome.open();
-        }
-
-
-        if (window.matchMedia('(prefers-color-scheme: light)').matches) {
-            setStatusBarColor('#ffffff');
-        } else {
-            setStatusBarColor('#000000');
-        }
-
-        if (localStorage.getItem('nepasafficheraccueil') === 'true') {
-            setTimeout(() => {
-                menubottom1.classList.remove('slide-upb');
-                menubottom1.classList.add('slide-downb');
-            }, 10);
-        }
-
-        setTimeout(() => {
-            loadingScreen.style.display = 'none';
-        }, 300);
+    if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
+        MyBusFinderWelcome.open();
     }
+
+
+    if (window.matchMedia('(prefers-color-scheme: light)').matches) {
+        setStatusBarColor('#ffffff');
+    } else {
+        setStatusBarColor('#000000');
+    }
+
+    setTimeout(() => {
+        loadingScreen.style.display = 'none';
+    }, 300);
 }
 
 
-document.addEventListener('DOMContentLoaded', initializeApp);
+
 const doc = document;
 showLoadingScreen();
 
@@ -2711,7 +2540,7 @@ async function loadLineColors(routesFileContent) {
             return;
         }
         
-        if (typeof routes === 'undefined') window.routes = {};
+        window.routes ??= Object.create(null);
         if (typeof lineColors === 'undefined') window.lineColors = {};
         if (typeof lineName === 'undefined') window.lineName = {};
         
@@ -2753,7 +2582,7 @@ async function loadLineColors(routesFileContent) {
            
             const routeId = values[routeIdIndex];
             if (routeId) {
-                routes[routeId] = {
+                window.routes[routeId] = {
                     short_name: shortNameIndex !== -1 && values[shortNameIndex] ? values[shortNameIndex] : '',
                     long_name: longNameIndex !== -1 && values[longNameIndex] ? values[longNameIndex] : '',
                     route_type: routeTypeIndex !== -1 ? parseInt(values[routeTypeIndex] || '0', 10) : 0,
@@ -3277,159 +3106,21 @@ function updateLoadingProgress(percentage) {
 }
 
 async function loadGTFSDataOptimized() {
-    try {
-        setTimeout(() => {
-            showLoadingOverlay();
-        }, 200);        
-        
-        let progress = 0;
-        const updateProgress = (step, total) => {
-            progress = Math.round((step / total) * 100);
-            updateLoadingProgress(progress);
-        };
-        
-        updateProgress(0, 4);
-        soundsUX('MBF_Popup');
-
-        console.log('Vérification des endpoints...');
-        const infoResponse = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=info'), {
-            cache: 'no-store'
-        });
-        
-        if (!infoResponse.ok) {
-            const errorText = await infoResponse.text();
-            console.error('Erreur info endpoint', errorText);
-            throw new Error(`Endpoint info invalide ${infoResponse.status}`);
-        }
-        
-        const serverInfo = await infoResponse.json();
-        console.log('Info serveur:', serverInfo);
-        
-        if (!serverInfo.routes_exists) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
-        }
-
-        // ── ROUTES ──────────────────────────────────────────────
-        updateProgress(1, 4);
-        updateLoadingProgress(25);
-        setTimeout(() => ProgressOverlay.setLabel(t('loadingroutes')), 100);
-
-        console.log('Chargement des lignes...');
-        const routesResponse = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=routes'), {
-            cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-        });
-        
-        if (!routesResponse.ok) {
-            const errorText = await routesResponse.text();
-            console.error('Erreur routes', errorText);
-            try {
-                const errorJson = JSON.parse(errorText);
-                throw new Error(`Erreur routes (${routesResponse.status}): ${errorJson.error || errorText}`);
-            } catch (e) {
-                throw new Error(`Erreur routes (${routesResponse.status}): ${errorText}`);
-            }
-        }
-        
-        const routesData = await routesResponse.json();
-        console.log('Routes chargées:', Object.keys(routesData).length, 'lignes');
-        
-        Object.entries(routesData).forEach(([routeId, data]) => {
-            lineColors[routeId] = data.c ? `#${data.c}` : '#FFFFFF';
-            lineName[routeId]   = data.s || data.l || routeId;
-        });
-
-        // ── STOPS ────────────────────────────────────────────────
-        updateProgress(2, 4);
-        updateLoadingProgress(50);
-        setTimeout(() => ProgressOverlay.setLabel(t('loadingstops')), 150);
-
-        console.log('Chargement des stops...');
-        const stopsResponse = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=stops'), {
-            cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-        });
-        
-        if (!stopsResponse.ok) {
-            const errorText = await stopsResponse.text();
-            console.error('Erreur stops:', errorText);
-            throw new Error(`Erreur stops (${stopsResponse.status}): ${errorText}`);
-        }
-        
-        const stopsData = await stopsResponse.json();
-        console.log('Stops chargés:', Object.keys(stopsData).length, 'arrêts');
-        
-        Object.entries(stopsData).forEach(([stopId, data]) => {
-            stopIds.push(stopId);
-            stopNameMap[stopId] = data.n || stopId;
-        });
-
-        // ── STOP TIMES (chargement non bloquant avec worker) ─────────
-        updateProgress(3, 4);
-        updateLoadingProgress(75);
-        setTimeout(() => ProgressOverlay.setLabel(t('loadingtimetables')), 200);
-
-        window.staticStopTimes = {};
-        window.stopTimesReady  = false;
-
-        window.stopTimesPromise = Promise.resolve();
-
-        // ── FIN ──────────────────────────────────────────────────
-        if (!window.updating) {
-            updateProgress(4, 4);
-            updateLoadingProgress(100);
-            setTimeout(() => ProgressOverlay.setLabel(t('loadingdone')), 200);
-        }
-        
-        apparaitrelelogo();
-        
-        console.log('Données GTFS chargées', {
-            routes:    Object.keys(lineColors).length,
-            stops:     stopIds.length,
-            trips:     Object.keys(window.staticStopTimes || {}).length,
-            memoryUsed: performance.memory
-                ? `${(performance.memory.usedJSHeapSize / 1048576).toFixed(2)} MB`
-                : 'N/A'
-        });
-        
-        return {
-            lineColors,
-            lineName,
-            stopIds,
-            stopNameMap,
-            staticStopTimes: window.staticStopTimes
-        };
-        
-    } catch (error) {
-        console.error('Erreur lors du chargement gtfs', error);
-        console.error('Stack:', error.stack);
-        
-        hideLoadingOverlay();
-        
-        const errorMessage = error.message || 'Erreur inconnue';
-        toastBottomRight.error('Une erreur interne est survenue ! Prière contacter le support MyBusFinder en leur indiquant ce code d\'erreur : ' + errorMessage);
-            showFluentPopup({
-                title: t("crashed"),
-                message: `${t("crashedtext")} ${errorMessage}`,
-                buttons: {
-                    primary: t("clearcache"),
-                    primaryAction: () => {
-                        clearGTFSCache();
-                        clearVehicleCache()
-                        setTimeout(() => {
-                            window.location.reload();
-                        }, 1000);
-                    },
-                    secondary: t("understood"),
-                    secondaryAction: () => {
-                        fluentPopupManager.close();
-                    }
-                }
-            });
-        soundsUX('MBF_NotificationError');
-        
-        throw error;
+    const epoch = networkEpoch;
+    const core = await currentTransitSource().core();
+    if (epoch !== networkEpoch) return;
+    transitCore = core;
+    for (const [routeId, route] of Object.entries(core.routes)) {
+        lineColors[routeId] = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#FFFFFF';
+        lineName[routeId] = route.s || route.l || routeId;
     }
+    for (const [stopId, stop] of Object.entries(core.stops)) {
+        stopIds.push(stopId);
+        stopNameMap[stopId] = stop.n || stopId;
+    }
+    updateLoadingProgress(100);
+    apparaitrelelogo();
+    return { lineColors, lineName, stopIds, stopNameMap };
 }
 
 async function getServerCacheInfo() {
@@ -3465,9 +3156,7 @@ async function initializeGTFS() {
         
         console.log(`GTFS chargé en ${loadTime}s`);
         
-        if (window.location.search.includes('debug')) {
-            await getServerCacheInfo();
-        }
+        if (!runningPlugin && window.location.search.includes('debug')) void getServerCacheInfo();
         
         return data;
         
@@ -3528,9 +3217,9 @@ async function checkGTFSUpdate() {
 
 
 async function clearGTFSCache() {
+    if (runningPlugin) { void softSwitchNetwork(window.ACTIVE_NETWORK, true, true); return; }
     try {
         const db = await initDB();
-        localStorage.clear();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(STORE_NAME, 'readwrite');
             const store = transaction.objectStore(STORE_NAME);
@@ -3551,15 +3240,11 @@ async function clearGTFSCache() {
     }
 }
 
-async function decodeProtobuf(buffer) {
-            const root = await protobuf.load('gtfs-realtime.proto');
-            const FeedMessage = root.lookupType('transit_realtime.FeedMessage');
-            const message = FeedMessage.decode(new Uint8Array(buffer));
-            return FeedMessage.toObject(message, { longs: String });
-        }
+
 
         window.addEventListener('message', function(event) {
-    if (event.data.type === 'vehicleSelected') {
+    if (event.origin === location.origin && event.source === document.getElementById('webview-frame')?.contentWindow &&
+        event.data?.type === 'vehicleSelected' && event.data.network === window.ACTIVE_NETWORK) {
         const vehicleId = event.data.vehicleId;
         const tripId = event.data.tripId;
         const stopId = event.data.stopId;
@@ -3570,7 +3255,8 @@ async function decodeProtobuf(buffer) {
         if (typeof BottomSheet !== 'undefined') BottomSheet.collapse();
 
         const marker = findMarkerByVehicleId(vehicleId);
-        if (marker) {
+        if (marker && (!tripId || marker.vehicleData?.trip?.tripId === tripId)) {
+            closeUpdatePopup();
             smoothCenterMarker(marker);
             
             marker.openPopup();
@@ -3607,17 +3293,14 @@ async function decodeProtobuf(buffer) {
 });
 
 function findMarkerByVehicleId(vehicleId) {
-    for (const [id, marker] of Object.entries(markers)) {
-        if (marker.id === vehicleId) {
-            return marker;
-        }
-    }
-    return null;
+    if (!vehicleId) return null;
+    const direct = markerPool.get(vehicleId);
+    if (direct) return direct;
+    const matching = [...markerPool.active.values()].filter(marker =>
+        marker.vehicleData?.vehicle?.id === vehicleId || marker.vehicleData?.vehicle?.label === vehicleId);
+    return matching.length === 1 ? matching[0] : null;
 }
 
-let lastActiveMarkerId = null;
-
-let lastActiveColor = null;
 window.isMenuShowed = false;
 
 // ==================== TEXT COLOR UTILS ====================
@@ -3738,76 +3421,15 @@ const TextColorUtils = {
 // ==================== FIN TEXT COLOR UTILS ====================
 
 
-const markerCache = {
-    colors: new Map(),
-    icons: new Map(),
-    styles: new Set()
-};
-
-function getCachedColors(route_id) {
-    if (markerCache.colors.has(route_id)) {
-        return markerCache.colors.get(route_id);
-    }
-    
-    const color = lineColors[route_id] || '#000000';
+function createVehicleIcon(color, marker) {
     const lighterColor = adjustBrightness(color, 30);
     const darkerColor = adjustBrightness(color, -20);
-    
-    const colors = { color, lighterColor, darkerColor };
-    markerCache.colors.set(route_id, colors);
-    return colors;
-}
+    const gradientId = 'vehicle-arrow-' + L.stamp(marker);
 
-function ensurePulseStyle(route_id) {
-    const styleId = `pulse-style-${route_id}`;
-    
-    if (markerCache.styles.has(styleId)) {
-        return;
-    }
-    
-    const { color } = getCachedColors(route_id);
-    
-    const pulseAnimation = `
-        @keyframes pulse-${route_id} {
-            0% { 
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), 
-                           0 2px 6px rgba(0, 0, 0, 0.15),
-                           inset 0 1px 0 rgba(255, 255, 255, 0.3),
-                           0 0 0 0 ${color}40;
-            }
-            50% {
-                box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3), 
-                           0 3px 8px rgba(0, 0, 0, 0.2),
-                           inset 0 1px 0 rgba(255, 255, 255, 0.4),
-                           0 0 0 8px ${color}20;
-            }
-            100% { 
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), 
-                           0 2px 6px rgba(0, 0, 0, 0.15),
-                           inset 0 1px 0 rgba(255, 255, 255, 0.3),
-                           0 0 0 0 ${color}00;
-            }
-        }
-    `;
-
-    const style = document.createElement('style');
-    style.id = styleId;
-    style.textContent = pulseAnimation;
-    document.head.appendChild(style);
-    markerCache.styles.add(styleId);
-}
-
-function createCachedIcon(route_id, bearing = 0) {
-    const cacheKey = `${route_id}-${Math.floor(bearing / 5) * 5}`; 
-    
-    if (markerCache.icons.has(cacheKey)) {
-        return markerCache.icons.get(cacheKey);
-    }
-    
-    const { color, lighterColor, darkerColor } = getCachedColors(route_id);
-    
     const markerHtmlStyles = `
         background: linear-gradient(135deg, ${lighterColor} 0%, ${color} 50%, ${darkerColor} 100%);
+        --vehicle-pulse-mid: ${color}20;
+        --vehicle-pulse-end: ${color}00;
         width: 12px;
         height: 12px;
         display: block;
@@ -3826,12 +3448,12 @@ function createCachedIcon(route_id, bearing = 0) {
             position: absolute;
             width: 16px;
             height: 16px;
-            left: 4px;
-            top: -2px;
+            left: calc(50% - 2px);
+            top: calc(50% - 8px);
             will-change: all;
-            transform-origin: 2px; 
-            transform: rotate(${bearing - 90}deg);
-            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);"
+            transform-origin: 2px 50%;
+            transform: rotate(-90deg);
+            transition: var(--mbf-arrow-transition, all 0.4s cubic-bezier(0.4, 0, 0.2, 1));"
             viewBox="0 0 24 24">
             
             <path 
@@ -3854,7 +3476,7 @@ function createCachedIcon(route_id, bearing = 0) {
             />
             
             <defs>
-                <linearGradient id="arrow-gradient-${route_id}" x1="0%" y1="0%" x2="100%" y2="100%">
+                <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" style="stop-color:${lighterColor};stop-opacity:1" />
                     <stop offset="100%" style="stop-color:${darkerColor};stop-opacity:1" />
                 </linearGradient>
@@ -3862,7 +3484,7 @@ function createCachedIcon(route_id, bearing = 0) {
             <path 
                 d="M8 4 L16 12 L8 20"
                 fill="none"
-                stroke="url(#arrow-gradient-${route_id})"
+                stroke="url(#${gradientId})"
                 stroke-width="3"
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -3871,178 +3493,79 @@ function createCachedIcon(route_id, bearing = 0) {
         </svg>
     `;
 
-    const icon = L.divIcon({
+    return L.divIcon({
         className: "my-custom-pin-enhanced",
         iconAnchor: [0, 0],
         popupAnchor: [0, -5],
         html: `
             <div style="position: relative;" class="marker-container">
-                <span style="${markerHtmlStyles}" 
-                      class="marker-icon enhanced-marker" 
-                      onmouseover="this.style.transform='scale(1.2)'; this.style.animation='pulse-${route_id} 1.5s infinite';"
-                      onmouseout="this.style.transform='scale(1)'; this.style.animation='none';" />
-                ${arrowSvg}
+                <span style="${markerHtmlStyles}" class="marker-icon enhanced-marker">
+                    ${arrowSvg}
+                </span>
             </div>
         `
     });
     
-    markerCache.icons.set(cacheKey, icon);
-    return icon;
 }
 
-const StyleCleanupManager = {
-    lastCleanup: Date.now(),
-    cleanupInterval: 30000, 
-    
-    check() {
-        const now = Date.now();
-        if (now - this.lastCleanup > this.cleanupInterval) {
-            this.cleanup();
-            this.lastCleanup = now;
-        }
-    },
-    
-    cleanup() {
-        const styles = document.querySelectorAll('.menu-color-style');
-        if (styles.length > 5) {
-            styles.forEach((style, index) => {
-                if (index < styles.length - 2) {
-                    style.remove();
-                }
-            });
-        }
+function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._displayBearing ?? marker._bearing : marker._bearing) {
+    const icon = marker.getElement();
+    if (!icon) return;
+    if (marker._bearingIcon !== icon || (marker._bearingPointer && !marker._bearingPointer.isConnected)) {
+        marker._bearingIcon = icon;
+        marker._bearingPointer = icon.querySelector('.marker-arrow');
     }
-};
-
-function updateMenuBtmColor(color, routeId) {
-    const menubtm = document.getElementById('menubtm');
-    if (!menubtm) return;
-    
-    StyleCleanupManager.check();
-    
-    requestAnimationFrame(() => {
-        menubtm.style.backgroundColor = `${color}9c`;
-        
-        const textColor = TextColorUtils.getOptimal(color);
-        const invert = textColor === '#1a1a1a' ? 'invert(1)' : 'invert(0)';
-        
-        const images = document.querySelectorAll('#menubtm img');
-        images.forEach(img => {
-            img.style.filter = invert;
-        });
-        
-        return StyleManager.applyMenuStyle(textColor);
-    });
+    const pointer = marker._bearingPointer;
+    if (!pointer) return;
+    const animated = pointer.style.getPropertyValue('--mbf-arrow-transition') === 'none';
+    if (vehiclePrediction && !animated) pointer.style.setProperty('--mbf-arrow-transition', 'none');
+    if (!vehiclePrediction && animated) pointer.style.removeProperty('--mbf-arrow-transition');
+    const visible = Number.isFinite(bearing);
+    const visibility = visible ? '' : 'hidden';
+    if (pointer.style.visibility !== visibility) pointer.style.visibility = visibility;
+    if (marker._paintedBearingPointer !== pointer || !Number.isFinite(marker._displayBearing) || !visible ||
+        Math.abs(bearing - marker._displayBearing) > 0.25) {
+        pointer.style.transform = `rotate(${(bearing ?? 0) - 90}deg)`;
+        marker._displayBearing = bearing;
+        marker._paintedBearingPointer = pointer;
+    }
 }
 
-function createColoredMarker(lat, lon, route_id, bearing = 0) {
-    const generateUniqueId = () => `popup-style-${Math.random().toString(36).substr(2, 9)}`;
-    
-    ensurePulseStyle(route_id);
-    const icon = createCachedIcon(route_id, bearing);
-    
-    const marker = L.marker([lat, lon], { icon });
-    const styleId = generateUniqueId();
-    const { color } = getCachedColors(route_id);
-    
-    marker.on('popupopen', function(e) {
-        const menubtm = document.getElementById('menubtm');
-        safeVibrate([50]);
-        const consulted = parseInt(localStorage.getItem('mbf_vehicles_consulted') || '0', 10);
-        localStorage.setItem('mbf_vehicles_consulted', (consulted + 1).toString());
-        soundsUX('MBF_VehicleOpen');
-        saveAndFilterSingleLine(route_id);
-
-        if (menubtm) {
-            const markerId = marker.id;
-
-            if (lastActiveMarkerId !== null && lastActiveMarkerId !== markerId && lastActiveColor !== null) {
-                const styleId = updateMenuBtmColor(color, route_id);
-                marker.styleId = styleId;
-            } else {
-                const styleId = updateMenuBtmColor(color, route_id);
-                marker.styleId = styleId;
+function bindVehiclePopup(marker) {
+    marker.bindPopup(L.popup());
+    marker.on({
+        add() { updateVehicleBearing(marker); recordVehiclePositionTrace(marker, 'ajout à la carte'); queuePredictionRender(); },
+        remove() { recordVehiclePositionTrace(marker, 'retrait de la carte'); },
+        move() { marker.minimalPopup?.setLatLng(marker.getLatLng()); },
+        popupopen(event) {
+            openVehicleMarker = marker;
+            removeMinimalTooltip(marker);
+            safeVibrate([50]);
+            soundsUX('MBF_VehicleOpen');
+            const consulted = parseInt(localStorage.getItem('mbf_vehicles_consulted') || '0', 10);
+            localStorage.setItem('mbf_vehicles_consulted', String(consulted + 1));
+            event.popup.setContent(marker._renderPopup());
+            marker._popupGenerated = true;
+            updateVehiclePopupTimes(marker);
+            queuePredictionRender();
+            event.popup._contentNode?.parentElement?.classList.remove('hide');
+            event.popup._contentNode?.parentElement?.classList.add('show');
+            saveAndFilterSingleLine(marker.line);
+        },
+        popupclose(event) {
+            if (openVehicleMarker === marker) {
+                if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
+                openVehicleMarker = null;
+                restoreFilterState();
             }
-            
-            lastActiveMarkerId = markerId;
-            lastActiveColor = color;
+            safeVibrate([50]);
+            soundsUX('MBF_VehicleClose');
+            event.popup._contentNode?.parentElement?.classList.remove('show');
+            event.popup._contentNode?.parentElement?.classList.add('hide');
+            updateMinimalPopupsGlobal();
         }
     });
-
-    marker.on('popupclose', async function(e) {
-        const menubtm = document.getElementById('menubtm');
-        safeVibrate([50]);
-        soundsUX('MBF_VehicleClose');
-        restoreFilterState();
-        
-        if (menubtm) {
-            try {
-                setTimeout(async () => {
-                    if (lastActiveMarkerId === marker.id) {
-                        const data = await getSetvar();
-                        
-                        if (data) {
-                            requestAnimationFrame(() => {
-                                const menubtmCurrentTransition = window.getComputedStyle(menubtm).transition;
-                                
-                                if (!menubtmCurrentTransition.includes('background-color')) {
-                                    menubtm.style.transition = menubtmCurrentTransition 
-                                        ? `${menubtmCurrentTransition}, background-color 0.5s ease` 
-                                        : 'background-color 0.5s ease';
-                                }
-                                
-                                menubtm.style.backgroundColor = `${window.colorbkg9c}`;
-                                
-                                document.querySelectorAll('.menu-color-style').forEach(style => style.remove());
-                                
-                                const styleSheet = document.createElement('style');
-                                styleSheet.id = styleId;
-                                styleSheet.classList.add('menu-color-style');
-                                
-                                styleSheet.textContent = `
-                                    #menubtm * {
-                                        color: white !important;
-                                    }
-                                `;
-                                
-                                document.querySelectorAll('#menubtm img').forEach(img => {
-                                    img.style.filter = 'invert(0)';
-                                });
-                                
-                                document.head.appendChild(styleSheet);
-                                
-                                lastActiveMarkerId = null;
-                                lastActiveColor = null;
-                                
-                                if (marker.styleId) {
-                                    const oldStyle = document.getElementById(marker.styleId);
-                                    if (oldStyle) {
-                                        oldStyle.remove();
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }, 50);
-            } catch (error) {
-                return false;
-            }
-        }
-    });
-    
-    return marker;
 }
-
-function clearMarkerCache() {
-    markerCache.colors.clear();
-    markerCache.icons.clear();
-    markerCache.styles.forEach(styleId => {
-        const style = document.getElementById(styleId);
-        if (style) style.remove();
-    });
-    markerCache.styles.clear();
-}
-
 
 function shouldRenderMarker(marker) {
     const zoom = map.getZoom();
@@ -4101,13 +3624,11 @@ const AnimationManager = {
     },
     
     animateMarker(marker, newPosition, duration = 1000) {
+        if (vehiclePrediction) return;
         const markerId = marker.id;
         
         // Annuler l'animation existante
-        if (this.activeAnimations.has(markerId)) {
-            cancelAnimationFrame(this.activeAnimations.get(markerId).frameId);
-        }
-        
+        this.cancelAnimation(markerId);
         const startLatLng = marker.getLatLng();
         const endLatLng = L.latLng(newPosition[0], newPosition[1]);
         
@@ -4121,6 +3642,7 @@ const AnimationManager = {
         const startTime = performance.now();
         
         const animate = (time) => {
+            if (vehiclePrediction || !this.activeAnimations.has(markerId)) return;
             const elapsed = time - startTime;
             const progress = Math.min(elapsed / duration, 1);
             const easedProgress = this.easeInOutQuad(progress);
@@ -4170,27 +3692,18 @@ let gtfsInitialized = false;
 
 
 async function loadGeoJsonLines() {
+    const epoch = networkEpoch;
+    const activeMap = map;
     try {
-        const response = await fetch(netPath('proxy-cors/proxy_geojson.php'));
-        const geoJsonData = await response.json();
+        if (runningPlugin?.options.routeShapes === false) return;
+        const { data: geoJsonData } = await currentTransitSource().geometry();
+        if (epoch !== networkEpoch || activeMap !== map) return;
 
-        currentZoomLevel = map.getZoom();
         
-        const activeLinesSet = new Set();
-        markerPool.active.forEach((marker) => {
-            if (marker.line) {
-                activeLinesSet.add(marker.line);
-            }
-        });
-
-        const busLines = L.geoJSON(geoJsonData, {
+        L.geoJSON(geoJsonData, {
             renderer: L.canvas(),
-            filter: function(feature) {
-                if (feature.geometry.type === 'LineString') {
-                    return activeLinesSet.has(feature.properties.route_id);
-                }
-                return false; 
-            },
+            filter: feature => feature.properties?.route_id != null &&
+                ['LineString', 'MultiLineString'].includes(feature.geometry?.type),
             style: function(feature) {
                 return {
                     color: lineColors[feature.properties.route_id] || '#3388ff',
@@ -4203,120 +3716,102 @@ async function loadGeoJsonLines() {
                 };
             },
             onEachFeature: function(feature, layer) {
-                if (feature.properties && feature.properties.route_id) {
-                    geoJsonLines.push(layer);
-                }
+                geoJsonLines.push(layer);
             }
-        }).addTo(map);
+        });
+        updateLinesDisplay();
     } catch (error) {
-        console.error('Erreur lors du chargement des lignes GeoJSON', error);
+        if (epoch === networkEpoch && error.name !== 'AbortError') {
+            console.error('Erreur lors du chargement des lignes GeoJSON', error);
+        }
     }
 }
 
+let stopRenderer;
+
+function resetStopMarkers() {
+    if (window._stopZoomHandler && map) map.off('zoomend', window._stopZoomHandler);
+    if (window._stopLayerGroup && map) map.removeLayer(window._stopLayerGroup);
+    if (stopRenderer && map) map.removeLayer(stopRenderer);
+    stopRenderer = null;
+    window._stopLayerGroup = null;
+    window._stopZoomHandler = null;
+    window._stopMarkersLoaded = false;
+    window._stopClusters = [];
+}
+
 async function loadBusStopMarkers() {
-    if (window._stopMarkersLoaded) {
-        if (window._stopZoomHandler) map.off('zoomend', window._stopZoomHandler);
-        if (window._stopLayerGroup && map.hasLayer(window._stopLayerGroup)) {
-            map.removeLayer(window._stopLayerGroup);
-        }
-        window._stopLayerGroup = null;
-        window._stopZoomHandler = null;
-        window._stopMarkersLoaded = false;
-    }
-    if (window._stopMarkersLoaded) return;
+    if (window._stopMarkersLoaded || !map || map !== window.mapInstance) return;
+    const epoch = networkEpoch;
+    const activeMap = map;
     window._stopMarkersLoaded = true;
-
     try {
-        const response = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=stops'));
-        if (!response.ok) return;
-        const stopsData = await response.json();
+        const { stops } = await currentTransitSource().core();
+        if (epoch !== networkEpoch || activeMap !== window.mapInstance) return;
 
-        const byName = {};
-        Object.entries(stopsData).forEach(([stopId, data]) => {
-            const lat  = parseFloat(data.lat ?? data.stop_lat ?? 0);
-            const lon  = parseFloat(data.lon ?? data.stop_lon ?? data.lng ?? 0);
-            const name = (data.n ?? data.stop_name ?? stopId).trim();
-            if (!lat || !lon || isNaN(lat) || isNaN(lon)) return;
-            const key = name.toLowerCase();
-            if (!byName[key]) byName[key] = { name, stopIds: [], lats: [], lons: [] };
-            byName[key].stopIds.push(stopId);
-            byName[key].lats.push(lat);
-            byName[key].lons.push(lon);
-        });
-
-        const clusters = Object.values(byName).map(g => ({
-            name: g.name,
-            stopIds: g.stopIds,
-            lat: g.lats.reduce((a, b) => a + b, 0) / g.lats.length,
-            lon: g.lons.reduce((a, b) => a + b, 0) / g.lons.length,
+        const grouped = new Map();
+        for (const [stopId, stop] of Object.entries(stops)) {
+            if (stop.type && stop.type !== '0') continue;
+            const station = stop.parent && Object.hasOwn(stops, stop.parent) ? stops[stop.parent] : null;
+            const lat = Transit.finiteNumber(stop.lat);
+            const lon = Transit.finiteNumber(stop.lon);
+            if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+            const key = station ? 'station:' + stop.parent : 'stop:' + stopId;
+            if (!grouped.has(key)) grouped.set(key, {
+                name: station?.n || stop.n || stopId, stopIds: [], station,
+                lat: 0, lon: 0, platform: stop.platform
+            });
+            const group = grouped.get(key);
+            group.stopIds.push(stopId);
+            group.lat += lat;
+            group.lon += lon;
+        }
+        const clusters = [...grouped.values()].map(group => ({
+            name: !group.station && group.platform ? group.name + ' · Quai ' + group.platform : group.name,
+            stopIds: group.stopIds,
+            lat: group.lat / group.stopIds.length,
+            lon: group.lon / group.stopIds.length
         }));
 
-        if (!map.getPane('stopsPane')) {
-            map.createPane('stopsPane');
-            map.getPane('stopsPane').style.zIndex = 450;
+        if (!activeMap.getPane('stopsPane')) {
+            activeMap.createPane('stopsPane');
+            activeMap.getPane('stopsPane').style.zIndex = 450;
         }
-
-        const renderer = L.canvas({ padding: 0.5 });
-        window._stopLayerGroup = L.layerGroup();
-
-        clusters.forEach(cluster => {
-            const circleVisible = L.circleMarker([cluster.lat, cluster.lon], {
-                renderer,
-                pane: 'stopsPane',
-                radius: 4,
-                fillColor: '#ffffff',
-                fillOpacity: 1,
-                color: 'rgba(0,0,0,0.55)',
-                weight: 1.5,
-                interactive: false,
-                bubblingMouseEvents: false
+        const renderer = stopRenderer = L.canvas({ pane: 'stopsPane', padding: 0.5 });
+        const layer = L.layerGroup();
+        window._stopLayerGroup = layer;
+        for (const cluster of clusters) {
+            const circle = L.circleMarker([cluster.lat, cluster.lon], {
+                renderer, pane: 'stopsPane', radius: 4, fillColor: '#ffffff', fillOpacity: 1,
+                color: 'rgba(0,0,0,0.55)', weight: 1.5, interactive: false, bubblingMouseEvents: false
             });
-
-            const circleTap = L.circleMarker([cluster.lat, cluster.lon], {
-                renderer,
-                pane: 'stopsPane',
-                radius: 16,
-                fillColor: '#000',
-                fillOpacity: 0,
-                color: 'transparent',
-                weight: 0,
-                interactive: true,
-                bubblingMouseEvents: false
+            const target = L.circleMarker([cluster.lat, cluster.lon], {
+                renderer, pane: 'stopsPane', radius: 16, fillOpacity: 0,
+                color: 'transparent', weight: 0, interactive: true, bubblingMouseEvents: false
             });
-
-            circleTap.on('click', e => {
-                L.DomEvent.stopPropagation(e);
-                openStopInBottomSheet(cluster.stopIds, cluster.name);
+            target.on('click', event => {
+                L.DomEvent.stopPropagation(event);
+                void openStopInBottomSheet(cluster.stopIds, cluster.name);
             });
-            circleTap.on('mouseover', () => circleVisible.setStyle({ radius: 7, weight: 2 }));
-            circleTap.on('mouseout',  () => circleVisible.setStyle({ radius: 4, weight: 1.5 }));
-
-            window._stopLayerGroup.addLayer(circleVisible);
-            window._stopLayerGroup.addLayer(circleTap);
-        });
-
-        let _zoomRaf = false;
-        function _handleStopZoom() {
-            if (_zoomRaf) return;
-            _zoomRaf = true;
-            requestAnimationFrame(() => {
-                _zoomRaf = false;
-                if (!window._stopLayerGroup) return;
-                const z   = map.getZoom();
-                const has = map.hasLayer(window._stopLayerGroup);
-                if (z >= 15 && !has) map.addLayer(window._stopLayerGroup);
-                else if (z < 15 && has) map.removeLayer(window._stopLayerGroup);
-            });
+            target.on('mouseover', () => circle.setStyle({ radius: 7, weight: 2 }));
+            target.on('mouseout', () => circle.setStyle({ radius: 4, weight: 1.5 }));
+            layer.addLayer(circle).addLayer(target);
         }
-        window._stopZoomHandler = _handleStopZoom;
-        map.on('zoomend', _handleStopZoom);
-        _handleStopZoom();
-
+        const onZoom = () => {
+            if (epoch !== networkEpoch || activeMap !== window.mapInstance) return;
+            const has = activeMap.hasLayer(layer);
+            if (activeMap.getZoom() >= 15 && !has) activeMap.addLayer(layer);
+            else if (activeMap.getZoom() < 15 && has) activeMap.removeLayer(layer);
+        };
+        window._stopZoomHandler = onZoom;
+        activeMap.on('zoomend', onZoom);
+        onZoom();
         window._stopClusters = clusters;
-
-    } catch (e) {
-        console.error('loadBusStopMarkers:', e);
-        window._stopMarkersLoaded = false;
+        if (locationMarker) void _updateNearestStopWidget(locationMarker.getLatLng(), true);
+    } catch (error) {
+        if (epoch !== networkEpoch) return;
+        console.warn('Arrêts cartographiques indisponibles', error);
+        resetStopMarkers();
     }
 }
 
@@ -4382,7 +3877,7 @@ function updateLinesDisplay() {
     });
     
     geoJsonLines.forEach(layer => {
-        const routeId = layer.feature.properties.route_id;
+        const routeId = String(layer.feature.properties.route_id);
 
         const hasVehicles = activeLinesSet.has(routeId);
         const isFilteredIn = selectedLines.length === 0 || selectedLines.includes(routeId);
@@ -4436,13 +3931,9 @@ function resetMapView() {
         }
     });
 
-    if (typeof markers !== 'undefined') {
-        Object.values(markers).forEach(marker => {
-            if (!map.hasLayer(marker)) {
-                map.addLayer(marker);
-            }
-        });
-    }
+    markerPool.active.forEach(marker => {
+        if (!map.hasLayer(marker)) map.addLayer(marker);
+    });
 }
 
 let savedFilterState = null;
@@ -4494,34 +3985,12 @@ function restoreFilterState() {
 
 
 function showPopup() {
-    const popup2 = document.getElementById('popup2');
-
-    popup2.style.display = 'block';
-    
-
-    const menubottom1 = document.getElementById('menubtm');
-
-
-    const menu = document.getElementById('menu');
-            const menubotom = document.getElementById('menubottom');
-            menubottom1.classList.remove('slide-downb');
-            menubottom1.classList.add('slide-upb');
-
-
-            menubottom1.addEventListener('transitionend', () => {
-            if (menubottom1.classList.contains('slide-up')) {
-            menubottom1.style.display = 'none';
-            }
-            }, { once: true });
-
-
-
+    document.getElementById('popup2').style.display = 'block';
 }
 
 function closePopup() {
     const popup2 = document.getElementById('popup2');
     popup2.style.display = 'none';
-    const menubottom1 = document.getElementById('menubtm');
             const menu = document.getElementById('menu');
             const map = document.getElementById('map');
             menu.classList.add('hidden');
@@ -4545,180 +4014,52 @@ function closePopup() {
                 }
             });
             isMenuVisible = false; 
-            menubottom1.style.display = 'flex';
-    setTimeout(() => {
-        menubottom1.classList.remove('slide-upb');
-        menubottom1.classList.add('slide-downb');
-    }, 10);
-
-
 }
 
 
 
 async function loadVehicleModels() {
+    if (runningPlugin) return;
+    const epoch = networkEpoch;
+    const network = window.ACTIVE_NETWORK;
+    const signal = currentTransitSource().signal;
+    const key = 'vehicleData_' + network;
     try {
-        const { nomdureseau } = await getSetvar();
-        let VEHICULES_CACHE = nomdureseau;
-        const CACHE_DURATION_VEHICLES = 24 * 60 * 60 * 1000;
-        const cachedData = await getCachedData();
-        
-        if (cachedData) {
-            Object.assign(vehicleModels, cachedData.models);
-            Object.assign(vehicleTypes, cachedData.types);
-            console.log('Données chargées depuis le cache');
-            
-            // Vérifier si mise à jour nécessaire en arrière-plan
-            requestIdleCallback(() => checkForVehicleUpdates());
-            return;
+        const cached = await CacheManager.get(key);
+        if (signal.aborted) return;
+        if (cached) {
+            Object.assign(vehicleModels, cached.models);
+            Object.assign(vehicleTypes, cached.types);
+            vehicleModelLookupCache.clear();
+            scheduleTransportRender();
         }
-
-        const response = await fetch(netPath('setvar/vehicules/index.php'));
-        const fileList = await response.json();
-        const txtFiles = fileList.filter(file => file.endsWith('.txt'));
-        
-        // Charger par priorité
-        await loadVehiclesByPriority(txtFiles);
-        
-        await saveCacheData({
-            models: vehicleModels,
-            types: vehicleTypes,
-            timestamp: Date.now()
-        });
-        
-        console.log(`${txtFiles.length} modèles de véhicules chargés avec succès`);
-        
-    } catch (error) {
-        console.error('Erreur lors du chargement des modèles de véhicules', error);
-        toastBottomRight.error('Une erreur interne est survenue ! Prière contacter le support MyBusFinder en leur indiquant ce code d\'erreur : unable to load vehicle models');
-        showFluentPopup({
-            title: t("crashed"),
-            message: `${t("crashedtext")} unable to load vehicle models`,
-            buttons: {
-                primary: t("clearcache"),
-                primaryAction: () => {
-                    clearGTFSCache();
-                    clearVehicleCache()
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 1000);
-                },
-                secondary: t("understood"),
-                secondaryAction: () => {
-                    fluentPopupManager.close();
-                }
+        const { data } = await Transit.request(netPath('setvar/vehicules/index.php'), { signal }, 8000);
+        const files = Array.isArray(data) ? data.filter(file => typeof file === 'string' && /^[a-z0-9_-]+\.txt$/i.test(file)) : [];
+        if (cached && files.length === Object.keys(cached.models).length &&
+            files.every(file => Object.hasOwn(cached.models, file.slice(0, -4)))) return;
+        if (signal.aborted) return;
+        for (const key of Object.keys(vehicleModels)) delete vehicleModels[key];
+        for (const vehicles of Object.values(vehicleTypes)) vehicles.clear();
+        for (let offset = 0; offset < files.length && !signal.aborted; offset += 8) {
+            const batch = files.slice(offset, offset + 8);
+            await Promise.allSettled(batch.map(file => loadVehicleModelFileOptimized(file, signal)));
+        }
+        if (!signal.aborted && epoch === networkEpoch) {
+            vehicleModelLookupCache.clear();
+            scheduleTransportRender();
+            if (files.length === Object.keys(vehicleModels).length) {
+                await CacheManager.set(key, { models: vehicleModels, types: vehicleTypes });
             }
-        });
-        soundsUX('MBF_NotificationError');
-    }
-}
-
-// ==================== LAZY LOADING VÉHICULES ====================
-async function loadVehiclesByPriority(fileList) {
-    const visibleVehicles = new Set();
-    
-    // Identifier les véhicules visibles
-    Object.values(markerPool.active).forEach(marker => {
-        if (map.getBounds().contains(marker.getLatLng())) {
-            visibleVehicles.add(marker.id);
-        }
-    });
-    
-    const priorityFiles = [];
-    const normalFiles = [];
-    
-    // Trier les fichiers par priorité
-    fileList.forEach(file => {
-        const vehicleId = file.replace('.txt', '');
-        if (visibleVehicles.has(vehicleId)) {
-            priorityFiles.push(file);
-        } else {
-            normalFiles.push(file);
-        }
-    });
-    
-    console.log(`Chargement prioritaire: ${priorityFiles.length} véhicules visibles`);
-    
-    // Charger d'abord les véhicules visibles
-    if (priorityFiles.length > 0) {
-        await loadVehicleFilesInBatches(priorityFiles, 5);
-    }
-    
-    // Charger le reste en arrière-plan
-    if (normalFiles.length > 0) {
-        requestIdleCallback(async () => {
-            await loadVehicleFilesInBatches(normalFiles, 10);
-            console.log('Chargement complet des véhicules terminé');
-            
-            // Sauvegarder en cache
-            await saveCacheData({
-                models: vehicleModels,
-                types: vehicleTypes,
-                timestamp: Date.now()
-            });
-        });
-    } else {
-        // Tout est chargé, sauvegarder immédiatement
-        await saveCacheData({
-            models: vehicleModels,
-            types: vehicleTypes,
-            timestamp: Date.now()
-        });
-    }
-}
-
-async function checkForVehicleUpdates() {
-    try {
-        const response = await fetch(netPath('setvar/vehicules/index.php'));
-        const fileList = await response.json();
-        const txtFiles = fileList.filter(file => file.endsWith('.txt'));
-        
-        // Comparer avec le cache actuel
-        const cachedCount = Object.keys(vehicleModels).length;
-        
-        if (txtFiles.length !== cachedCount) {
-            console.log('Mise à jour des véhicules détectée, rechargement...');
-            Object.keys(vehicleModels).forEach(key => delete vehicleModels[key]);
-            Object.keys(vehicleTypes).forEach(key => vehicleTypes[key].clear());
-            
-            await loadVehiclesByPriority(txtFiles);
         }
     } catch (error) {
-        console.warn('Erreur vérification mises à jour véhicules:', error);
-    }
-}
-// ==================== FIN LAZY LOADING VÉHICULES ====================
-
-async function loadVehicleFilesInBatches(fileList, batchSize = 10) {
-    const results = [];
-    
-    for (let i = 0; i < fileList.length; i += batchSize) {
-        const batch = fileList.slice(i, i + batchSize);
-        const batchPromises = batch.map(fileName => loadVehicleModelFileOptimized(fileName));
-        
-        try {
-            const batchResults = await Promise.allSettled(batchPromises);
-            results.push(...batchResults);
-        } catch (error) {
-            console.error(`Erreur lors du traitement du batch ${i / batchSize + 1}:`, error);
-        }
-    }
-    
-    const errors = results.filter(result => result.status === 'rejected');
-    if (errors.length > 0) {
-        console.warn(`${errors.length} fichiers n'ont pas pu être chargés`);
+        if (!signal.aborted) console.warn('Modèles de véhicules indisponibles', error);
     }
 }
 
-async function loadVehicleModelFileOptimized(fileName) {
+async function loadVehicleModelFileOptimized(fileName, signal) {
     try {
-        const response = await fetch(netPath(`setvar/vehicules/${fileName}`));
-        
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status} pour ${fileName}`);
-        }
-        
-        const content = await response.text();
+        const { data: content } = await Transit.request(netPath(`setvar/vehicules/${fileName}`), { signal, text: true }, 8000);
+        if (signal.aborted) return;
         const lines = content.split('\n')
             .map(line => line.trim())
             .filter(line => line !== '');
@@ -4752,7 +4093,7 @@ async function loadVehicleModelFileOptimized(fileName) {
         updateVehicleTypes(vehicleIds, params);
         
     } catch (error) {
-        console.error(`Erreur lors du chargement du fichier ${fileName}:`, error.message);
+        if (!signal.aborted) console.warn(`Modèle de véhicule indisponible ${fileName}`, error);
         throw error; // Re-lancer pour Promise.allSettled
     }
 }
@@ -4790,12 +4131,20 @@ const CacheManager = {
     dbName: 'MyBusFinderCache',
     version: 1,
     
-    async openDB() {
-        return new Promise((resolve, reject) => {
+    openDB() {
+        if (this.connection) return this.connection;
+        this.connection = new Promise((resolve, reject) => {
             const request = indexedDB.open(this.dbName, this.version);
             
             request.onerror = () => reject(request.error);
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => {
+                    db.close();
+                    this.connection = null;
+                };
+                resolve(db);
+            };
             
             request.onupgradeneeded = (event) => {
                 const db = event.target.result;
@@ -4803,13 +4152,17 @@ const CacheManager = {
                     db.createObjectStore('vehicles');
                 }
             };
+        }).catch(error => {
+            this.connection = null;
+            throw error;
         });
+        return this.connection;
     },
     
     async get(key) {
         try {
             const db = await this.openDB();
-            return new Promise((resolve, reject) => {
+            return await new Promise((resolve, reject) => {
                 const transaction = db.transaction(['vehicles'], 'readonly');
                 const store = transaction.objectStore('vehicles');
                 const request = store.get(key);
@@ -4832,10 +4185,10 @@ const CacheManager = {
     
     async set(key, data) {
         try {
-            const db = await this.openDB();
             const serialized = this.serialize(data);
+            const db = await this.openDB();
             
-            return new Promise((resolve, reject) => {
+            return await new Promise((resolve, reject) => {
                 const transaction = db.transaction(['vehicles'], 'readwrite');
                 const store = transaction.objectStore('vehicles');
                 const request = store.put({
@@ -4908,22 +4261,6 @@ const CacheManager = {
     }
 };
 
-async function getCachedData() {
-    return await CacheManager.get('vehicleData');
-}
-
-async function saveCacheData(data) {
-    await CacheManager.set('vehicleData', data);
-}
-
-async function clearVehicleCache() {
-    await CacheManager.clear();
-    vehicleModelLookupCache.clear();
-    console.log('Cache des véhicules vidé');
-}
-// ==================== FIN CACHE OPTIMISÉ ====================
-
-
 const vehicleModelLookupCache = new Map();
 
 function getVehicleModel(parkNumber) {
@@ -4944,9 +4281,13 @@ function getVehicleModel(parkNumber) {
     return null;
 }
 
-function clearVehicleCache() {
+async function clearVehicleCache() {
     vehicleModelLookupCache.clear();
-    console.log('Cache des véhicules vidé');
+    try {
+        await CacheManager.clear();
+    } catch (error) {
+        console.warn('Effacement du cache des véhicules impossible', error);
+    }
 }
 
 // qu'es-ce que ça aide l'IA maintenant... 🙂
@@ -5075,38 +4416,8 @@ function getVehicleBrandHtmlLight(parkNumber) {
 }
 
 async function initializeApp() {
-    try {
-        
-        for (const key in vehicleTypes) {
-            vehicleTypes[key] = new Set();
-        }
-        
-        await loadVehicleModels();
-        
-        await fetchVehiclePositions();
-    } catch (error) {
-        console.error('BECAB Launcher : erreur lors de l\'initialisation :', error);
-        toastBottomRight.error('Une erreur interne est survenue ! Prière contacter le support MyBusFinder en leur indiquant ce code d\'erreur : fatal INIT_LOGIC_ERROR');
-        showFluentPopup({
-            title: t("crashed"),
-            message: `${t("crashedtext")} fatal INIT_LOGIC_ERROR`,
-            buttons: {
-                primary: t("clearcache"),
-                primaryAction: () => {
-                    clearGTFSCache();
-                    clearVehicleCache()
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 1000);
-                },
-                secondary: t("understood"),
-                secondaryAction: () => {
-                    fluentPopupManager.close();
-                }
-            }
-        });
-        soundsUX('MBF_NotificationError');
-    }
+    for (const key of Object.keys(vehicleTypes)) vehicleTypes[key] = new Set();
+    await loadVehicleModels();
 }
 
 let isVibrating = false;
@@ -5424,80 +4735,54 @@ function toggleMapView(forceState) {
     applyMapView();
 }
 
-function applyMapView() {
-    const currentDate = new Date();
-    const latitude = map.getCenter().lat;  
-    const longitude = map.getCenter().lng;  
+function applyMapView(activeMap = map) {
+    if (!activeMap) return;
+    const request = (activeMap._basemapRequest || 0) + 1;
+    activeMap._basemapRequest = request;
+    const current = () => activeMap === window.mapInstance && activeMap._basemapRequest === request;
+    function useLayer(layer) {
+        if (!current()) return;
+        layer.addTo(activeMap);
+        if (activeMap._basemap) activeMap.removeLayer(activeMap._basemap);
+        activeMap._basemap = layer;
+    }
+    if (isStandardView) {
+        useLayer(L.tileLayer('https://data.geopf.fr/wmts?REQUEST=GetTile&SERVICE=WMTS&VERSION=1.0.0&STYLE={style}&TILEMATRIXSET=PM&FORMAT={format}&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
+            minZoom: 6, maxZoom: 19, format: 'image/jpeg', style: 'normal'
+        }));
+        return;
+    }
+    useLayer(L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '© OpenStreetMap contributors'
+    }));
+    window.vectorMapReady.then(async ready => {
+        if (!ready || !current() || typeof L.maplibreGL !== 'function') return;
+        const { data: style } = await Transit.request('https://tiles.openfreemap.org/styles/liberty', {}, 8000);
+        if (!current()) return;
+        if (style.sources?.openmaptiles) style.layers.push({
+            id: '3d-buildings', source: 'openmaptiles', 'source-layer': 'building', type: 'fill-extrusion', minzoom: 15,
+            paint: { 'fill-extrusion-color': '#cccccc', 'fill-extrusion-height': ['get', 'height'],
+                'fill-extrusion-base': ['get', 'min_height'], 'fill-extrusion-opacity': 0.7 }
+        });
+        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19 }));
+    }).catch(error => { if (current()) console.warn('Fond de carte vectoriel indisponible', error); });
+}
 
-
-    map.eachLayer(function(layer) {
-        if (layer instanceof L.TileLayer || (window.L && L.VectorGrid && layer instanceof L.VectorGrid) || (window.L && L.maplibreGL && layer instanceof L.maplibreGL)) {
-            map.removeLayer(layer);
+async function shareVehicleId(id) {
+    if (!id) return;
+    const url = new URL(location.pathname, location.origin);
+    url.searchParams.set('network', window.ACTIVE_NETWORK);
+    url.searchParams.set('vehicle', id);
+    const text = t('shareMessage').replace('{{vehicleId}}', id);
+    try {
+        if (navigator.share) await navigator.share({ title: 'My Bus Finder', text, url: url.href });
+        else if (navigator.clipboard) {
+            await navigator.clipboard.writeText(url.href);
+            toastBottomRight.success('Lien copié');
         }
-    });
-
-    window.mapInstance.setMinZoom(6);
-    window.mapInstance.setMaxZoom(19);
-
-    if (!isStandardView) {
-        fetch('https://tiles.openfreemap.org/styles/liberty')
-            .then(response => response.json())
-            .then(style => {
-                style.layers.push({
-                    "id": "3d-buildings",
-                    "source": "openmaptiles",
-                    "source-layer": "building",
-                    "type": "fill-extrusion",
-                    "minzoom": 15,
-                    "paint": {
-                        "fill-extrusion-color": "#cccccc",
-                        "fill-extrusion-height": ["get", "height"],
-                        "fill-extrusion-base": ["get", "min_height"],
-                        "fill-extrusion-opacity": 0.7
-                    }
-                });
-                L.maplibreGL({
-                    style: style,
-                    minZoom: 6,
-                    maxZoom: 19
-                }).addTo(map);
-            })
-            .catch(error => {
-                console.error('Erreur chargement style OpenFreeMap:', error);
-                L.maplibreGL({
-                    style: 'https://tiles.openfreemap.org/styles/liberty',
-                    minZoom: 6,
-                    maxZoom: 19
-                }).addTo(map);
-            });
-
-
-} else {
-    const mapPane = map.getPanes().tilePane;
-    mapPane.style.filter = 'none';
-
-    
-    L.tileLayer('https://data.geopf.fr/wmts?REQUEST=GetTile&SERVICE=WMTS&VERSION=1.0.0&STYLE={style}&TILEMATRIXSET=PM&FORMAT={format}&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
-        minZoom: 6,
-        maxZoom: 19,
-        format: 'image/jpeg',
-        style: 'normal'
-    }).addTo(map);
-
-}
-}
-
-function shareVehicleId(id) {
-  const message = t("shareMessage").replace("{{vehicleId}}", id);
-  const url = window.location.href + `?vehicle=${encodeURIComponent(id)}`; 
-  const fullMessage = `${message} ${url}`;
-
-  if (navigator.share) {
-    navigator.share({
-      title: 'My Bus Finder',
-      text: fullMessage,
-    }).catch(err => console.error("Sharing failed :(", err));
-  } 
+    } catch (error) {
+        if (error.name !== 'AbortError') console.warn('Lien du véhicule indisponible', error);
+    }
 }
 
 function getVehicleFromUrl() {
@@ -5505,56 +4790,16 @@ function getVehicleFromUrl() {
   return params.get("vehicle");
 }
 
-function waitForVehicleMarker(vehicleId, timeoutMs = 5000, intervalMs = 200) {
-  return new Promise(resolve => {
-    const start = Date.now();
-    const timer = setInterval(() => {
-      const marker = markerPool && markerPool.active ? markerPool.active.get(vehicleId) : null;
-      if (marker) {
-        clearInterval(timer);
-        resolve(marker);
-        return;
-      }
-      if (Date.now() - start > timeoutMs) {
-        clearInterval(timer);
-        resolve(null);
-      }
-    }, intervalMs);
-  });
+let requestedVehicleId;
+
+function openRequestedVehicle() {
+    if (!requestedVehicleId || !map) return;
+    const marker = findMarkerByVehicleId(requestedVehicleId);
+    if (!marker || !map.hasLayer(marker)) return;
+    requestedVehicleId = null;
+    map.setView(marker.getLatLng(), 17);
+    marker.openPopup();
 }
-
-function waitForGtfsInitialized(timeoutMs = 10000, intervalMs = 200) {
-  return new Promise(resolve => {
-    const start = Date.now();
-    const timer = setInterval(() => {
-      if (gtfsInitialized) {
-        clearInterval(timer);
-        resolve(true);
-        return;
-      }
-      if (Date.now() - start > timeoutMs) {
-        clearInterval(timer);
-        resolve(false);
-      }
-    }, intervalMs);
-  });
-}
-
-window.addEventListener("load", async () => {
-  const vehicleId = getVehicleFromUrl();
-  if (!vehicleId) return;
-
-  await waitForGtfsInitialized();
-  await fetchVehiclePositions();
-
-  const marker = await waitForVehicleMarker(vehicleId);
-  if (!marker) return;
-
-  map.setView(marker.getLatLng(), 17);
-  marker.openPopup();
-});
-
-
 
 function debounce(func, wait) {
     let timeout;
@@ -5993,8 +5238,7 @@ const MenuManager = {
         if (this._fuzzyMatch(item.vehicleLabel, query)) score += 13;
         
         if (score > 0) {
-            const tripId = item.bus.vehicleData?.trip?.tripId;
-            const stops = tripUpdates[tripId]?.nextStops || [];
+            const stops = item.bus._nextStops || [];
             const stopNames = stops.map(s => stopNameMap[s.stopId] || s.stopId).join(' ');
             
             if (stopNames.toLowerCase() === query) score += 85;
@@ -6909,10 +6153,7 @@ const MenuManager = {
     
     _createBusItem(bus, lineColor, textColor) {
         const marker = bus.vehicle;
-        const tripId = marker.vehicleData?.trip?.tripId;
-        const stopId = marker.vehicleData?.stopId?.replace("0:", "").replace("TCAR:Vehicle::", "").replace(":LOC", "") || '';
-        
-        const { nextStopInfo, terminusInfo } = this._getBusInfo(marker, tripId, stopId);
+        const { nextStopInfo, terminusInfo } = this._getBusInfo(marker);
         
         const busItem = document.createElement('div');
         const isUnavailable = nextStopInfo === t("unavailabletrip");
@@ -7096,6 +6337,11 @@ const MenuManager = {
             });
         });
 
+        lineSection.destinations.forEach(destData => {
+            destData.element.style.display = [...destData.buses.values()]
+                .some(item => item.dataset.unavailable !== 'true') ? '' : 'none';
+        });
+
         if (unavailableBuses.length === 0) return;
 
         // btn toggle
@@ -7166,12 +6412,6 @@ const MenuManager = {
                 list.style.transition = 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)';
             });
         }
-
-        lineSection.destinations.forEach((destData) => {
-            const hasAvailable = Array.from(destData.buses.values())
-                .some(item => item.dataset.unavailable !== 'true');
-            destData.element.style.display = hasAvailable ? '' : 'none';
-        });
 
         container.appendChild(toggle);
         container.appendChild(list);
@@ -7255,13 +6495,13 @@ const MenuManager = {
         buses.forEach(bus => {
             if (destSection.buses.has(bus.parkNumber)) {
                 const busItem = destSection.buses.get(bus.parkNumber);
+                const wasUnavailable = busItem.dataset.unavailable === 'true';
                 this._updateBusItem(busItem, bus);
-                // Re-évalue si le statut a changé
-                const { nextStopInfo } = this._getBusInfo(
-                    bus.vehicle, bus.vehicleData?.trip?.tripId,
-                    bus.vehicleData?.stopId?.replace("0:", "") || ''
-                );
-                busItem.dataset.unavailable = (nextStopInfo === t("unavailabletrip")) ? 'true' : 'false';
+                if (wasUnavailable && busItem.dataset.unavailable === 'false') {
+                    busItem.style.opacity = '';
+                    busItem.style.filter = '';
+                    destSection.busesContainer.appendChild(busItem);
+                }
             } else {
                 const busItem = this._createBusItem(bus, lineSection.lineColor, lineSection.textColor);
                 destSection.buses.set(bus.parkNumber, busItem);
@@ -7285,12 +6525,8 @@ const MenuManager = {
     },
     
     _updateBusItem(busItem, bus) {
-        const marker = bus.vehicle;
-        const tripId = marker.vehicleData?.trip?.tripId;
-        const stopId = marker.vehicleData?.stopId?.replace("0:", "") || '';
-        
-        const { nextStopInfo, terminusInfo } = this._getBusInfo(marker, tripId, stopId);
-        
+        const { nextStopInfo, terminusInfo } = this._getBusInfo(bus.vehicle);
+        busItem.dataset.unavailable = String(nextStopInfo === t("unavailabletrip"));
         const mainTextSpan = busItem.querySelector('.bus-main-text span');
         const arrivalText = busItem.querySelector('.bus-arrival-text');
         
@@ -7298,24 +6534,11 @@ const MenuManager = {
         if (arrivalText) arrivalText.textContent = terminusInfo;
     },
     
-    _getBusInfo(marker, tripId, stopId) {
-        const currentStatus = marker.vehicleData?.currentStatus;
-        const nextStops = tripUpdates[tripId]?.nextStops || [];
+    _getBusInfo(marker) {
         const line = marker.line;
-        
-        let currentStopIndex = nextStops.findIndex(stop => 
-            stop.stopId.replace("0:", "") === stopId
-        );
-        
-        let filteredStops = [];
-        if (currentStopIndex !== -1) {
-            filteredStops = nextStops.slice(currentStopIndex).filter(stop => {
-                return stop.delay === null || stop.delay >= -60;
-            });
-        } else {
-            filteredStops = nextStops.filter(stop => stop.delay === null || stop.delay > 0);
-        }
-        
+        const filteredStops = Transit.vehicleUpcomingStops(marker._journeyStops || [], marker.vehicleData || {},
+            Date.now() / 1000, marker._minimumSequence);
+
         let nextStopInfo = '';
         let terminusInfo = '';
         
@@ -7337,13 +6560,10 @@ const MenuManager = {
             const shouldShowServiceSince = Number.isFinite(serviceSinceTs);
             const formattedServiceSince = shouldShowServiceSince ? formatServiceSince(marker.id) : null;
 
-            if (filteredStops.length > 1) {
-                const lastStop = filteredStops[filteredStops.length - 1];
-                const timeLeft = lastStop.delay;
-                const timeLeftText = timeLeft !== null 
-                    ? timeLeft <= 0 ? t("imminent") : `${Math.ceil(timeLeft / 60)} min`
-                    : '';
-                const arrivalText = `${t("arrival")} ${timeLeftText !== t("imminent") ? t("in") + ' ' + timeLeftText : t("imminent")}`;
+            const timeLeft = filteredStops[filteredStops.length - 1].remaining;
+            if (filteredStops.length > 1 && timeLeft != null) {
+                const timeLeftText = timeLeft <= 1 ? t("imminent") : `${t("in")} ${timeLeft} min`;
+                const arrivalText = `${t("arrival")} ${timeLeftText}`;
                 terminusInfo = formattedServiceSince ? `${arrivalText} - ${formattedServiceSince}` : arrivalText;
             } else {
                 const directionText = `${t("indirectionof")} ${marker.destination}.`;
@@ -7564,11 +6784,10 @@ const MenuManager = {
         let delayBuckets = { 'early_big': 0, 'early': 0, 'ontime': 0, 'late_small': 0, 'late_mid': 0, 'late_big': 0 };
 
         markerPool.active.forEach((marker) => {
-            const tripId = marker.vehicleData?.trip?.tripId;
-            const nextStops = tripUpdates[tripId]?.nextStops || [];
+            const nextStops = marker._nextStops || [];
 
             nextStops.slice(0, 3).forEach(stop => {
-                const computed = computeDelaySeconds(tripId, stop.stopId, stop.arrivalTime || stop.departureTime);
+                const computed = stop.computedDelay;
                 if (computed !== null) {
                     delaySum += computed;
                     delayCount++;
@@ -7614,23 +6833,23 @@ const MenuManager = {
         // Vitesse moyenne estimée (depuis les données position)
         let speedSum = 0, speedCount = 0, stoppedCount = 0, movingCount = 0;
         markerPool.active.forEach((marker) => {
-            const speed = marker.vehicleData?.position?.speed;
-            if (speed !== undefined && speed !== null) {
-                speedSum += speed;
+            const speed = Transit.finiteNumber(marker.vehicleData?.position?.speed);
+            if (speed !== null && speed >= 0) {
+                speedSum += speed * 3.6;
                 speedCount++;
                 if (speed < 2) stoppedCount++;
                 else movingCount++;
             }
         });
         const avgSpeed = speedCount > 0 ? (speedSum / speedCount).toFixed(1) : null;
-        const movingPercent = totalVehicles > 0 ? Math.round((movingCount / totalVehicles) * 100) : null;
+        const movingPercent = speedCount > 0 ? Math.round((movingCount / speedCount) * 100) : null;
 
         // Occupancy globale
         let occupancySum = 0, occupancyCount = 0;
         let fullCount = 0, emptyCount = 0;
         markerPool.active.forEach((marker) => {
             const occ = marker.vehicleData?.occupancyStatus;
-            if (occ !== null && occ !== undefined) {
+            if (Number.isInteger(occ) && occ >= 0 && occ <= 5) {
                 occupancySum += occ;
                 occupancyCount++;
                 if (occ >= 5) fullCount++;
@@ -7794,7 +7013,7 @@ const MenuManager = {
             const width = topLines[0][1] > 0 ? Math.round((count / topLines[0][1]) * 100) : 0;
             return `
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-                    <div style="background:${color};color:${getTextColor(color)};padding:3px 10px;border-radius:8px;font-weight:600;font-size:13px;min-width:38px;text-align:center;">${name}</div>
+                    <div style="background:${color};color:${getTextColor(color)};padding:3px 10px;border-radius:8px;font-weight:600;font-size:13px;min-width:38px;text-align:center;">${escapeTransitHtml(name)}</div>
                     <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:6px;height:8px;overflow:hidden;">
                         <div style="width:${width}%;height:100%;background:${color};border-radius:6px;transition:width 0.8s ease;"></div>
                     </div>
@@ -7844,7 +7063,7 @@ const MenuManager = {
                 ${Object.entries(bucketLabels).map(([key, label]) => `
                 <div style="flex:1;text-align:center;">
                     <div style="width:8px;height:8px;border-radius:50%;background:${bucketColors[key]};margin:0 auto 3px;"></div>
-                    <div style="font-size:8.5px;color:rgba(255,255,255,0.45);line-height:1.3;white-space:pre-line;">${label}</div>
+                    <div style="font-size:8.5px;color:rgba(255,255,255,0.45);line-height:1.3;white-space:pre-line;">${escapeTransitHtml(label)}</div>
                 </div>`).join('')}
             </div>
         ` : '';
@@ -8068,7 +7287,7 @@ const MenuManager = {
             <div style="margin-top:10px;padding:8px 10px;background:rgba(255,69,58,0.1);border-radius:10px;border:1px solid rgba(255,69,58,0.2);display:flex;align-items:center;justify-content:space-between;">
                 <span style="font-size:12px;opacity:.6;">${t('maxdelay')}</span>
                 <div style="display:flex;align-items:center;gap:8px;">
-                    <span class="stats-line-badge" style="background:${maxDelayLineColor};color:${getTextColor(maxDelayLineColor)};">${maxDelayLineName}</span>
+                    <span class="stats-line-badge" style="background:${maxDelayLineColor};color:${getTextColor(maxDelayLineColor)};">${escapeTransitHtml(maxDelayLineName)}</span>
                     <span style="color:#ff453a;font-weight:700;font-size:13px;">+${Math.round(s.maxDelay)} min</span>
                 </div>
             </div>` : ''}
@@ -8093,7 +7312,7 @@ const MenuManager = {
                 const width = topLines[0][1] > 0 ? Math.round((count / topLines[0][1]) * 100) : 0;
                 return `
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:9px;">
-                    <span class="stats-line-badge" style="background:${color};color:${getTextColor(color)};min-width:32px;text-align:center;">${name}</span>
+                    <span class="stats-line-badge" style="background:${color};color:${getTextColor(color)};min-width:32px;text-align:center;">${escapeTransitHtml(name)}</span>
                     <div style="flex:1;">
                         <div class="stats-progress-track">
                             <div class="stats-progress-fill" style="width:${width}%;background:${color};"></div>
@@ -8105,13 +7324,13 @@ const MenuManager = {
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                 <div class="stats-pill">
                     +
-                    <span class="stats-line-badge" style="background:${busiestLineColor};color:${getTextColor(busiestLineColor)};">${busiestLineName}</span>
+                    <span class="stats-line-badge" style="background:${busiestLineColor};color:${getTextColor(busiestLineColor)};">${escapeTransitHtml(busiestLineName)}</span>
                     <span>${s.busiestCount} bus</span>
                 </div>
                 ${s.quietestLine ? `
                 <div class="stats-pill">
                     -
-                    <span class="stats-line-badge" style="background:${quietestLineColor};color:${getTextColor(quietestLineColor)};">${quietestLineName}</span>
+                    <span class="stats-line-badge" style="background:${quietestLineColor};color:${getTextColor(quietestLineColor)};">${escapeTransitHtml(quietestLineName)}</span>
                     <span>${s.quietestCount} bus</span>
                 </div>` : ''}
             </div>
@@ -8218,14 +7437,14 @@ const MenuManager = {
 };
 
 function updateMenu() {
-    const busesByLineAndDestination = {};
+    const busesByLineAndDestination = Object.create(null);
     
     markerPool.active.forEach((marker, id) => {
         const line = marker.line;
         const destination = marker.destination || "Inconnue";
         
         if (!busesByLineAndDestination[line]) {
-            busesByLineAndDestination[line] = {};
+            busesByLineAndDestination[line] = Object.create(null);
         }
         
         if (!busesByLineAndDestination[line][destination]) {
@@ -8236,7 +7455,7 @@ function updateMenu() {
             parkNumber: marker.id,
             vehicle: marker,
             vehicleData: marker.vehicleData,
-            nextStops: marker.rawData?.nextStops || []
+            nextStops: marker._nextStops || []
         });
     });
     
@@ -8248,7 +7467,22 @@ function updateMenu() {
 }
 
 
-const favoriteLines = new Set(JSON.parse(localStorage.getItem('favoriteLines') || '[]'));
+const favoriteLines = new Set();
+function loadFavoriteLines() {
+    favoriteLines.clear();
+    try {
+        const legacy = window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteLines') : null;
+        const saved = readNetworkPreference('favoriteLines');
+        const values = JSON.parse(saved ?? legacy ?? '[]');
+        if (Array.isArray(values)) {
+            for (const id of values) if (typeof id === 'string') favoriteLines.add(id);
+        }
+        if (saved === null && legacy !== null) writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+    } catch (error) {
+        console.warn('Favoris de lignes illisibles', error);
+    }
+}
+loadFavoriteLines();
 
 const ANIMATION_CONFIG = {
     DURATION: 400,
@@ -8328,35 +7562,11 @@ function prepareSectionsForAnimation(sections) {
     sections[0].offsetHeight;
 }
 
-function setMenuBtmVisible(visible) {
-    const menubtm = document.getElementById('menubtm');
-    if (!menubtm) return;
-
-    if (visible && (BottomSheet.expanded || window.isMenuShowed)) return;
-
-    if (visible) {
-        menubtm.style.display = 'flex';
-        setTimeout(() => {
-            menubtm.classList.remove('slide-upb');
-            menubtm.classList.add('slide-downb');
-        }, 10);
-    } else {
-        menubtm.classList.remove('slide-downb');
-        menubtm.classList.add('slide-upb');
-        setTimeout(() => {
-            if (BottomSheet.expanded || window.isMenuShowed) {
-                menubtm.style.display = 'none';
-            }
-        }, 350);
-    }
-}
-
 async function animateFavoriteTransition(button, lineSection, line, isFavorite) {
-    if (isAnimating) return;
-    isAnimating = true;
-    
+    const epoch = networkEpoch;
     const menu = document.getElementById('menu');
-    if (!menu || !lineSection) return;
+    if (isAnimating || !menu || !lineSection) return;
+    isAnimating = true;
     
     try {
         menu.style.pointerEvents = 'none';
@@ -8376,7 +7586,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         if (targetIndex === -1 || currentIndex === -1 || targetIndex === currentIndex) {
             await animateRemoveFavorite(button, lineSection, sections, positions, currentIndex, targetIndex);
             try {
-                localStorage.setItem('favoriteLines', JSON.stringify([...favoriteLines]));
+                if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
             } catch (error) {
                 console.error('Error saving favorite', error);
             }
@@ -8392,7 +7602,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         }
         
         try {
-            localStorage.setItem('favoriteLines', JSON.stringify([...favoriteLines]));
+            if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
         } catch (error) {
             console.error('Error saving favorite', error);
         }
@@ -8537,7 +7747,7 @@ function updateFavoriteState(button, line, isFavorite) {
     }
     
     try {
-        localStorage.setItem('favoriteLines', JSON.stringify([...favoriteLines]));
+        void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
     } catch (error) {
         console.error('Error saving favorite', error);
     }
@@ -8766,10 +7976,6 @@ function closeMenu() {
         }
     });
     isMenuVisible = false;
-
-    if (!BottomSheet.expanded) {
-        setMenuBtmVisible(true);
-    }
 }
 
 function toggleVehicleOptions(vehicleId) {
@@ -8808,139 +8014,517 @@ function toggleVehicleOptions(vehicleId) {
 
 window.toggleVehicleOptions = toggleVehicleOptions;
 
-function computeDelaySeconds(tripId, stopId, rtArrivalTime) {
-    if (!window.staticStopTimes || !rtArrivalTime) return null;
 
-    const tripStops = window.staticStopTimes[tripId];
-    if (!tripStops) return null;
 
-    const cleanStopId = stopId.replace("0:", "").trim();
-    
-    const staticStop = tripStops[cleanStopId] 
-        || tripStops["0:" + cleanStopId]
-        || tripStops[stopId];
-        
-    if (!staticStop) return null;
-
-    const staticTimeStr = staticStop.a || staticStop.d; 
-    if (!staticTimeStr) return null;
-
-    function timeToSeconds(timeStr) {
-        const parts = timeStr.split(':');
-        if (parts.length < 2) return null;
-        const h = parseInt(parts[0]) || 0;
-        const m = parseInt(parts[1]) || 0;
-        const s = parseInt(parts[2]) || 0;
-        return h * 3600 + m * 60 + s;
-    }
-
-    const staticSecs = timeToSeconds(staticTimeStr);
-    if (staticSecs === null) return null;
-
-    let rtSecs;
-    if (typeof rtArrivalTime === 'number' && rtArrivalTime > 86400) {
-        const d = new Date(rtArrivalTime * 1000);
-        rtSecs = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-    } else if (typeof rtArrivalTime === 'string' && rtArrivalTime.includes(':')) {
-        rtSecs = timeToSeconds(rtArrivalTime);
-    } else {
-        return null;
-    }
-
-    if (rtSecs === null) return null;
-    return rtSecs - staticSecs;
+function removeMinimalTooltip(marker) {
+    if (!marker.minimalPopup) return;
+    marker.minimalPopup.remove();
+    marker.minimalPopup = null;
+    marker._tooltipContent = null;
 }
 
+let transportClock;
+let tripExpiry = Infinity;
+let openVehicleMarker;
 
-const TooltipManager = {
-    pool: [],
-    maxPoolSize: 50,
-    active: new Map(),
-    
-    acquire() {
-        let tooltip = this.pool.pop();
-        if (!tooltip) {
-            tooltip = L.tooltip({
-                permanent: true,
-                direction: 'center',
-                className: 'minimal-tooltip-container',
-                offset: [0, 0],
-                opacity: 1
-            });
-        }
-        return tooltip;
-    },
-    
-    release(tooltip) {
-        if (!tooltip) return;
-        
-        if (tooltip._container) {
-            const handlers = tooltip._container._eventHandlers;
-            if (handlers) {
-                handlers.forEach(handler => {
-                    tooltip._container.removeEventListener(handler.event, handler.fn);
-                });
-            }
-        }
-        
-        if (this.pool.length < this.maxPoolSize) {
-            this.pool.push(tooltip);
-        }
-    },
-    
-    clear() {
-        this.active.forEach((tooltip) => {
-            map.removeLayer(tooltip);
-        });
-        this.active.clear();
-        this.pool = [];
+const predictionPreference = 'improvedVehiclePositions';
+let vehiclePrediction;
+
+function isVehiclePredictionEnabled() {
+    return runningPlugin?.options.positionPrediction !== false &&
+        (!runningPlugin || currentTransitSource().available('vehpos')) &&
+        (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
+}
+
+function applyVehiclePredictionPreference() {
+    const enabled = isVehiclePredictionEnabled();
+    const unavailable = !!runningPlugin && (runningPlugin.options.positionPrediction === false || !currentTransitSource().available('vehpos'));
+    FluentSettingsMenu.setToggleValue(predictionPreference, enabled, unavailable);
+    if (!map || enabled === Boolean(vehiclePrediction)) return;
+    if (enabled) {
+        const debug = new URLSearchParams(location.search);
+        vehiclePrediction = {
+            metrics: debug.has('debug') ? { ticks: 0, showPositions: debug.has('gps') || debug.has('positions'), traceId: debug.get('trace'), trace: [] } : null,
+            engine: VehiclePrediction.createEngine(), shapes: new Map(), routes: new WeakMap(),
+            rendering: new Set(), pending: new Map(), revision: transitCore?.revision, retryAt: 0, points: 0
+        };
+    } else {
+        clearVehiclePrediction();
     }
-};
+    for (const marker of markerPool.active.values()) {
+        const record = marker._positionRecord;
+        AnimationManager.cancelAnimation(marker.id);
+        if (!enabled) {
+            marker.getElement()?.classList.remove('vehicle-prediction-offscreen');
+            marker.setLatLng([record.latitude, record.longitude]);
+        }
+        delete marker._predictionOffscreen;
+        delete marker._predictionBearingAt;
+        delete marker._predictionStats;
+        if (vehiclePrediction?.metrics) marker._predictionStats = { writes: [], initialization: 'activation sur la carte' };
+        updateVehicleBearing(marker);
+    }
+    scheduleTransportRender();
+    if (openVehicleMarker) updateVehiclePopupPrediction(openVehicleMarker);
+}
 
-let _timeToggleInterval = null;
-let _showTimeLeft = true;
-let _timeToggleAnimating = false;
+function resetPredictionGeometry(prediction, revision) {
+    if (prediction.revision === revision) return;
+    prediction.request?.abort();
+    prediction.request = null;
+    prediction.shapes.clear();
+    prediction.routes = new WeakMap();
+    prediction.points = 0;
+    prediction.retryAt = 0;
+    prediction.revision = revision;
+}
 
-function initTimeToggle() {
-    if (_timeToggleInterval) return;
-    _timeToggleInterval = setInterval(() => {
-        if (_timeToggleAnimating) return;
-        _timeToggleAnimating = true;
+function clearVehiclePrediction() {
+    if (!vehiclePrediction) return;
+    vehiclePrediction.request?.abort();
+    pauseVehiclePredictionAnimation(vehiclePrediction);
+    clearPredictionDiagnosticMarkers(vehiclePrediction);
+    vehiclePrediction = null;
+}
 
-        const timeDisplays = document.querySelectorAll('.time-display');
-        const indicators   = document.querySelectorAll('.time-indicator');
-
-        if (timeDisplays.length === 0) {
-            _timeToggleAnimating = false;
+function loadPredictionShapes(prediction, needed) {
+    // Keep geometry in use while making space for the current set of trips.
+    for (const [id, entry] of prediction.shapes) {
+        if (needed.has(id)) continue;
+        prediction.shapes.delete(id);
+        prediction.points -= entry?.points ?? 0;
+    }
+    if (!needed.size || !prediction.revision || prediction.request || Date.now() < prediction.retryAt) return;
+    const ids = [...needed].filter(id => !prediction.shapes.has(id)).slice(0, 12);
+    if (!ids.length) return;
+    const controller = new AbortController();
+    const revision = prediction.revision;
+    prediction.request = controller;
+    const epoch = networkEpoch;
+    currentTransitSource().batch('prediction_shapes', 'shape_id', ids, controller.signal).then(result => {
+        if (vehiclePrediction !== prediction || epoch !== networkEpoch || controller.signal.aborted) return;
+        if (result.revision !== revision) {
+            prediction.retryAt = Date.now() + 30000;
+            scheduleTransportRender();
             return;
         }
-
-        timeDisplays.forEach(d => d.classList.add('fade-out'));
-        indicators.forEach(i => {
-            i.classList.add('animate');
-            setTimeout(() => i.classList.remove('animate'), 600);
-        });
-
-        setTimeout(() => {
-            _showTimeLeft = !_showTimeLeft;
-            timeDisplays.forEach(d => {
-                const val = _showTimeLeft
-                    ? d.getAttribute('data-time-left')
-                    : d.getAttribute('data-departure-time');
-                if (val) d.textContent = val;
-                d.classList.remove('fade-out');
-            });
-            _timeToggleAnimating = false;
-        }, 350);
-
-    }, 4000);
+        for (const id of ids) {
+            const rows = Object.hasOwn(result.data, id) ? result.data[id] : null;
+            const shape = Array.isArray(rows) && prediction.points + rows.length <= 120000
+                ? VehiclePrediction.buildShape(rows) : null;
+            prediction.shapes.set(id, shape ? { shape, points: rows.length } : null);
+            if (shape) prediction.points += rows.length;
+        }
+        scheduleTransportRender();
+    }).catch(error => {
+        if (controller.signal.aborted || vehiclePrediction !== prediction) return;
+        prediction.retryAt = Date.now() + 30000;
+        console.warn('Tracés de prédiction indisponibles', error);
+        scheduleTransportRender();
+    }).finally(() => {
+        if (prediction.request === controller) prediction.request = null;
+    });
 }
 
-function destroyTimeToggle() {
-    if (_timeToggleInterval) {
-        clearInterval(_timeToggleInterval);
-        _timeToggleInterval = null;
+function predictionShapeStatus(prediction, journey, cached, tripId) {
+    const shapeId = journey.shapeId;
+    if (!transitCore && tripId) return staticTransportFailed ? 'GTFS statique indisponible' : 'chargement du GTFS statique';
+    if (transitCore && !transitCore.revision) return 'GTFS statique indisponible';
+    if (tripId && !cached) return journeyRetryAt > Date.now() ? 'horaires indisponibles' : 'chargement des horaires';
+    if (shapeId == null) return 'aucun tracé de course';
+    if (prediction.shapes.has(shapeId)) return prediction.shapes.get(shapeId) ? null : 'tracé indisponible';
+    return prediction.retryAt > Date.now() ? 'tracé indisponible' : 'chargement du tracé';
+}
+
+function predictionJourney(prediction, id, record) {
+    const trip = record.vehicle.trip;
+    const prior = prediction.engine.get(id);
+    const previous = prior?.record.identity === record.identity ? prior.context.trip : null;
+    const compatible = VehiclePrediction.sameJourney(previous, trip);
+    const descriptor = compatible ? { ...trip,
+        routeId: trip.routeId || previous.routeId, directionId: trip.directionId ?? previous.directionId,
+        startDate: trip.startDate || previous.startDate, startTime: trip.startTime || previous.startTime
+    } : trip;
+    const instance = compatible ? prior.instance : JSON.stringify([trip?.tripId, trip?.routeId, trip?.directionId, trip?.startDate, trip?.startTime]);
+    return { descriptor, instance };
+}
+
+function observeVehicleForPrediction(prediction, id, record, journey, staticJourney, shapeStatus, identity, now) {
+    const shape = prediction.shapes.get(journey.shapeId)?.shape;
+    let route;
+    if (shape && staticJourney) {
+        route = prediction.routes.get(staticJourney);
+        if (!route) {
+            route = VehiclePrediction.locateStops(shape, staticJourney.stops, transitCore.stops);
+            prediction.routes.set(staticJourney, route);
+        }
     }
+    const existing = prediction.engine.get(id);
+    if (!shape && shapeStatus?.startsWith('chargement') && existing?.context.shape && existing.record.identity === record.identity) {
+        existing.observation = shapeStatus;
+        return existing;
+    }
+    return prediction.engine.update(id, {
+        record, instance: identity.instance, trip: identity.descriptor, shape, shapeId: journey.shapeId, shapeStatus, route,
+        stops: journey.date ? journey.stops : null, updateTimestamp: journey.updateTimestamp
+    }, now);
+}
+
+function predictionTime(prediction, monotonic = performance.now()) {
+    // Keep the feed epoch and frame timestamps on the same monotonic clock.
+    if (prediction.clockOrigin == null) prediction.clockOrigin = Date.now() - monotonic;
+    return (prediction.clockOrigin + monotonic) / 1000;
+}
+
+function paintPredictionPose(marker, pose, time, now) {
+    const current = marker.getLatLng();
+    const stats = marker._predictionStats;
+    if (current.lat !== pose.latitude || current.lng !== pose.longitude) {
+        if (stats) {
+            stats.writing = pose.origin ?? 'position du moteur';
+            stats.time = now;
+        }
+        try {
+            marker.setLatLng([pose.latitude, pose.longitude]);
+        } finally {
+            if (stats) stats.writing = stats.time = null;
+        }
+        if (stats) {
+            const last = stats.writes[stats.writes.length - 1];
+            stats.speed = last != null && time > last ? current.distanceTo(marker.getLatLng()) * 1000 / (time - last) : null;
+            stats.writes.push(time);
+            while (stats.writes[0] < time - 1000) stats.writes.shift();
+        }
+    }
+    const bearing = pose.shape && pose.speed > 0.2 ? VehiclePrediction.bearingAt(pose.shape, pose.progress) : null;
+    const wanted = bearing ?? marker._bearing ?? marker._displayBearing;
+    const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._displayBearing, wanted,
+        Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
+    marker._predictionBearingAt = time;
+    if (heading !== marker._displayBearing) updateVehicleBearing(marker, heading);
+}
+
+function requestPredictionFrame(prediction) {
+    if (prediction.frame == null) {
+        prediction.frame = requestAnimationFrame(time => renderPredictionFrame(prediction, time));
+    }
+}
+
+function queuePredictionRender(source) {
+    const prediction = vehiclePrediction;
+    if (!prediction || document.hidden) return;
+    if (source === 'horloge' && prediction.metrics) {
+        const time = performance.now();
+        const metrics = prediction.metrics;
+        const gap = time - (metrics.lastTick ?? time);
+        if (gap > 0 && gap < 1750) metrics.tickInterval = (metrics.tickInterval ?? gap) * 0.8 + gap * 0.2;
+        metrics.lastTick = time;
+        metrics.ticks++;
+    }
+    prediction.refreshViewport = true;
+    requestPredictionFrame(prediction);
+}
+
+function pauseVehiclePredictionAnimation(prediction) {
+    if (prediction.frame != null) cancelAnimationFrame(prediction.frame);
+    prediction.frame = null;
+    prediction.rendering.clear();
+    prediction.clockOrigin = null;
+    prediction.lastFrame = null;
+    if (prediction.metrics) {
+        prediction.metrics.tickInterval = prediction.metrics.lastTick = prediction.metrics.frameInterval = null;
+    }
+}
+
+function renderPredictionFrame(prediction, time) {
+    prediction.frame = null;
+    if (vehiclePrediction !== prediction || document.hidden) return;
+    // Leaflet controls the CSS transform during an animated zoom.
+    if (map._animatingZoom) {
+        requestPredictionFrame(prediction);
+        return;
+    }
+    const elapsed = time - (prediction.lastFrame ?? -Infinity);
+    if (prediction.rendering.size <= 160 || elapsed >= 31 || prediction.refreshViewport) {
+        if (prediction.refreshViewport) {
+            for (const marker of markerPool.active.values()) {
+                if (map.hasLayer(marker)) prediction.rendering.add(marker);
+            }
+            prediction.bounds = map.getBounds().pad(0.12);
+            prediction.refreshViewport = false;
+        }
+        if (prediction.metrics && Number.isFinite(elapsed) && elapsed > 0 && elapsed < 250) {
+            const metrics = prediction.metrics;
+            metrics.frameInterval = (metrics.frameInterval ?? elapsed) * 0.8 + elapsed * 0.2;
+        }
+        prediction.lastFrame = time;
+        const now = predictionTime(prediction, time);
+        const bounds = prediction.bounds;
+        for (const marker of prediction.rendering) {
+            const pose = map.hasLayer(marker) ? prediction.engine.at(marker.id, now) : null;
+            if (!pose) {
+                prediction.rendering.delete(marker);
+                continue;
+            }
+            if (marker._predictionStats) marker._predictionStats.calculatedAt = time;
+            paintPredictionPose(marker, pose, time, now);
+            const outside = marker !== openVehicleMarker && !bounds.contains(marker.getLatLng());
+            // The pane can move an old offscreen DOM element before this frame runs.
+            if (outside || marker._predictionOffscreen) {
+                marker.getElement()?.classList.toggle('vehicle-prediction-offscreen', outside);
+                marker._predictionOffscreen = outside;
+            }
+            if (!pose.active || outside) prediction.rendering.delete(marker);
+        }
+        updatePredictionDiagnosticMarkers(prediction, time, now);
+    }
+    if (prediction.rendering.size) requestPredictionFrame(prediction);
+}
+
+function clearPredictionDiagnosticMarkers(prediction) {
+    if (!prediction.diagnostic) return;
+    for (const marker of prediction.diagnostic.layers) marker?.remove();
+    prediction.diagnostic = null;
+}
+
+function updatePredictionDiagnosticMarkers(prediction, time, now) {
+    const metrics = prediction.metrics;
+    if (!metrics?.showPositions) return;
+    const marker = metrics.traceId ? markerPool.get(metrics.traceId) : openVehicleMarker;
+    if (!marker || !map.hasLayer(marker)) {
+        clearPredictionDiagnosticMarkers(prediction);
+        return;
+    }
+    if (prediction.diagnostic?.id !== marker.id) {
+        clearPredictionDiagnosticMarkers(prediction);
+        prediction.diagnostic = { id: marker.id, layers: [], time: -Infinity };
+    }
+    const diagnostic = prediction.diagnostic;
+    if (time - diagnostic.time < 100) return;
+    diagnostic.time = time;
+    const estimate = prediction.engine.at(marker.id, now);
+    const raw = marker._positionRecord;
+    const points = [raw && [raw.latitude, raw.longitude], estimate && [estimate.latitude, estimate.longitude], marker.getLatLng()];
+    const colors = ['#2678ef', '#168c43', '#e53936'];
+    for (let index = 0; index < colors.length; index++) {
+        const point = points[index];
+        if (!point) continue;
+        const layer = diagnostic.layers[index];
+        if (layer) layer.setLatLng(point);
+        else diagnostic.layers[index] = L.circleMarker(point, { radius: 10 - 3 * index, color: colors[index], fill: false,
+            weight: 2, interactive: false }).addTo(map);
+    }
+}
+
+function recordVehiclePositionTrace(marker, operation, previous = marker.getLatLng(), source = operation) {
+    const prediction = vehiclePrediction;
+    const metrics = prediction?.metrics;
+    if (!metrics || (metrics.traceId ? metrics.traceId !== marker.id : openVehicleMarker !== marker)) return;
+    const state = prediction.engine.get(marker.id);
+    const current = marker.getLatLng();
+    const now = Date.now();
+    const modelTime = marker._predictionStats?.time ?? predictionTime(prediction);
+    const metres = previous.distanceTo(current);
+    const stats = marker._predictionStats;
+    const lastWrite = stats && stats.writes[stats.writes.length - 1];
+    const frameInterval = stats?.time != null && lastWrite != null ? 1000 * modelTime - (prediction.clockOrigin + lastWrite) : null;
+    const speed = frameInterval > 0 ? 1000 * metres / frameInterval : null;
+    const isSpike = metres >= 2 && (speed == null || speed > 30);
+    if (operation === 'setLatLng' && stats && source !== 'écriture externe') {
+        if (!isSpike && source === stats.traceSource && modelTime - stats.traceTime < 0.25) return;
+        stats.traceTime = modelTime;
+        stats.traceSource = source;
+    }
+    const expected = prediction.engine.at(marker.id, modelTime);
+    const reference = prediction.engine.referenceAt(marker.id, modelTime);
+    const raw = marker._positionRecord ?? state?.lastReceived;
+    const entry = {
+        id: marker.id, at: new Date(now).toISOString(), operation, source,
+        previous: [previous.lat, previous.lng], position: [current.lat, current.lng], metres, frameInterval, speed,
+        predictedSpeed: expected?.speed ?? null, progress: expected?.progress ?? null,
+        gps: raw ? [raw.latitude, raw.longitude] : null, measuredAt: raw?.measuredAt ?? null,
+        acceptedAt: state?.sample?.time ?? null, observation: state?.observation ?? null,
+        predicted: expected ? [expected.latitude, expected.longitude] : null, modelTime,
+        reference: reference ? [reference.latitude, reference.longitude] : null,
+        gap: expected ? VehiclePrediction.distance({ latitude: current.lat, longitude: current.lng }, expected) : null,
+        mode: expected?.mode ?? null, confidence: expected?.confidence ?? null,
+        moving: expected?.active ?? false, reason: expected?.reason ?? null,
+        historicalError: state?.reconciliation?.error ?? null,
+        predictedAtMeasurement: state?.reconciliation ? [state.reconciliation.expected.latitude, state.reconciliation.expected.longitude] : null,
+        transform: marker.getElement()?.style.transform ?? null
+    };
+    if (isSpike || source === 'écriture externe') entry.stack = new Error().stack;
+    metrics.trace.push(entry);
+    if (metrics.trace.length > 1200) metrics.trace.shift();
+}
+
+function vehiclePredictionTrace(id) {
+    const metrics = vehiclePrediction?.metrics;
+    return metrics ? metrics.trace.filter(entry => entry.id === (id ?? metrics.traceId ?? openVehicleMarker?.id)) : [];
+}
+
+function vehiclePredictionDetails(vehicle) {
+    const prediction = vehiclePrediction;
+    const marker = typeof vehicle === 'string' ? markerPool.get(vehicle) : vehicle;
+    const id = marker?.id ?? vehicle;
+    const state = prediction?.engine.get(id);
+    if (!marker) return { enabled: Boolean(prediction), initialization: prediction?.pending.get(id), raw: state?.record };
+    const stats = marker._predictionStats;
+    const time = performance.now();
+    const now = prediction ? predictionTime(prediction, time) : Date.now() / 1000;
+    const expected = prediction?.engine.at(id, now);
+    const reference = prediction?.engine.referenceAt(id, now);
+    const raw = marker._positionRecord;
+    const latLng = marker.getLatLng();
+    const display = { latitude: latLng.lat, longitude: latLng.lng };
+    let pixelGap = null;
+    const icon = marker.getElement();
+    if (prediction?.metrics && icon && !map._animatingZoom) {
+        const box = icon.getBoundingClientRect();
+        const container = map.getContainer().getBoundingClientRect();
+        const screen = map.layerPointToContainerPoint(map.project(latLng).subtract(map.getPixelOrigin()));
+        const scaleX = container.width / map.getContainer().offsetWidth || 1;
+        const scaleY = container.height / map.getContainer().offsetHeight || 1;
+        pixelGap = Math.hypot((box.left - container.left) / scaleX - map.getContainer().clientLeft - screen.x - (parseFloat(icon.style.marginLeft) || 0),
+            (box.top - container.top) / scaleY - map.getContainer().clientTop - screen.y - (parseFloat(icon.style.marginTop) || 0));
+    }
+    const tickInterval = time - (prediction?.metrics?.lastTick ?? -Infinity) < 1750 ? prediction.metrics.tickInterval : null;
+    const frameInterval = time - (prediction?.lastFrame ?? -Infinity) < 250 ? prediction.metrics?.frameInterval : null;
+    const writes = stats?.writes.filter(stamp => stamp >= time - 1000) ?? [];
+    return {
+        enabled: Boolean(prediction), raw, measuredAt: raw?.measuredAt,
+        age: raw?.measuredAt != null ? now - raw.measuredAt : null,
+        projected: state?.match && state.context.shape ? VehiclePrediction.pointAt(state.context.shape, state.match.progress) : null,
+        result: expected, target: expected, reference, display, pixelGap, gpsSpeed: Transit.finiteNumber(raw?.vehicle.position?.speed),
+        speed: expected?.speed, graphicSpeed: writes.length ? stats.speed : 0, confidence: expected?.confidence,
+        progress: expected?.progress, correction: reference && expected ? VehiclePrediction.distance(reference, expected) : null,
+        gpsDistance: expected && raw ? VehiclePrediction.distance(raw, expected) : null,
+        graphicDistance: expected ? VehiclePrediction.distance(display, expected) : null,
+        initialDistance: stats?.initialDistance, initialization: stats?.initialization, lastWrite: stats?.source,
+        calculationHz: tickInterval ? 1000 / tickInterval : 0,
+        graphicHz: writes.length > 1 ? (writes.length - 1) * 1000 / (writes[writes.length - 1] - writes[0]) : 0,
+        frameHz: frameInterval ? 1000 / frameInterval : 0, writes: writes.length,
+        sinceCalculation: stats?.calculatedAt == null ? null : (time - stats.calculatedAt) / 1000,
+        animating: prediction?.rendering.has(marker) ?? false, animations: prediction?.rendering.size ?? 0, error: state?.error,
+        observation: state?.observation, reconciliation: state?.reconciliation,
+        method: expected?.method ?? 'GPS', reason: expected?.reason || (prediction && !expected ? 'en attente du premier calcul' : '')
+    };
+}
+
+function paintPredictionDebug(marker) {
+    const prediction = vehiclePrediction;
+    const node = marker.getPopup()?._contentNode?.querySelector('.vehicle-prediction-debug');
+    if (!node) return;
+    node.hidden = !prediction?.metrics;
+    if (node.hidden) return;
+    const detail = vehiclePredictionDetails(marker);
+    const coords = point => point ? `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}` : '—';
+    const fixed = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+    node.textContent = [
+        `${detail.method} · ${detail.result?.mode ?? 'attente'}${detail.reason ? ' · ' + detail.reason : ''}`,
+        `GPS (bleu) ${coords(detail.raw)} · t=${detail.measuredAt ?? '—'} · ${fixed(detail.age)} s`,
+        `Moteur (vert) ${coords(detail.result)} · progression ${fixed(detail.progress)} m`,
+        `Leaflet (rouge) ${coords(detail.display)} · écart ${fixed(detail.graphicDistance, 2)} m · DOM ${fixed(detail.pixelGap, 2)} px`,
+        `Référence avant correction ${coords(detail.reference)} · correction ${fixed(detail.correction)} m`,
+        `GPS ${fixed(detail.gpsSpeed)} m/s · estimé ${fixed(detail.speed)} m/s · affiché ${fixed(detail.graphicSpeed)} m/s`,
+        `Confiance ${fixed(100 * detail.confidence, 0)} % · écart au timestamp GPS ${fixed(detail.error)} m`,
+        `Observation ${detail.observation ?? '—'} · trace disponible dans vehiclePredictionTrace()`,
+        `Calcul ${fixed(detail.calculationHz, 2)} Hz · dernier ${fixed(detail.sinceCalculation, 2)} s · rendu ${fixed(detail.frameHz)} Hz`,
+        `Écritures ${detail.writes}/s · animations ${detail.animations} · dernière écriture ${detail.lastWrite ?? '—'}`,
+        `Initialisation ${detail.initialization ?? '—'} · compensation initiale ${fixed(detail.initialDistance)} m`
+    ].join('\n');
+
+}
+
+function showTimeFeelsInfo() {
+    showFluentPopup({
+        title: t('vehicle_position_setting'),
+        message: t('vehicle_position_description'),
+        buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
+    });
+}
+
+function updateVehiclePopupPrediction(marker) {
+    const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
+    if (badge) badge.hidden = !vehiclePrediction;
+    paintPredictionDebug(marker);
+}
+
+// Use the feed coordinates for proximity reports, statistics and navigation.
+function vehicleReferenceLatLng(marker) {
+    const record = marker._positionRecord;
+    return vehiclePrediction && record ? L.latLng(record.latitude, record.longitude) : marker.getLatLng();
+}
+
+window.addEventListener('mbf-remote-setting-changed', event => {
+    if (event.detail.key === predictionPreference) applyVehiclePredictionPreference();
+});
+window.addEventListener('storage', event => {
+    if (event.key === predictionPreference || event.key === null) applyVehiclePredictionPreference();
+});
+
+function updateVehiclePopupTimes(marker, now = Date.now() / 1000) {
+    const node = marker.getPopup()?._contentNode;
+    if (!node || !marker.isPopupOpen()) return;
+    updateVehiclePopupPrediction(marker);
+    const { header, stops } = buildVehiclePopupStops(marker, now);
+    const headerNode = node.querySelector('.stops-header');
+    const stopsNode = node.querySelector('.next-stops-content');
+    if (headerNode && marker._lastStopsHeader !== header) headerNode.innerHTML = header;
+    if (stopsNode && marker._lastNextStopsHTML !== stops) stopsNode.innerHTML = stops;
+    marker._lastStopsHeader = header;
+    marker._lastNextStopsHTML = stops;
+
+    const absolute = Math.floor(now / 4) % 2 === 1;
+    for (const display of node.querySelectorAll('.time-display[data-departure-time]')) {
+        const label = absolute ? display.dataset.departureTime : display.dataset.timeLeft;
+        if (display.textContent !== label) display.textContent = label;
+    }
+}
+
+function tickTransportClock() {
+    if (document.hidden || !map) return;
+    const now = Date.now() / 1000;
+    expireVehicleMarkers();
+    if (now > tripExpiry) {
+        updateTripExpiry(now);
+        scheduleTransportRender();
+        refreshVisiblePassages();
+    }
+    queuePredictionRender('horloge');
+    if (openVehicleMarker) updateVehiclePopupTimes(openVehicleMarker, now);
+    updateVisibleDepartureTimes(now);
+}
+
+function setDepartureLabel(label, time, absolute, now) {
+    label.dataset.passageTime = time;
+    label.dataset.passageAbsolute = absolute || '';
+    paintDepartureLabel(label, now);
+}
+
+function paintDepartureLabel(label, now) {
+    const minutes = Transit.minutesUntil(Number(label.dataset.passageTime), now);
+    if (minutes === null) return false;
+    const text = label.dataset.passageAbsolute || (minutes <= 1 ? t('imminent') : minutes + ' ' + t('min'));
+    if (label.textContent !== text) label.textContent = text;
+    return true;
+}
+
+function updateVisibleDepartureTimes(now) {
+    const expired = new Set();
+    for (const label of document.querySelectorAll('#bottom-sheet [data-passage-time]')) {
+        if (!paintDepartureLabel(label, now)) expired.add(label.closest('.bs-departure-group'));
+    }
+    for (const group of expired) {
+        if (group?.isConnected) departureGroupRenderers.get(group)?.(now);
+    }
+    if (expired.size) refreshVisiblePassages();
+}
+
+function updateTripExpiry(now) {
+    const expiries = Transit.liveUpdates(transitFeed, now).map(update => update.timestamp + 90);
+    if (expiries.length && transitFeed.timestamp !== null) expiries.push(transitFeed.timestamp + 90);
+    tripExpiry = expiries.reduce((first, expiry) => Math.min(first, expiry), Infinity);
 }
 
 const MinimalPopupAnimationManager = {
@@ -8977,7 +8561,6 @@ function updateMinimalPopupsGlobal() {
             const shouldShow = !marker.isPopupOpen() && isInBounds;
             if (shouldShow) {
                 createOrUpdateMinimalTooltip(markerId, true);
-                if (marker.minimalPopup) marker.minimalPopup.setLatLng(markerLatLng);
             } else {
                 createOrUpdateMinimalTooltip(markerId, false);
             }
@@ -8991,12 +8574,19 @@ const mapEventHandlers = {
     attach(mapInstance) {
         if (this._attached) return;
         const onZoom = debounce(() => updateMinimalPopupsGlobal(), 10);
-        const onMove = debounce(() => updateMinimalPopupsGlobal(), 30);
+        const onMove = debounce(() => {
+            if (map !== mapInstance) return;
+            queuePredictionRender();
+            updateMinimalPopupsGlobal();
+        }, 30);
+        const onViewport = () => { if (map === mapInstance) queuePredictionRender(); };
         mapInstance.on('zoomend', onZoom);
         mapInstance.on('moveend', onMove);
+        mapInstance.on('move', onViewport);
         this._handlers.push(
             { event: 'zoomend', fn: onZoom },
-            { event: 'moveend', fn: onMove }
+            { event: 'moveend', fn: onMove },
+            { event: 'move', fn: onViewport }
         );
         this._attached = true;
     },
@@ -9010,257 +8600,169 @@ const mapEventHandlers = {
     }
 };
 
-function createOrUpdateMinimalTooltip(markerId, shouldShow = true) {
+function createOrUpdateMinimalTooltip(markerId, shouldShow) {
     const marker = markerPool.get(markerId);
     if (!marker) return;
-    
-    // Safari : Vérifier le support des tooltips
-    if (typeof L.tooltip !== 'function') {
-        console.warn('Tooltips non supportés');
+    if (!shouldShow || marker.isPopupOpen() || !map.hasLayer(marker)) {
+        removeMinimalTooltip(marker);
         return;
     }
-    
-    if (shouldShow && !marker.isPopupOpen()) {
-        if (!marker.minimalPopup) {
-            const minimalTooltip = TooltipManager.acquire();
-            
-            const color = lineColors[marker.line] || '#000000';
-            const textColor = TextColorUtils.getOptimal(color);
-            
-            const vehicleLabel = (marker.vehicleData?.vehicle?.label
-                || marker.vehicleData?.vehicle?.id || '').toString()
-                .replace('TCAR:Vehicle::', '').replace(':LOC', '')
-                .replace(/^(RLA|SUM|TCA)/, '').padStart(3, '0');
+    const color = marker._lineColor;
+    const textColor = TextColorUtils.getOptimal(color);
+    const vehicleLabel = (marker.vehicleData.vehicle.label || marker.vehicleData.vehicle.id || markerId)
+        .replace('TCAR:Vehicle::', '').replace(':LOC', '').replace(/^(RLA|SUM|TCA)/, '').padStart(3, '0');
+    const model = getVehicleModel(vehicleLabel);
+    const hasThumbnail = Boolean(model?.thumbnail);
+    const rotation = ((marker._bearing ?? 0) + 450) % 360;
+    const destination = marker.destination || t('unknowndestination');
+    const lineLabel = lineName[marker.line] || t('unknownline');
+    const content = JSON.stringify([color, lineLabel, destination, vehicleLabel, model?.thumbnail, hasThumbnail ? rotation : null]);
+    if (marker._tooltipContent === content) return;
 
-            const model = getVehicleModel(vehicleLabel);
-            const hasThumbnail = model && model.thumbnail;
-            const rotation = ((marker.vehicleData?.position?.bearing || 0) + 90 + 360) % 360;
-
-            const minimalContent = hasThumbnail ? `
-                <div class="minimal-popup minimal-popup-appear" style="
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    gap: 17px;
-                    font-family: 'League Spartan', sans-serif;
-                    cursor: pointer;
-                    padding: 0 4px;
-                ">
-                    <div style="display: flex; gap: 5px; align-items: center; justify-content: center;">
-                        <div style="
-                            background: linear-gradient(135deg, ${color}f0, ${color}d0);
-                            border: 1px solid ${color}60;
-                            border-radius: 20px;
-                            padding: 2px 9px;
-                            font-size: 11px;
-                            font-weight: 700;
-                            color: ${textColor};
-                            white-space: nowrap;
-                            backdrop-filter: blur(12px);
-                            -webkit-backdrop-filter: blur(12px);
-                        ">${lineName[marker.line] || marker.line}</div>
-                        <div style="
-                            background: rgba(0,0,0,0.45);
-                            border-radius: 20px;
-                            padding: 2px 9px;
-                            font-size: 10px;
-                            font-weight: 600;
-                            color: white;
-                            white-space: nowrap;
-                            backdrop-filter: blur(12px);
-                            -webkit-backdrop-filter: blur(12px);
-                        ">${vehicleLabel}</div>
-                    </div>
-
-                    <img
-                        src="${model.thumbnail}"
-                        alt=""
-                        draggable="false"
-                        style="
-                            width: 80px;
-                            height: 56px;
-                            object-fit: contain;
-                            filter: drop-shadow(0 2px 6px rgba(0,0,0,0.4));
-                            pointer-events: none;
-                            user-select: none;
-                            transform: rotate(${rotation}deg);
-                            transition: transform 0.6s cubic-bezier(0.4,0,0.2,1);
-                        "
-                    />
-
-                    <div style="
-                        background: linear-gradient(135deg, ${color}f0, ${color}d0);
-                        border: 1px solid ${color}60;
-                        border-radius: 20px;
-                        padding: 2px 10px;
-                        font-size: 10px;
-                        color: ${textColor};
-                        white-space: nowrap;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        max-width: 140px;
-                        backdrop-filter: blur(12px);
-                        -webkit-backdrop-filter: blur(12px);
-                    ">➜ ${marker.destination || t("unknowndestination")}</div>
-                </div>
-            ` : `
-                <div class="minimal-popup minimal-popup-appear" style="
-                    position: relative;
-                    font-family: 'League Spartan', sans-serif;
-                    font-size: 11px;
-                    color: ${textColor};
+    const minimalContent = hasThumbnail ? `
+        <div class="minimal-popup minimal-popup-appear" style="
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 17px;
+            font-family: 'League Spartan', sans-serif;
+            cursor: pointer;
+            padding: 0 4px;
+        ">
+            <div style="display: flex; gap: 5px; align-items: center; justify-content: center;">
+                <div style="
                     background: linear-gradient(135deg, ${color}f0, ${color}d0);
-                    -webkit-backdrop-filter: blur(12px);
-                    backdrop-filter: blur(12px);
-                    border-radius: 12px;
-                    padding: 6px 10px;
-                    box-shadow: 0 4px 16px -2px ${color}80, 0 2px 8px -2px ${color}40;
-                    min-width: 80px;
-                    max-width: 140px;
-                    cursor: pointer;
                     border: 1px solid ${color}60;
-                    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-                ">
-                    <div style="display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                        <div style="
-                            background: rgba(255,255,255,0.2);
-                            border-radius: 6px;
-                            padding: 2px 6px;
-                            font-weight: 600;
-                            font-size: 10px;
-                            line-height: 1.2;
-                        ">${lineName[marker.line] || t("unknownline")}</div>
-                        <div style="
-                            background: rgba(0,0,0,0.3);
-                            border-radius: 4px;
-                            padding: 1px 4px;
-                            font-size: 9px;
-                            font-weight: 500;
-                        ">${vehicleLabel}</div>
-                    </div>
-                    <div style="
-                        font-size: 9px;
-                        opacity: 0.85;
-                        margin-top: 2px;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        white-space: nowrap;
-                        font-weight: 400;
-                    ">➜ ${marker.destination || t("unknowndestination")}</div>
-                </div>
-            `;
+                    border-radius: 20px;
+                    padding: 2px 9px;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: ${textColor};
+                    white-space: nowrap;
+                    backdrop-filter: blur(12px);
+                    -webkit-backdrop-filter: blur(12px);
+                ">${escapeTransitHtml(lineName[marker.line] || marker.line)}</div>
+                <div style="
+                    background: rgba(0,0,0,0.45);
+                    border-radius: 20px;
+                    padding: 2px 9px;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: white;
+                    white-space: nowrap;
+                    backdrop-filter: blur(12px);
+                    -webkit-backdrop-filter: blur(12px);
+                ">${escapeTransitHtml(vehicleLabel)}</div>
+            </div>
 
-            try {
-                minimalTooltip
-                    .setLatLng(marker.getLatLng())
-                    .setContent(minimalContent)
-                    .addTo(map);
+            <img
+                src="${escapeTransitHtml(model.thumbnail)}"
+                alt=""
+                draggable="false"
+                style="
+                    width: 80px;
+                    height: 56px;
+                    object-fit: contain;
+                    filter: drop-shadow(0 2px 6px rgba(0,0,0,0.4));
+                    pointer-events: none;
+                    user-select: none;
+                    transform: rotate(${rotation}deg);
+                    transition: transform 0.6s cubic-bezier(0.4,0,0.2,1);
+                "
+            />
 
-                setTimeout(() => {
-                    if (minimalTooltip._container) {
-                        const clickHandler = function(e) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const m = markerPool.get(markerId);
-                            if (m) m.openPopup();
-                        };
-                        
-                        minimalTooltip._container.addEventListener('mousedown', clickHandler);
-                        minimalTooltip._container.addEventListener('touchstart', clickHandler, { passive: false });
-                        
-                        if (!minimalTooltip._container._eventHandlers) {
-                            minimalTooltip._container._eventHandlers = [];
-                        }
-                        minimalTooltip._container._eventHandlers.push({
-                            event: 'mousedown',
-                            fn: clickHandler
-                        });
-                    }
-                }, 10); 
-                
-                marker.minimalPopup = minimalTooltip;
-                TooltipManager.active.set(markerId, minimalTooltip);
-                window.minimalTooltipStates[markerId] = 'visible';
-            } catch (error) {
-                console.error('Erreur création tooltip Safari', error);
-                TooltipManager.release(minimalTooltip);
-            }
-        }
-    } else if (!shouldShow && marker.minimalPopup) {
-        const tooltipContainer = marker.minimalPopup._container;
-        if (tooltipContainer) {
-            const popupElement = tooltipContainer.querySelector('.minimal-popup');
-            if (popupElement) {
-                popupElement.classList.remove('minimal-popup-appear');
-                popupElement.classList.add('minimal-popup-disappear');
-                
-                setTimeout(() => {
-                    const tooltipToRemove = marker.minimalPopup;
-                    marker.minimalPopup = null;
-                    delete window.minimalTooltipStates[markerId];
-                    
-                    if (tooltipToRemove) {
-                        if (tooltipToRemove._container && tooltipToRemove._container._eventHandlers) {
-                            tooltipToRemove._container._eventHandlers.forEach(handler => {
-                                tooltipToRemove._container.removeEventListener(handler.event, handler.fn);
-                            });
-                            delete tooltipToRemove._container._eventHandlers;
-                        }
-                        
-                        try {
-                            map.removeLayer(tooltipToRemove);
-                            TooltipManager.release(tooltipToRemove);
-                            TooltipManager.active.delete(markerId);
-                        } catch (error) {
-                            console.error('Erreur suppression tooltip', error);
-                        }
-                    }
-                }, 20);
-            }
-        } else {
-            const tooltipToRemove = marker.minimalPopup;
-            marker.minimalPopup = null;
-            delete window.minimalTooltipStates[markerId];
-            
-            try {
-                map.removeLayer(tooltipToRemove);
-                TooltipManager.release(tooltipToRemove);
-                TooltipManager.active.delete(markerId);
-            } catch (error) {
-                console.error('Erreur suppression tooltip Safari:', error);
-            }
-        }
+            <div style="
+                background: linear-gradient(135deg, ${color}f0, ${color}d0);
+                border: 1px solid ${color}60;
+                border-radius: 20px;
+                padding: 2px 10px;
+                font-size: 10px;
+                color: ${textColor};
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                max-width: 140px;
+                backdrop-filter: blur(12px);
+                -webkit-backdrop-filter: blur(12px);
+            ">➜ ${escapeTransitHtml(destination)}</div>
+        </div>
+    ` : `
+        <div class="minimal-popup minimal-popup-appear" style="
+            position: relative;
+            font-family: 'League Spartan', sans-serif;
+            font-size: 11px;
+            color: ${textColor};
+            background: linear-gradient(135deg, ${color}f0, ${color}d0);
+            -webkit-backdrop-filter: blur(12px);
+            backdrop-filter: blur(12px);
+            border-radius: 12px;
+            padding: 6px 10px;
+            box-shadow: 0 4px 16px -2px ${color}80, 0 2px 8px -2px ${color}40;
+            min-width: 80px;
+            max-width: 140px;
+            cursor: pointer;
+            border: 1px solid ${color}60;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        ">
+            <div style="display: flex; align-items: center; gap: 6px; white-space: nowrap;">
+                <div style="
+                    background: rgba(255,255,255,0.2);
+                    border-radius: 6px;
+                    padding: 2px 6px;
+                    font-weight: 600;
+                    font-size: 10px;
+                    line-height: 1.2;
+                ">${escapeTransitHtml(lineLabel)}</div>
+                <div style="
+                    background: rgba(0,0,0,0.3);
+                    border-radius: 4px;
+                    padding: 1px 4px;
+                    font-size: 9px;
+                    font-weight: 500;
+                ">${escapeTransitHtml(vehicleLabel)}</div>
+            </div>
+            <div style="
+                font-size: 9px;
+                opacity: 0.85;
+                margin-top: 2px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-weight: 400;
+            ">➜ ${escapeTransitHtml(destination)}</div>
+        </div>
+    `;
+
+    if (!marker.minimalPopup) {
+        const tooltip = L.tooltip({
+            permanent: true, direction: 'center', interactive: true,
+            className: 'minimal-tooltip-container', offset: [0, 0], opacity: 1
+        }).setLatLng(marker.getLatLng()).setContent(minimalContent).addTo(map);
+        tooltip.on('click', event => {
+            L.DomEvent.stopPropagation(event);
+            if (markerPool.get(markerId) === marker) marker.openPopup();
+        });
+        marker.minimalPopup = tooltip;
+    } else {
+        marker.minimalPopup.setContent(minimalContent);
     }
+    marker._tooltipContent = content;
 }
 
 function getCorrespondencesForStop(stopId, currentLine) {
     const lines = new Set();
-    const cleanTarget = stopId.replace('0:', '').trim();
+    const cluster = window._stopClusters?.find(item => item.stopIds.includes(stopId));
+    const platforms = new Set(cluster?.stopIds || [stopId]);
     markerPool.active.forEach(marker => {
-        if (marker.line === currentLine || marker.line === 'Inconnu') return;
-        const tripId = marker.vehicleData?.trip?.tripId;
-        const stops = tripUpdates[tripId]?.nextStops || [];
-        if (stops.some(s => s.stopId.replace('0:', '').trim() === cleanTarget)) {
-            lines.add(marker.line);
-        }
+        if (marker.line !== currentLine && marker.line !== 'Inconnu' &&
+            marker._nextStops?.some(stop => platforms.has(stop.stopId))) lines.add(marker.line);
     });
     return [...lines];
 }
 
 function getStopPlatform(stopId) {
-    const cleanId = stopId.replace('0:', '').trim();
-    const name = stopNameMap[cleanId] || stopNameMap[stopId] || '';
-    const platformMatch = name.match(/\b(?:quai|voie|platform|voie|porte|hall|pier)\s*([A-Z0-9]+)/i);
-    if (platformMatch) return platformMatch[0];
-
-    if (window.staticStopTimes) {
-        for (const tripStops of Object.values(window.staticStopTimes)) {
-            const stopData = tripStops[cleanId] || tripStops[`0:${cleanId}`];
-            if (stopData?.platform_code) return stopData.platform_code;
-            if (stopData?.stop_headsign) return stopData.stop_headsign;
-        }
-    }
+    if (transitCore?.stops?.[stopId]?.platform) return transitCore.stops[stopId].platform;
     return null;
 }
 
@@ -9273,7 +8775,9 @@ window.vehicleServiceEnd = window.vehicleServiceEnd || {};
 window.vehicleLastRoute = window.vehicleLastRoute || {};
 
 async function trackVehicleService(ids) {
+    if (runningPlugin) return;
     if (!ids || ids.length === 0) return;
+    const epoch = networkEpoch;
     try {
         const res = await fetch(netPath('proxy-cors/track_vehicule.php'), {
             method: 'POST',
@@ -9283,6 +8787,7 @@ async function trackVehicleService(ids) {
         if (!res.ok) return;
 
         const json = await res.json();
+        if (epoch !== networkEpoch) return;
         if (json?.firstSeen) Object.assign(window.vehicleServiceSince, json.firstSeen);
         if (json?.outOfService) Object.assign(window.vehicleServiceEnd, json.outOfService);
         if (json?.lastRoute) Object.assign(window.vehicleLastRoute, json.lastRoute);
@@ -9292,6 +8797,8 @@ async function trackVehicleService(ids) {
 }
 
 async function fetchAllOutOfServiceVehicles() {
+    if (runningPlugin) return;
+    const epoch = networkEpoch;
     try {
         const res = await fetch(netPath('proxy-cors/track_vehicule.php'), {
             method: 'POST',
@@ -9300,6 +8807,7 @@ async function fetchAllOutOfServiceVehicles() {
         });
         if (!res.ok) return;
         const json = await res.json();
+        if (epoch !== networkEpoch) return;
         if (json?.firstSeen) Object.assign(window.vehicleServiceSince, json.firstSeen);
         if (json?.outOfService) Object.assign(window.vehicleServiceEnd, json.outOfService);
         if (json?.lastRoute) Object.assign(window.vehicleLastRoute, json.lastRoute);
@@ -9332,1134 +8840,625 @@ function formatServiceSince(vehicleId) {
     return `${t("inservicesince")} ${dd}/${MM} ${timeText}.`;
 }
 
-async function fetchVehiclePositions() {
-    if (!gtfsInitialized) {
-        return;
+let vehicleRequest;
+let positionSnapshot;
+let journeyRequest;
+let journeyRetryAt = 0;
+let staticTransportFailed = false;
+let transportRenderFrame;
+
+function fetchVehiclePositions() {
+    if (vehicleRequest) return vehicleRequest;
+    const epoch = networkEpoch;
+    const source = currentTransitSource();
+    vehicleRequest = source.realtime('vehpos', true).then(({ message, timing }) => {
+        if (epoch !== networkEpoch) return false;
+        const snapshot = Transit.acceptVehiclePositions(positionSnapshot, message, Date.now() / 1000, timing);
+        if (snapshot !== positionSnapshot) {
+            positionSnapshot = snapshot;
+            scheduleTransportRender();
+            void trackVehicleService([...snapshot.vehicles.values()].map(({ vehicle }) => vehicle.vehicle?.id).filter(Boolean));
+        }
+        void loadCurrentVehicleJourneys();
+        return true;
+    }).catch(error => {
+        if (epoch === networkEpoch) console.warn('Positions indisponibles', error);
+        return false;
+    }).finally(() => {
+        if (epoch === networkEpoch) vehicleRequest = null;
+    });
+    return vehicleRequest;
+}
+
+function scheduleTransportRender() {
+    if (transportRenderFrame != null || !map) return;
+    const epoch = networkEpoch;
+    transportRenderFrame = requestAnimationFrame(() => {
+        transportRenderFrame = null;
+        if (epoch !== networkEpoch) return;
+        try {
+            renderVehiclePositions();
+        } catch (error) {
+            console.warn('Rendu des véhicules indisponible', error);
+        }
+    });
+}
+
+function vehicleTripUpdates(now) {
+    const updates = new Map();
+    for (const update of Transit.liveUpdates(transitFeed, now)) {
+        if (!updates.has(update.tripId)) updates.set(update.tripId, []);
+        updates.get(update.tripId).push(update);
+    }
+    return updates;
+}
+
+function templateTripId(id, updates) {
+    if (id) return updates.get(id)?.find(update => update.relationship === 'DUPLICATED')?.templateId || id;
+}
+
+async function loadCurrentVehicleJourneys() {
+    if (journeyRequest || !transitCore || !positionSnapshot || Date.now() < journeyRetryAt) return;
+    const epoch = networkEpoch;
+    const revision = transitCore.revision;
+    const source = currentTransitSource();
+    const updates = vehicleTripUpdates(Date.now() / 1000);
+    const ids = new Set();
+    for (const { vehicle } of positionSnapshot.vehicles.values()) {
+        const id = templateTripId(vehicle.trip?.tripId, updates);
+        if (id && (!staticJourneys.has(id) || staticJourneys.get(id).until <= Date.now())) ids.add(id);
+    }
+    const batch = [...ids].slice(0, 250);
+    if (!batch.length) return;
+    journeyRequest = source.batch('stop_times_by_trips', 'trip_id', batch).then(result => {
+        if (epoch !== networkEpoch || (revision && revision !== transitCore?.revision)) return;
+        if (result.revision && revision && result.revision !== revision) {
+            staticJourneys.clear();
+            journeyRetryAt = Date.now() + 30000;
+            scheduleTransportRender();
+            return;
+        }
+        const until = Date.now() + 300000;
+        for (const id of batch) {
+            const data = Object.hasOwn(result.data, id) ? result.data[id] : null;
+            const previous = result.revision && result.revision === revision ? staticJourneys.get(id)?.data : null;
+            staticJourneys.set(id, { data: data && (previous || data), until });
+        }
+        for (const id of staticJourneys.keys()) {
+            if (staticJourneys.size <= Math.max(1200, positionSnapshot?.vehicles.size || 0)) break;
+            if (!ids.has(id)) staticJourneys.delete(id);
+        }
+        scheduleTransportRender();
+    }).catch(error => {
+        if (epoch !== networkEpoch) return;
+        journeyRetryAt = Date.now() + 30000;
+        console.warn('Horaires des véhicules indisponibles', error);
+        scheduleTransportRender();
+    }).finally(() => {
+        if (epoch === networkEpoch) journeyRequest = null;
+    });
+}
+
+function expireVehicleMarkers() {
+    const now = Date.now() / 1000;
+    let changed = false;
+    for (const [id, marker] of markerPool.active) {
+        if (Transit.isFresh(marker._positionTimestamp, now)) continue;
+        markerPool.release(id);
+        changed = true;
+    }
+    if (changed) {
+        updateLinesDisplay();
+        updateMenu();
+        refreshVisiblePassages();
+    }
+}
+
+function buildVehiclePopupStops(marker, now) {
+    const { id, line, vehicleData: vehicle, _timezone: timezone } = marker;
+    const statusMap = { 0: 'À l’approche', 1: t('dooropen'), 2: 'En route' };
+    const status = statusMap[vehicle.currentStatus ?? 2] || '';
+    const occupancyStatusMap = {
+        0: t('empty'), 1: t('manyseatsavailable'), 2: t('fewseatsavailable'),
+        3: t('standingroomonly'), 4: t('crushedstandingroomonly'), 5: t('full'), 6: t('notavailable')
+    };
+    const occupancyStatusText = occupancyStatusMap[vehicle.occupancyStatus] || '';
+    const scheduleRelationshipMap = {
+        0: t('scheduled'), 1: t('added'), 2: t('unscheduled'), 3: t('canceled'),
+        5: t('replacement'), 6: t('duplicated'), 7: t('deleted'), 8: t('newvec')
+    };
+    const scheduleRelationshipText = scheduleRelationshipMap[vehicle.trip?.scheduleRelationship ?? 0] || '';
+    const filteredStops = Transit.vehicleUpcomingStops(marker._journeyStops, vehicle, now, marker._minimumSequence);
+    const origin = marker._journeyStops[0];
+    const wait = Transit.minutesUntil(origin?.departureTime, now);
+    const terminusWait = filteredStops[0]?.atStop && filteredStops[0]?.sequence === origin?.sequence &&
+        wait !== null && wait <= 30 ? wait <= 1 ? 'imminent' : wait + ' min' : null;
+
+    const firstStop = filteredStops.length > 0 ? filteredStops[0] : null;
+    const delayMinutes = firstStop?.computedDelay != null
+        ? Math.round(firstStop.computedDelay / 60)
+        : null;
+
+    const delayBadgeHTML = (delayMinutes !== null && filteredStops.length > 0) ? (() => {
+        let icon, label, color;
+        if (Math.abs(delayMinutes) <= 1) {
+            icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+            label = t("ontime");
+            color = "#15d85d";
+        } else if (delayMinutes < -1) {
+            icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
+            label = `${Math.abs(delayMinutes)} ${t("min")} ${t("early")}`;
+            color = "#1a5ecc";
+        } else {
+            icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+            label = `${delayMinutes} ${t("min")} ${t("late")}`;
+            color = delayMinutes > 5 ? "#b31313" : "#db6a18";
+        }
+        return `<span>
+            <span class="stops-icon-badge" style="border: 2px solid ${color}44; ">
+                <span style="display:flex; align-items:center;">${icon}</span>
+                <span class="stops-badge-label">${label}</span>
+            </span>
+        </span>`;
+    })() : "";
+
+    const iconClock = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+
+    const iconOccupancy = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
+
+    const occupancyBadge = occupancyStatusText !== "" ? `
+        <span class="stops-icon-badge">
+            ${iconOccupancy}
+            <span class="stops-badge-label">${occupancyStatusText}</span>
+        </span>` : "";
+
+    const iconStatus = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239 20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315 17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046 18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path> </g></svg>`;
+
+    const parcLabel = (vehicle.vehicle.label || vehicle.vehicle.id || '')
+        .replace('TCAR:Vehicle::', '').replace(':LOC', '').replace(/^(RLA|SUM|TCA)/, '');
+
+    const parcBadgeHTML = parcLabel ? `
+    <span class="stops-icon-badge parc-pill"
+        id="parc-badge-${escapeTransitHtml(id)}"
+        onclick="${escapeTransitHtml('toggleVehicleOptions(' + JSON.stringify(id) + ')')}"
+        style="cursor:pointer;">
+        <span class="stops-badge-label" style="opacity:1 !important; max-width:none !important;">
+            ${escapeTransitHtml(parcLabel.padStart(3, '0'))}
+        </span>
+    </span>` : '';
+
+
+    const statusBadge = status !== "" ? `
+        <span class="stops-icon-badge">
+            ${iconStatus}
+            <span class="stops-badge-label">${status}</span>
+        </span>` : "";
+
+    const terminusBadgeHTML = terminusWait ? `
+        <span class="stops-icon-badge">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+
+                <path d="M16 16.01L16.01 15.9989"/>
+                <path d="M6 16.01L6.01 15.9989"/>
+                <path d="M20 22V15V8M20 8H18L18 2H22V8H20Z"/>
+                <path d="M4 20V22H6V20H4Z"/>
+                <path d="M14 20V22H16V20H14Z"/>
+                <path d="M16 20H2.6C2.26863 20 2 19.7314 2 19.4V12.6C2 12.2686 2.26863 12 2.6 12H16"/>
+                <path d="M14 8H6M14 2H6C3.79086 2 2 3.79086 2 6V8"/>
+
+            </svg>
+            <span class="stops-badge-label">${terminusWait === "imminent" ? t("imminentdeparture") : t("departurein") + " " + terminusWait}</span>
+        </span>` : "";
+
+    let stopsHeaderText;
+    if (terminusWait) {
+        stopsHeaderText = `
+            <div class="stops-header-widget">
+                <div class="stops-icons-row">
+                    ${parcBadgeHTML}
+                    ${terminusBadgeHTML}
+                    ${statusBadge}
+                </div>
+            </div>`;
+    } else if (filteredStops.length === 0) {
+        stopsHeaderText = `
+            <div class="stops-header-widget" style="margin-bottom: 8px;">
+                <div class="stops-icons-row">
+                    ${parcBadgeHTML}
+                    <span class="stops-icon-badge">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                        <span class="stops-badge-label">${t("unavailabletrip")}</span>
+                    </span>
+                </div>
+            </div>`;
+
+    } else {
+        const minutes = filteredStops[0].remaining;
+
+        if (filteredStops.length === 1 && minutes === 0) {
+            stopsHeaderText = `
+                <div class="stops-header-widget">
+                    <div class="stops-icons-row">
+                        ${parcBadgeHTML}
+                        ${terminusBadgeHTML}
+                        ${delayBadgeHTML}
+                        <span class="stops-icon-badge">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                            <span class="stops-badge-label">${scheduleRelationshipText}</span>
+                        </span>
+                        ${occupancyBadge}
+                        ${statusBadge}
+                    </div>
+                </div>`;
+
+        } else if (filteredStops.length === 1) {
+            stopsHeaderText = `
+                <div class="stops-header-widget">
+                    <div class="stops-icons-row">
+                        ${parcBadgeHTML}
+                        ${terminusBadgeHTML}
+                        ${delayBadgeHTML}
+                        <span class="stops-icon-badge">
+                            ${iconClock}
+                            <span class="stops-badge-label">${scheduleRelationshipText}</span>
+                        </span>
+                        ${occupancyBadge}
+                        ${statusBadge}
+                    </div>
+                </div>`;
+
+        } else if (minutes > 3) {
+            stopsHeaderText = `
+                <div class="stops-header-widget">
+                    <div class="stops-icons-row">
+                        ${parcBadgeHTML}
+                        ${terminusBadgeHTML}
+                        ${delayBadgeHTML}
+                        <span class="stops-icon-badge">
+                            ${iconClock}
+                            <span class="stops-badge-label">${scheduleRelationshipText}</span>
+                        </span>
+                        ${occupancyBadge}
+                        ${statusBadge}
+                    </div>
+                </div>`;
+
+        } else {
+            stopsHeaderText = `
+                <div class="stops-header-widget">
+                    <div class="stops-icons-row">
+                        ${parcBadgeHTML}
+                        ${terminusBadgeHTML}
+                        ${delayBadgeHTML}
+                        <span class="stops-icon-badge">
+                            ${iconClock}
+                            <span class="stops-badge-label">${scheduleRelationshipText}</span>
+                        </span>
+                        ${occupancyBadge}
+                        ${statusBadge}
+                    </div>
+                </div>`;
+        }
     }
 
-    window.noVehiclesPopupShown = window.noVehiclesPopupShown || false;
+    let stopsListHTML = '';
+    if (filteredStops.length > 0) {
+        stopsListHTML = filteredStops.map(stop => {
+            const timeLeftText = stop.atStop ? 'À l’arrêt' : stop.remaining === null ? '—' :
+                stop.remaining <= 1 ? t('imminent') : stop.remaining + ' min';
+            const timeLabel = stop.atStop ? timeLeftText :
+                stop.time === null ? '—' : Transit.formatTime(stop.time, timezone);
+            const stopName = stopNameMap[stop.stopId] || stop.stopId;
+            const stopAction = escapeTransitHtml('openStopFromPopup(' + JSON.stringify(stop.stopId) + ',' + JSON.stringify(stopName) + ')');
 
-    try {
-        const response = await fetch(netPath('proxy-cors/proxy_vehpos.php'));
-        const buffer = await response.arrayBuffer();
-        const data = await decodeProtobuf(buffer);
+            const stopIndexInFiltered = filteredStops.indexOf(stop);
+            const corresLines = stopIndexInFiltered < 1 ? getCorrespondencesForStop(stop.stopId, line) : [];
+            const corresHTML = corresLines.length > 0
+                ? `<div style="display:flex; gap:4px; flex-wrap:wrap; justify-content: right;">
+                    ${corresLines.map(rid => {
+                        const col = lineColors[rid] || '#444';
+                        const tc  = getTextColor(col);
+                        const ln  = lineName[rid] || rid;
+                        return `<span
+                            class="ripple-container"
+                            onclick="event.stopPropagation(); ${stopAction}"
+                            style="background:${col}; color:${tc};
+                                padding: 4px 13px 2px; border-radius:6px;
+                                font-size:10px; font-weight:700;
+                                cursor:pointer; display:inline-flex;
+                                align-items:center; gap:3px;
+                                transition:transform 0.15s ease;"
+                            onmouseenter="this.style.transform='scale(0.9)'"
+                            onmouseleave="this.style.transform='scale(1)'"
+                        >
+                            ${ln}
+                        </span>`;
+                    }).join('')}
+                </div>`
+                : '';
 
-        const activeVehicleIds = new Set();
-        const vehicleStatusMap = {};
+            return `
+            <li style="list-style: none; padding: 0px; display: flex; flex-direction: column; margin-bottom: 2px;">
+                <div style="display:flex; justify-content: space-between; align-items:flex-start;">
+                    <div class="stop-name-container" style="position: relative; overflow: hidden; max-width: 70%; white-space: nowrap;">
+                        <div class="stop-name-wrapper" style="position: relative; display: inline-block; padding-right: 10px;">
+                            <div class="stop-name"
+                                style="position: relative; display: inline-block; cursor:pointer;
+                                    text-decoration-style: dotted;
+                                    transition: opacity 0.15s ease;"
+                                onclick="${stopAction}"
+                                onmouseenter="this.style.opacity='0.7'"
+                                onmouseleave="this.style.opacity='1'"
+                            >${escapeTransitHtml(stopName)}</div>
+                        </div>
+                    </div>
+                    <div class="time-container" style="position: relative; min-height: 1.2em; text-align: right;">
+                        <div class="time-display"
+                            data-time-left="${timeLeftText}"
+                            data-departure-time="${timeLabel}" style="${stop.realtime ? '' : 'font-style:italic'}">
+                            ${timeLeftText}
+                        </div>
+                        <svg class="time-indicator" style="${stop.realtime ? '' : 'display:none'}" xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <g class="rss-waves">
+                                <path class="rss-arc-large" d="M4 4a16 16 0 0 1 16 16"></path>
+                                <path class="rss-arc-small" d="M4 11a9 9 0 0 1 9 9"></path>
+                            </g>
+                            <circle class="rss-dot" cx="5" cy="19" r="1"></circle>
+                        </svg>
+                    </div>
+                </div>
+                ${corresHTML}
+            </li>`;
+        }).join('');
+    }
 
-        const activeTripIds = new Set();
-        data.entity.forEach(entity => {
-            const tripId = entity.vehicle?.trip?.tripId;
-            if (tripId && tripId !== 'Inconnu') activeTripIds.add(tripId);
+    const nextStopsHTML = `
+        <div style="position: relative; max-height: 120px;">
+            <ul style="padding: 0; margin: 0; list-style-type: none; max-height: 120px;">
+                ${stopsListHTML}
+            </ul>
+        </div>
+    `;
+
+    return { header: stopsHeaderText, stops: nextStopsHTML };
+
+}
+
+function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsBadges, vehicleBrandHtml, stopsHeaderText, backgroundColor, textColor, id) {
+    const popupContent = `
+        <div class="popup-container" data-vehicle-id="${escapeTransitHtml(id)}" style="box-shadow: 0px 0px 20px 0px ${backgroundColor}9c; background-color: ${backgroundColor}9c; color: ${textColor};">
+
+            <div class="vehicle-info-section" style="color: ${textColor};">
+                <div class="light-beam beam1"></div>
+                <div class="light-beam beam2"></div>
+                <div class="light-beam beam3"></div>
+                <div class="vehicle-main-content">
+                    <div class="vehicle-popup-heading">
+                        <div class="vehicle-popup-heading-text">
+                            <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
+                            <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
+                        </div>
+                        <div class="vehicle-popup-actions">
+                            <div class="vehicle-popup-buttons">
+                                <button onclick="openVehicleNavigation(${escapeTransitHtml(JSON.stringify(id))})" title="Naviguer" class="share-button">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+                                    </svg>
+                                </button>
+                                <button onclick="shareVehicleId(${escapeTransitHtml(JSON.stringify(id))})" title="${t("share")}" class="share-button">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M12 3C10.3431 3 9 4.34315 9 6C9 7.65685 10.3431 9 12 9C13.6569 9 15 7.65685 15 6" />
+                                        <path d="M5.5 15C3.84315 15 2.5 16.3431 2.5 18C2.5 19.6569 3.84315 21 5.5 21C7.15685 21 8.5 19.6569 8.5 18" />
+                                        <path d="M18.5 21C16.8431 21 15.5 19.6569 15.5 18C15.5 16.3431 16.8431 15 18.5 15C20.1569 15 21.5 16.3431 21.5 18" />
+                                        <path d="M20 13C20 10.6106 18.9525 8.46589 17.2916 7M4 13C4 10.6106 5.04752 8.46589 6.70838 7M10 20.748C10.6392 20.9125 11.3094 21 12 21C12.6906 21 13.3608 20.9125 14 20.748" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="button" class="timefeels-badge" onclick="showTimeFeelsInfo()"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="vehicle-brand-container">${vehicleBrandHtml}</div>
+                        <div class="vehicle-options-container">
+                            <div class="options-scroll-area">
+                                <div id="vehicle-options-${escapeTransitHtml(id)}"
+                                    style="
+                                        max-height: 0;
+                                        overflow: hidden;
+                                        opacity: 0;
+                                        transition: max-height 0.45s cubic-bezier(0.25,1.5,0.5,1),
+                                                    opacity 0.3s ease,
+                                                    margin-top 0.3s ease;
+                                        margin-top: 0;
+                                    ">
+                                    <div class="options custom-scrollbar">
+                                        ${vehicleOptionsBadges}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+
+            <div class="stops-section" style="color: ${textColor};">
+                <div class="stops-header" id="popup-header-${escapeTransitHtml(id)}">${stopsHeaderText}</div>
+                <ul>
+                    <div id="popup-stops-${escapeTransitHtml(id)}" class="nextStopsContent next-stops-content">
+                        ${nextStopsHTML}
+                    </div>
+                </ul>
+                <pre class="vehicle-prediction-debug" hidden></pre>
+            </div>
+        </div>
+    `;
+
+    return popupContent;
+}
+
+
+function renderVehiclePositions() {
+    if (!positionSnapshot || (localStorage.getItem(predictionPreference) === null && window.MBF_Auth.initialSettingsPending)) return;
+    const now = Date.now() / 1000;
+    const updates = vehicleTripUpdates(now);
+    const core = transitCore || { stops: {}, timezone: Transit.timezone(null, window.ACTIVE_NETWORK) };
+    const activeVehicleIds = new Set();
+    const prediction = vehiclePrediction;
+    const neededShapes = prediction ? new Set() : null;
+    const modelNow = prediction ? predictionTime(prediction) : now;
+    if (prediction) resetPredictionGeometry(prediction, core.revision);
+    let awaitingJourneys = false;
+    let vehicleAssociationsChanged = false;
+    positionSnapshot.vehicles.forEach((record, id) => {
+        const { vehicle: position, latitude, longitude, timestamp } = record;
+        if (!Transit.isFresh(timestamp, now)) return;
+        const vehicle = { ...position, vehicle: { ...position.vehicle }, position: { ...position.position } };
+        const tripId = vehicle.trip?.tripId;
+        const identity = prediction ? predictionJourney(prediction, id, record) : null;
+        const templateId = templateTripId(tripId, updates);
+        const cached = staticJourneys.get(templateId);
+        const journey = Transit.vehicleJourney(core, cached?.data, identity?.descriptor ?? vehicle.trip, updates, now,
+            { vehicleId: vehicle.vehicle.id || null, positionTime: timestamp });
+        if (journey.canceled) return;
+        activeVehicleIds.add(id);
+        let old = markerPool.get(id);
+        if (old && old._positionRecord?.identity !== record.identity) {
+            markerPool.release(id);
+            old = null;
+        }
+        let initial;
+        if (prediction) {
+            if (journey.shapeId) neededShapes.add(journey.shapeId);
+            const status = predictionShapeStatus(prediction, journey, cached, templateId);
+            if (status === 'chargement des horaires') awaitingJourneys = true;
+            const state = observeVehicleForPrediction(prediction, id, record, journey, cached?.data, status, identity, modelNow);
+            if (state.context.shape && state.context.shapeId) neededShapes.add(state.context.shapeId);
+            const awaitingInitialGeometry = !state.published && status?.startsWith('chargement') &&
+                VehiclePrediction.canBootstrap(record, now) &&
+                [undefined, null, 0, 6, 'SCHEDULED', 'DUPLICATED'].includes(vehicle.trip?.scheduleRelationship);
+            if (awaitingInitialGeometry) {
+                prediction.pending.set(id, status);
+                if (!old) return;
+            } else {
+                prediction.pending.delete(id);
+                if (!state.published) initial = prediction.engine.initialPosition(id, predictionTime(prediction));
+            }
+        }
+        const vehicleOptionsBadges = getVehicleOptionsBadges(vehicle.vehicle.label || id);
+        const vehicleBrandHtml = getVehicleBrandHtml(vehicle.vehicle.label || id);
+        const line = journey.routeId || vehicle.trip?.routeId || 'Inconnu';
+        const directionId = vehicle.trip?.directionId ?? (journey.directionId === '' ? undefined : journey.directionId);
+        if (vehicle.trip) vehicle.trip = { ...vehicle.trip, routeId: line, directionId: directionId == null ? undefined : Number(directionId) };
+        const reportedBearing = Transit.finiteNumber(vehicle.position.bearing);
+        const bearing = reportedBearing !== null && reportedBearing >= 0 && reportedBearing < 360 ? reportedBearing : null;
+        const lastStopName = journey.destination || 'Destination inconnue';
+        const date = journey.date || vehicle.trip?.startDate;
+        const startTime = journey.startTime ?? Transit.timeSeconds(vehicle.trip?.startTime);
+        const instance = JSON.stringify([tripId, line, directionId, date, startTime]);
+        const matches = journey.stops.filter(stop => stop.stopId === vehicle.stopId);
+        const observed = vehicle.currentStopSequence ?? (matches.length === 1 ? matches[0].sequence : null);
+        const priorSequence = old?._journeyInstance === instance ? old._minimumSequence : null;
+        const minimumSequence = Math.max(priorSequence ?? -Infinity, observed ?? -Infinity);
+        if (!old || old._journeyInstance !== instance || old._minimumSequence !== minimumSequence) {
+            vehicleAssociationsChanged = true;
+        }
+        const filteredStops = Transit.vehicleUpcomingStops(journey.stops, vehicle, now, minimumSequence);
+
+        const backgroundColor = lineColors[line] || runningPlugin?.network.routeColor || runningPlugin?.network.defaultColor || '#000000';
+        const configuredText = runningPlugin && transitCore?.routes[line]?.t;
+        const textColor = configuredText ? '#' + configuredText : TextColorUtils.getOptimal(backgroundColor);
+
+        const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
+        if (initial && prediction.metrics) {
+            marker._predictionStats = {
+                writes: [], source: 'création du marqueur', initialization: initial.mode === 'gps' ? 'GPS' : 'estimation',
+                initialDistance: VehiclePrediction.distance(record, initial)
+            };
+        }
+        const lineChanged = marker.line !== line;
+        const iconChanged = marker._lineColor !== backgroundColor;
+        const appearance = JSON.stringify([
+            line, lineName[line], lastStopName, backgroundColor, textColor, vehicleOptionsBadges, vehicleBrandHtml
+        ]);
+        if (marker._popupAppearance !== appearance) {
+            marker._popupAppearance = appearance;
+            marker._popupGenerated = false;
+        }
+        const moved = old && marker._positionRecord !== record;
+        Object.assign(marker, {
+            line, vehicleData: vehicle, destination: lastStopName, _positionTimestamp: timestamp,
+            _positionRecord: record, _journeyStops: journey.stops,
+            _journeyInstance: instance, _journeyDate: date, _journeyStartTime: startTime,
+            _minimumSequence: minimumSequence, _nextStops: filteredStops,
+            _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing
         });
 
-        const missingTripIds = [...activeTripIds].filter(id => !window.staticStopTimes?.[id]);
+        marker._renderPopup = () => {
+            const { header, stops } = buildVehiclePopupStops(marker, Date.now() / 1000);
+            marker._lastStopsHeader = header;
+            marker._lastNextStopsHTML = stops;
+            return generatePopupContent(line, lastStopName, stops,
+                vehicleOptionsBadges, vehicleBrandHtml, header, backgroundColor, textColor, id);
+        };
 
-        if (missingTripIds.length > 0 && !window.stopTimesLoading) {
-            window.stopTimesLoading = true;
-
-            const baseUrl = new URL(netPath('proxy-cors/proxy_gtfs.php'), window.location.href).href;
-
-            try {
-                const r = await fetch(`${baseUrl}?action=stop_times_by_trips`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `trip_ids=${missingTripIds.join(',')}`
-                });
-                const json = await r.json();
-                Object.assign(window.staticStopTimes, json);
-                window.stopTimesReady   = true;
-                window.stopTimesLoading = false;
-            } catch (err) {
-                console.warn('Erreur stop times:', err);
-                window.stopTimesLoading = false;
-            }
+        if (initial && !old) recordVehiclePositionTrace(marker, 'création');
+        if (prediction && moved) recordVehiclePositionTrace(marker, 'réception GTFS-RT');
+        if (iconChanged) {
+            marker.setIcon(createVehicleIcon(backgroundColor, marker));
+            recordVehiclePositionTrace(marker, 'setIcon');
         }
-
-            data.entity.forEach(entity => {
-                const vehicle = entity.vehicle;
-                if (vehicle) {
-
-
-                const id = vehicle.vehicle.label || vehicle.vehicle.id || entity.id;
-                const vehicleOptionsBadges = getVehicleOptionsBadges(id);
-                const vehicleBrandHtml = getVehicleBrandHtml(id);
-                const line = vehicle.trip && vehicle.trip.routeId ? vehicle.trip.routeId : 'Inconnu';
-                const directionId = vehicle.trip ? vehicle.trip.directionId : undefined;
-                activeVehicleIds.add(id);
-                vehicleStatusMap[id] = vehicle.currentStatus ?? 2;
-
-                const statusMap = {
-                    0: t("notinservicemaj"), // ❌ Hors service commercial
-                    1: t("dooropen"), // Portes ouvertes
-                    2: t("enservice") // En service
-                };
-                const status = statusMap[vehicle.currentStatus] || t("enservice");
-
-
-                const stopIdun = vehicle.stopId || 'Inconnu';
-                let stopId = stopIdun.replace("0:", "");
-                const latitude = vehicle.position.latitude;
-                const longitude = vehicle.position.longitude;
-                const occupancyStatus = vehicle?.occupancyStatus ?? null;
-
-                const occupancyStatusMap = {
-                    0: t("empty"),                      // EMPTY
-                    1: t("manyseatsavailable"),         // MANY_SEATS_AVAILABLE
-                    2: t("fewseatsavailable"),          // FEW_SEATS_AVAILABLE
-                    3: t("standingroomonly"),           // STANDING_ROOM_ONLY
-                    4: t("crushedstandingroomonly"),    // CRUSHED_STANDING_ROOM_ONLY
-                    5: t("full"),                       // FULL
-                    6: t("notavailable"),               // NOT_ACCEPTING_PASSENGERS
-                    7: t("endstop")                     // NO_DATA_AVAILABLE
-                };
-                const occupancyStatusText = occupancyStatusMap[occupancyStatus] ?? "";
-                
-
-                const scheduleRelationship = vehicle?.trip?.scheduleRelationship ?? 0;
-                const scheduleRelationshipMap = {
-                    0: t("scheduled"),                  // SCHEDULED
-                    1: t("added"),                      // ADDED
-                    2: t("unscheduled"),                // UNSCHEDULED
-                    3: t("canceled"),                   // CANCELED
-                    4: t("replacement"),                // REPLACEMENT
-                    5: t("duplicated"),                 // DUPLICATED
-                    6: t("newvec"),                     // NEW
-                    7: t("deleted")                     // DETELED
-                };
-                const scheduleRelationshipText = scheduleRelationshipMap[scheduleRelationship] || t("scheduled");
-
-                if (isNaN(latitude) || isNaN(longitude)) {
-                    return; 
-                }
-
-                const speed = vehicle.position.speed ? (vehicle.position.speed).toFixed(0) + ' km/h' : 'Arrêté';
-                const bearing = vehicle.position.bearing || 'Inconnu';
-                const tripId = vehicle.trip && vehicle.trip.tripId ? vehicle.trip.tripId : 'Inconnu';
-
-                const lastStopId = tripUpdates[tripId] ? tripUpdates[tripId].lastStopId : 'Inconnu';
-                const lastStopNameun = stopNameMap[lastStopId] || 'Haut-le-Pied';
-                let lastStopName = lastStopNameun.replace("0:", "");
-                
-                const nextStops = tripUpdates[tripId]?.nextStops || [];
-                let currentStopIndex = nextStops.findIndex(stop => stop.stopId.replace("0:", "") === stopId.replace("0:", ""));
-                const now = Math.floor(Date.now() / 1000);
-
-                let filteredStops = [];
-                if (currentStopIndex !== -1) {
-                    filteredStops = nextStops.slice(currentStopIndex).filter(stop => {
-                        return stop.delay === null || stop.delay >= -60;
-                    });
-                } else {
-                    filteredStops = nextStops.filter(stop => stop.delay === null || stop.delay > 0);
-                }
-
-                filteredStops = filteredStops.map(stop => {
-                    const computedDelay = computeDelaySeconds(
-                        tripId,
-                        stop.stopId,
-                        stop.arrivalTime || stop.departureTime
-                    );
-                    return {
-                        ...stop,
-                        computedDelay: computedDelay, 
-                    };
-                });
-
-                const stopSpinner = startWindowsSpinnerAnimation("win-spinner");
-                setTimeout(() => {
-                    stopSpinner();
-                }, 8000);
-
-                function getTerminusInfo(tripId, stopId, staticStopTimes) {
-                    if (!window.stopTimesReady || !staticStopTimes[tripId]) return null;
-                    
-                    const tripStops = staticStopTimes[tripId];
-                    const stopIds = Object.keys(tripStops);
-                    
-                    // le terminus de depart = premier arrêt du trip (stop_sequence la plus basse)
-                    // les stops sont indexés par stopId , y faut trouver le premier
-                    // On compare avec le stopId actuel du vehicule
-                    const cleanCurrentStopId = stopId.replace("0:", "").trim();
-                    
-                    // vérifier si le stopId actuel est le premier arrêt
-                    // en cherchant l'heure de départ la plus tot dans le trip
-                    let earliestTime = null;
-                    let earliestStopId = null;
-                    
-                    for (const [sid, times] of Object.entries(tripStops)) {
-                        const timeStr = times.a || times.d;
-                        if (!timeStr) continue;
-                        
-                        const parts = timeStr.split(':').map(Number);
-                        const secs = parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
-                        
-                        if (earliestTime === null || secs < earliestTime) {
-                            earliestTime = secs;
-                            earliestStopId = sid.replace("0:", "").trim();
-                        }
-                    }
-                    
-                    // le bus est-il au premier arrêt ?
-                    if (earliestStopId !== cleanCurrentStopId) return null;
-                    
-                    // calculer le temps avant départ
-                    const departureStr = tripStops[earliestStopId]?.d || tripStops["0:" + earliestStopId]?.d;
-                    if (!departureStr) return null;
-                    
-                    const parts = departureStr.split(':').map(Number);
-                    const now = new Date();
-                    const nowSecs = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-                    let depSecs = parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
-                    
-                    // gérer le passage minuit
-                    let diff = depSecs - nowSecs;
-                    if (diff < -3600) diff += 86400;
-                    
-                    // seulement afficher si depart dans moins de 30 minutes et pas déjà parti
-                    if (diff < 0 || diff > 30 * 60) return null;
-                    
-                    return diff <= 60 ? "imminent" : `${Math.ceil(diff / 60)} min`;
-                }
-                
-                const firstStop = filteredStops.length > 0 ? filteredStops[0] : null;
-                const delayMinutes = (firstStop?.computedDelay != null && window.stopTimesReady)
-                    ? Math.round(firstStop.computedDelay / 60)
-                    : null;
-
-                const delayBadgeHTML = (delayMinutes !== null && filteredStops.length > 0) ? (() => {
-                    let icon, label, color;
-                    if (Math.abs(delayMinutes) <= 1) {
-                        icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-                        label = t("ontime");
-                        color = "#15d85d";
-                    } else if (delayMinutes < -1) {
-                        icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
-                        label = `${Math.abs(delayMinutes)} ${t("min")} ${t("early")}`;
-                        color = "#1a5ecc";
-                    } else {
-                        icon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
-                        label = `${delayMinutes} ${t("min")} ${t("late")}`;
-                        color = delayMinutes > 5 ? "#b31313" : "#db6a18";
-                    }
-                    return `<span>
-                        <span class="stops-icon-badge" style="border: 2px solid ${color}44; ">
-                            <span style="display:flex; align-items:center;">${icon}</span>
-                            <span class="stops-badge-label">${label}</span>
-                        </span>
-                    </span>`;
-                })() : "";
-
-                const iconClock = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
-
-                const iconOccupancy = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
-
-                const occupancyBadge = occupancyStatusText !== "" ? `
-                    <span class="stops-icon-badge">
-                        ${iconOccupancy}
-                        <span class="stops-badge-label">${occupancyStatusText}</span>
-                    </span>` : "";
-
-                const iconStatus = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239 20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315 17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046 18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path> </g></svg>`;
-
-                const parcLabel = (vehicle?.vehicle?.label || vehicle?.vehicle?.id || '')
-                    .toString()
-                    .replace('TCAR:Vehicle::', '')
-                    .replace(':LOC', '')
-                    .replace(/^(RLA|SUM|TCA)/, '')
-                    .padStart(3, '0');
-
-                const parcBadgeHTML = parcLabel ? `
-                <span class="stops-icon-badge parc-pill" 
-                    id="parc-badge-${id}"
-                    onclick="toggleVehicleOptions('${id}')"
-                    style="cursor:pointer;">
-                    <span class="stops-badge-label" style="opacity:1 !important; max-width:none !important;">
-                        ${parcLabel}
-                    </span>
-                </span>` : '';
-
-
-                const statusBadge = status !== "" ? `
-                    <span class="stops-icon-badge">
-                        ${iconStatus}
-                        <span class="stops-badge-label">${status}</span>
-                    </span>` : "";
-
-                const terminusWait = getTerminusInfo(tripId, stopId, window.staticStopTimes);
-                const terminusBadgeHTML = terminusWait ? `
-                    <span class="stops-icon-badge">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2"
-                            stroke-linecap="round" stroke-linejoin="round">
-
-                            <path d="M16 16.01L16.01 15.9989"/>
-                            <path d="M6 16.01L6.01 15.9989"/>
-                            <path d="M20 22V15V8M20 8H18L18 2H22V8H20Z"/>
-                            <path d="M4 20V22H6V20H4Z"/>
-                            <path d="M14 20V22H16V20H14Z"/>
-                            <path d="M16 20H2.6C2.26863 20 2 19.7314 2 19.4V12.6C2 12.2686 2.26863 12 2.6 12H16"/>
-                            <path d="M14 8H6M14 2H6C3.79086 2 2 3.79086 2 6V8"/>
-
-                        </svg>
-                        <span class="stops-badge-label">${terminusWait === "imminent" ? t("imminentdeparture") : t("departurein") + " " + terminusWait}</span>
-                    </span>` : "";
-
-                if (terminusWait) {
-                    stopsHeaderText = `
-                        <div class="stops-header-widget">
-                            <div class="stops-icons-row">
-                                ${parcBadgeHTML}
-                                ${terminusBadgeHTML}
-                                ${statusBadge}
-                            </div>
-                        </div>`;
-                } else if (filteredStops.length === 0) {
-                    stopsHeaderText = `
-                        <div class="stops-header-widget" style="margin-bottom: 8px;">
-                            <div class="stops-icons-row">
-                                ${parcBadgeHTML}
-                                <span class="stops-icon-badge">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-                                    <span class="stops-badge-label">${t("notinservicemaj")}</span>
-                                </span>
-                            </div>
-                        </div>`;
-
-                } else {
-                    const firstStopDelay = filteredStops[0].delay || 0;
-                    const minutes = Math.max(0, Math.ceil(firstStopDelay / 60));
-
-                    if (filteredStops.length === 1 && minutes === 0) {
-                        stopsHeaderText = `
-                            <div class="stops-header-widget">
-                                <div class="stops-icons-row">
-                                    ${parcBadgeHTML}
-                                    ${terminusBadgeHTML}
-                                    ${delayBadgeHTML}
-                                    <span class="stops-icon-badge">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                                        <span class="stops-badge-label">${scheduleRelationshipText}</span>
-                                    </span>
-                                    ${occupancyBadge}
-                                    ${statusBadge}
-                                </div>
-                            </div>`;
-
-                    } else if (filteredStops.length === 1) {
-                        stopsHeaderText = `
-                            <div class="stops-header-widget">
-                                <div class="stops-icons-row">
-                                    ${parcBadgeHTML}
-                                    ${terminusBadgeHTML}
-                                    ${delayBadgeHTML}
-                                    <span class="stops-icon-badge">
-                                        ${iconClock}
-                                        <span class="stops-badge-label">${scheduleRelationshipText}</span>
-                                    </span>
-                                    ${occupancyBadge}
-                                    ${statusBadge}
-                                </div>
-                            </div>`;
-
-                    } else if (minutes > 3) {
-                        stopsHeaderText = `
-                            <div class="stops-header-widget">
-                                <div class="stops-icons-row">
-                                    ${parcBadgeHTML}
-                                    ${terminusBadgeHTML}
-                                    ${delayBadgeHTML}
-                                    <span class="stops-icon-badge">
-                                        ${iconClock}
-                                        <span class="stops-badge-label">${scheduleRelationshipText}</span>
-                                    </span>
-                                    ${occupancyBadge}
-                                    ${statusBadge}
-                                </div>
-                            </div>`;
-
-                    } else {
-                        stopsHeaderText = `
-                            <div class="stops-header-widget">
-                                <div class="stops-icons-row">
-                                    ${parcBadgeHTML}
-                                    ${terminusBadgeHTML}
-                                    ${delayBadgeHTML}
-                                    <span class="stops-icon-badge">
-                                        ${iconClock}
-                                        <span class="stops-badge-label">${scheduleRelationshipText}</span>
-                                    </span>
-                                    ${occupancyBadge}
-                                    ${statusBadge}
-                                </div>
-                            </div>`;
-                    }
-                }
-
-                let stopsListHTML = '';
-                if (filteredStops.length > 0) {
-                    stopsListHTML = filteredStops.map(stop => {
-                        const stopTime = stop.arrivalTime || stop.departureTime;
-                        let timeLeftText = '';
-
-                        if (stopTime && stopTime.includes(':')) {
-                            const parts = stopTime.split(':').map(Number);
-                            const now = new Date();
-                            const nowSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-                            let arrivalSeconds = parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
-                            let diff = arrivalSeconds - nowSeconds;
-                            if (diff < -3600) diff += 86400;
-                            timeLeftText = diff <= 60 ? t("imminent") : `${Math.ceil(diff / 60)} min`;
-                        } else if (stopTime && !isNaN(stopTime)) {
-                            const diff = Math.floor(Number(stopTime) - Date.now() / 1000);
-                            timeLeftText = diff <= 60 ? t("imminent") : `${Math.ceil(diff / 60)} min`;
-                        }
-
-                        const stopName = stopNameMap[stop.stopId] || stop.stopId;
-                        const cleanStopId = stop.stopId.replace('0:', '').trim();
-                        const safeStopName = stopName.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-
-                        const stopIndexInFiltered = filteredStops.indexOf(stop);
-                        const corresLines = stopIndexInFiltered < 1 ? getCorrespondencesForStop(stop.stopId, line) : [];
-                        const corresHTML = corresLines.length > 0
-                            ? `<div style="display:flex; gap:4px; flex-wrap:wrap; justify-content: right;">
-                                ${corresLines.map(rid => {
-                                    const col = lineColors[rid] || '#444';
-                                    const tc  = getTextColor(col);
-                                    const ln  = lineName[rid] || rid;
-                                    const safeStopId = stop.stopId.replace(/'/g, "\\'");
-                                    return `<span
-                                        class="ripple-container"
-                                        onclick="event.stopPropagation(); openStopFromPopup('${safeStopId}', '${safeStopName}')"
-                                        style="background:${col}; color:${tc};
-                                            padding: 4px 13px 2px; border-radius:6px;
-                                            font-size:10px; font-weight:700;
-                                            cursor:pointer; display:inline-flex;
-                                            align-items:center; gap:3px;
-                                            transition:transform 0.15s ease;"
-                                        onmouseenter="this.style.transform='scale(0.9)'"
-                                        onmouseleave="this.style.transform='scale(1)'"
-                                    >
-                                        ${ln}
-                                    </span>`;
-                                }).join('')}
-                            </div>`
-                            : '';
-
-                        return `
-                        <li style="list-style: none; padding: 0px; display: flex; flex-direction: column; margin-bottom: 2px;">
-                            <div style="display:flex; justify-content: space-between; align-items:flex-start;">
-                                <div class="stop-name-container" style="position: relative; overflow: hidden; max-width: 70%; white-space: nowrap;">
-                                    <div class="stop-name-wrapper" style="position: relative; display: inline-block; padding-right: 10px;">
-                                        <div class="stop-name"
-                                            style="position: relative; display: inline-block; cursor:pointer;
-                                                text-decoration-style: dotted;
-                                                transition: opacity 0.15s ease;"
-                                            onclick="openStopFromPopup('${stop.stopId.replace(/'/g, "\\'")}', '${safeStopName}')"
-                                            onmouseenter="this.style.opacity='0.7'"
-                                            onmouseleave="this.style.opacity='1'"
-                                        >${stopName}</div>
-                                    </div>
-                                </div>
-                                <div class="time-container" style="position: relative; min-height: 1.2em; text-align: right;">
-                                    <div class="time-display"
-                                        data-time-left="${timeLeftText}"
-                                        data-departure-time="${stop.arrivalTime || stop.departureTime || 'Inconnu'}">
-                                        ${timeLeftText}
-                                    </div>
-                                    <svg class="time-indicator" xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <g class="rss-waves">
-                                            <path class="rss-arc-large" d="M4 4a16 16 0 0 1 16 16"></path>
-                                            <path class="rss-arc-small" d="M4 11a9 9 0 0 1 9 9"></path>
-                                        </g>
-                                        <circle class="rss-dot" cx="5" cy="19" r="1"></circle>
-                                    </svg>
-                                </div>
-                            </div>
-                            ${corresHTML}
-                        </li>`;
-                    }).join('');
-                }
-
-                const nextStopsHTML = `
-                    <div style="position: relative; max-height: 120px;">
-                        <ul style="padding: 0; margin: 0; list-style-type: none; max-height: 120px;">
-                            ${stopsListHTML}
-                        </ul>
-                    </div>
-                `;
-
-                initTimeToggle();
-
-                const delayInfo = tripUpdates[tripId] ? tripUpdates[tripId].stopUpdates.find(update => update.stopId === stopId) : null;
-
-                const arrivalDelay = delayInfo ? delayInfo.arrivalDelay : 0; 
-                const scheduledArrival = delayInfo ? delayInfo.scheduledArrival : null; 
-
-                                
-                function getTextColorForBackground(bgColor, options = {}) {
-                    const {
-                        contrastRatio = 4.5,
-                        darkColor = '#1a1a1a',
-                        lightColor = '#f8f9fa',
-                        useGradient = false 
-                    } = options;
-
-                    let r, g, b, a = 1;
-
-                    if (!bgColor) return darkColor;
-
-                    bgColor = bgColor.trim();
-
-                    if (bgColor.startsWith('rgb')) {
-                        const values = bgColor.match(/\d+(\.\d+)?/g);
-                        if (values) {
-                            r = parseInt(values[0]);
-                            g = parseInt(values[1]);
-                            b = parseInt(values[2]);
-                            a = values[3] ? parseFloat(values[3]) : 1;
-                        } else {
-                            return darkColor;
-                        }
-                    } else {
-                        // Parse hex colors
-                        if (/^#([a-f\d])([a-f\d])([a-f\d])$/i.test(bgColor)) {
-                            bgColor = bgColor.replace(/^#([a-f\d])([a-f\d])([a-f\d])$/i,
-                                (_, r, g, b) => '#' + r + r + g + g + b + b);
-                        }
-
-                        if (bgColor.length === 7) {
-                            r = parseInt(bgColor.slice(1, 3), 16);
-                            g = parseInt(bgColor.slice(3, 5), 16);
-                            b = parseInt(bgColor.slice(5, 7), 16);
-                        } else if (bgColor.length === 9) {
-                            r = parseInt(bgColor.slice(1, 3), 16);
-                            g = parseInt(bgColor.slice(3, 5), 16);
-                            b = parseInt(bgColor.slice(5, 7), 16);
-                            a = parseInt(bgColor.slice(7, 9), 16) / 255;
-                        } else if (bgColor.length === 8 && bgColor.startsWith('#')) {
-                            r = parseInt(bgColor.slice(1, 3), 16);
-                            g = parseInt(bgColor.slice(3, 5), 16);
-                            b = parseInt(bgColor.slice(5, 7), 16);
-                            a = parseInt(bgColor.slice(7, 9), 16) / 255;
-                        } else {
-                            return darkColor;
-                        }
-                    }
-
-                    // Clamp values
-                    r = Math.max(0, Math.min(255, r));
-                    g = Math.max(0, Math.min(255, g));
-                    b = Math.max(0, Math.min(255, b));
-
-                    // Calculate luminance of background
-                    const srgb = [r, g, b].map(c => {
-                        const val = c / 255;
-                        return val <= 0.03928 ? val / 12.92 : Math.pow((val + 0.055) / 1.055, 2.4);
-                    });
-                    const luminance = 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
-
-                    // Helper function to calculate luminance from hex
-                    const getLuminance = (color) => {
-                        const hex = color.replace('#', '');
-                        const r = parseInt(hex.substr(0, 2), 16) / 255;
-                        const g = parseInt(hex.substr(2, 2), 16) / 255;
-                        const b = parseInt(hex.substr(4, 2), 16) / 255;
-                        const srgb = [r, g, b].map(c => 
-                            c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-                        );
-                        return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
-                    };
-
-                    // Calculate contrast ratios
-                    const darkLuminance = getLuminance(darkColor);
-                    const lightLuminance = getLuminance(lightColor);
-
-                    const contrastWithDark = luminance > darkLuminance 
-                        ? (luminance + 0.05) / (darkLuminance + 0.05)
-                        : (darkLuminance + 0.05) / (luminance + 0.05);
-                    
-                    const contrastWithLight = luminance > lightLuminance 
-                        ? (luminance + 0.05) / (lightLuminance + 0.05)
-                        : (lightLuminance + 0.05) / (luminance + 0.05);
-
-                    const isMediumDark = luminance >= 0.12 && luminance <= 0.35;
-
-                    if (contrastWithDark >= contrastRatio && contrastWithLight >= contrastRatio) {
-                        if (isMediumDark) {
-                            return lightColor;
-                        }
-                        return luminance > 0.18 ? darkColor : lightColor;
-                    } 
-                    else if (contrastWithDark >= contrastRatio) {
-                        if (isMediumDark) {
-                            return lightColor;
-                        }
-                        return darkColor;
-                    } 
-                    // Si seule la couleur claire passe
-                    else if (contrastWithLight >= contrastRatio) {
-                        return lightColor;
-                    } 
-                    // Aucune ne passe vraiment le test
-                    else {
-                        // Pour les couleurs moyennes-foncées, forcer le clair
-                        if (isMediumDark) {
-                            return lightColor;
-                        }
-                        
-                        // Seuil abaissé à 0.15 pour préférer le clair sur les fonds sombres
-                        if (luminance < 0.15) {
-                            return lightColor; 
-                        }
-                        
-                        // Sinon prendre le meilleur contraste disponible
-                        return contrastWithDark > contrastWithLight ? darkColor : lightColor;
-                    }
-                }
-                    
-                    
-
-                const backgroundColor = lineColors[line] || '#000000';
-                const textColor = getTextColorForBackground(backgroundColor);
-
-                let arrivalTime = 'Inconnu';
-                if (scheduledArrival) {
-                    const arrivalDate = new Date(scheduledArrival * 1000);
-                    arrivalTime = arrivalDate.toLocaleTimeString();
-                }
-
-                let delayMessage = 'À l\'heure';
-                if (arrivalDelay > 0) {
-                    delayMessage = `En retard de ${arrivalDelay} secondes`;
-                } else if (arrivalDelay < 0) {
-                    delayMessage = `En avance de ${Math.abs(arrivalDelay)} secondes`;
-                }
-
-                let remainingTimeMessage = t("endstop");
-                if (nextStops.length > 1) {
-                    const penultimateStop = nextStops[nextStops.length - 2]; // avant der arrêt
-                    const scheduledArrivalPenultimate = penultimateStop.departureTime;
-
-                    if (scheduledArrivalPenultimate && scheduledArrivalPenultimate.includes(":")) {
-                        const [hours, minutes] = scheduledArrivalPenultimate.split(':').map(num => parseInt(num, 10));
-
-                        const now = new Date();
-                        const scheduledArrivalDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0);
-
-                        const currentTime = new Date();
-                        const timeRemaining = Math.max(scheduledArrivalDate - currentTime, 0);
-                        const minutesRemaining = Math.floor(timeRemaining / 60000);
-                        const secondsRemaining = Math.floor((timeRemaining % 60000) / 1000);
-
-                        remainingTimeMessage = ` ${minutesRemaining} ${t("minutes")}.`;
-                    } else {
-                        remainingTimeMessage = ' ' + t("unknownarrival");
-                    }
-                }
-
-
-                
-
-
-                window.openFullPopup = function(markerId) {
-                    if (markers[markerId]) {
-                        markers[markerId].fire('click');
-                    }
-                };
-
-                if (typeof window.minimalTooltipStates === 'undefined') {
-                    window.minimalTooltipStates = {};
-                }
-
-                if (!document.getElementById('minimal-tooltip-styles')) {
-                    const styles = document.createElement('style');
-                    styles.id = 'minimal-tooltip-styles';
-                    styles.textContent = `
-                        .minimal-tooltip-container {
-                            background: transparent !important;
-                            border: none !important;
-                            box-shadow: none !important;
-                            padding: 0 !important;
-                            margin: 0 !important;
-                        }
-                        
-                        .minimal-tooltip-container::before {
-                            display: none !important;
-                        }
-                        
-                        .leaflet-tooltip-top::before,
-                        .leaflet-tooltip-bottom::before,
-                        .leaflet-tooltip-left::before,
-                        .leaflet-tooltip-right::before,
-                        .leaflet-tooltip-center::before {
-                            display: none !important;
-                        }
-                        
-                        .leaflet-tooltip {
-                            background: transparent !important;
-                            border: none !important;
-                            box-shadow: none !important;
-                        }
-                        
-                        @keyframes popIn {
-                            0% {
-                                transform: scale(0) translateY(45px);
-                            }
-                            50% {
-                                transform: scale(1.1) translateY(-6px);
-                            }
-                            100% {
-                                transform: scale(1) translateY(0);
-                            }
-                        }
-                        
-                        @keyframes popOut {
-                            0% {
-                                transform: scale(1) translateY(0);
-                            }
-                            100% {
-                                transform: scale(0) translateY(10px);
-                            }
-                        }
-                        
-                        .minimal-popup-appear {
-                            animation: popIn 0.4s cubic-bezier(0.4, 0, 1, 1);
-                        }
-                        
-                        .minimal-popup-disappear {
-                            animation: popOut 0.3s cubic-bezier(0.4, 0, 1, 1);
-                        }
-                    `;
-                    document.head.appendChild(styles);
-                }
-
-                const tooltipPool = [];
-                let maxPoolSize = 50;
-
-                function getFromPool() {
-                    return tooltipPool.pop() || null;
-                }
-
-                function returnToPool(tooltip) {
-                    if (tooltipPool.length < maxPoolSize) {
-                        tooltipPool.push(tooltip);
-                    }
-                }
-
-                function generatePopupContent(vehicle, line, lastStopName, nextStopsHTML, vehicleOptionsBadges, vehicleBrandHtml, stopsHeaderText, backgroundColor, textColor, id) {
-                    const cacheKey = `${id}-${line}-${backgroundColor}-${nextStopsHTML.length}`;
-                    if (contentCache.get(cacheKey)) {
-                        return contentCache.get(cacheKey);
-                    }
-                    const popupContent = `
-                        <div class="popup-container" data-vehicle-id="${id}" style="box-shadow: 0px 0px 20px 0px ${backgroundColor}9c; background-color: ${backgroundColor}9c; color: ${textColor};">
-                            
-                            <button onclick="shareVehicleId('${vehicle.vehicle.id}')" title="${t("share")}" class="share-button">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M12 3C10.3431 3 9 4.34315 9 6C9 7.65685 10.3431 9 12 9C13.6569 9 15 7.65685 15 6" />
-                                    <path d="M5.5 15C3.84315 15 2.5 16.3431 2.5 18C2.5 19.6569 3.84315 21 5.5 21C7.15685 21 8.5 19.6569 8.5 18" />
-                                    <path d="M18.5 21C16.8431 21 15.5 19.6569 15.5 18C15.5 16.3431 16.8431 15 18.5 15C20.1569 15 21.5 16.3431 21.5 18" />
-                                    <path d="M20 13C20 10.6106 18.9525 8.46589 17.2916 7M4 13C4 10.6106 5.04752 8.46589 6.70838 7M10 20.748C10.6392 20.9125 11.3094 21 12 21C12.6906 21 13.3608 20.9125 14 20.748" />
-                                </svg>
-                            </button>
-
-                            <button onclick="openVehicleNavigation('${id}', markerPool.get('${id}'))" title="Naviguer" class="share-button" style="right: 48px;">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${textColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                    <polygon points="3 11 22 2 13 21 11 13 3 11"/>
-                                </svg>
-                            </button>
-
-                            <div class="vehicle-info-section" style="color: ${textColor};">
-                                <div class="light-beam beam1"></div>
-                                <div class="light-beam beam2"></div>
-                                <div class="light-beam beam3"></div>
-                                <div class="vehicle-main-content">
-                                    <p class="line-title">${t("line")} ${lineName[line] || t("unknownarrival")}</p>
-                                    <p class="vehicle-direction" id="popup-direction-${id}">➜ ${lastStopName}</p>
-                                    <div>
-                                        <div class="vehicle-brand-container">${vehicleBrandHtml}</div>
-                                        <div class="vehicle-options-container">
-                                            <div class="options-scroll-area">
-                                                <div id="vehicle-options-${id}"
-                                                    style="
-                                                        max-height: 0;
-                                                        overflow: hidden;
-                                                        opacity: 0;
-                                                        transition: max-height 0.45s cubic-bezier(0.25,1.5,0.5,1),
-                                                                    opacity 0.3s ease,
-                                                                    margin-top 0.3s ease;
-                                                        margin-top: 0;
-                                                    ">
-                                                    <div class="options custom-scrollbar">
-                                                        ${vehicleOptionsBadges}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="stops-section" style="color: ${textColor};">
-                                <div class="stops-header" id="popup-header-${id}">${stopsHeaderText}</div>
-                                <ul>
-                                    <div id="popup-stops-${id}" class="nextStopsContent next-stops-content">
-                                        ${nextStopsHTML}
-                                    </div>
-                                </ul>
-                            </div>
-                    `;
-
-                    contentCache.set(cacheKey, popupContent);
-                    return popupContent;
-                }
-
-                function animateTooltip(tooltip, newLatLng, duration = 1000) {
-                    if (!tooltip || !tooltip._container) return;
-
-                    const startLatLng = tooltip.getLatLng();
-                    const endLatLng = newLatLng;
-                    const startTime = performance.now();
-
-                    if (tooltip.animationFrame) {
-                        cancelAnimationFrame(tooltip.animationFrame);
-                    }
-
-                    function easeInOutQuad(t) {
-                        return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-                    }
-
-                    function animate(currentTime) {
-                        const elapsed = currentTime - startTime;
-                        const progress = Math.min(elapsed / duration, 1);
-                        const easedProgress = easeInOutQuad(progress);
-
-                        const lat = startLatLng.lat + (endLatLng.lat - startLatLng.lat) * easedProgress;
-                        const lng = startLatLng.lng + (endLatLng.lng - startLatLng.lng) * easedProgress;
-
-                        tooltip.setLatLng([lat, lng]);
-
-                        if (progress < 1) {
-                            tooltip.animationFrame = requestAnimationFrame(animate);
-                        }
-                    }
-
-                    tooltip.animationFrame = requestAnimationFrame(animate);
-                }
-
-
-                function patchPopupContent(marker, id, { lastStopName, nextStopsHTML, stopsHeaderText } = {}) {
-                    if (!marker.isPopupOpen()) return false;
-
-                    const popupNode = marker.getPopup()._contentNode;
-                    if (!popupNode) return false;
-
-                    let updated = false;
-
-                    if (lastStopName !== undefined) {
-                        const dirEl = popupNode.querySelector(`#popup-direction-${id}`);
-                        if (dirEl && dirEl.textContent !== `➜ ${lastStopName}`) {
-                            dirEl.textContent = `➜ ${lastStopName}`;
-                            updated = true;
-                        }
-                    }
-
-                    if (stopsHeaderText !== undefined) {
-                        const headerEl = popupNode.querySelector(`#popup-header-${id}`);
-                        if (headerEl) {
-                            headerEl.innerHTML = stopsHeaderText;
-                            updated = true;
-                        }
-                    }
-
-                    if (nextStopsHTML !== undefined) {
-                        const stopsEl = popupNode.querySelector(`#popup-stops-${id}`);
-                        if (stopsEl) {
-                            stopsEl.innerHTML = nextStopsHTML;
-                            updated = true;
-                        }
-                    }
-
-                    return updated;
-                }
-
-                function updatePopupContent(marker, vehicle, line, lastStopName, nextStopsHTML, vehicleOptionsBadges, vehicleBrandHtml, stopsHeaderText, backgroundColor, textColor, id) {
-                    const popup = marker.getPopup();
-                    if (!popup) return false;
-                    
-                    const newContent = generatePopupContent(vehicle, line, lastStopName, nextStopsHTML, vehicleOptionsBadges, vehicleBrandHtml, stopsHeaderText, backgroundColor, textColor, id);
-                    
-                    // màj si le contenu a changé
-                    if (popup.getContent() !== newContent) {
-                        popup.setContent(newContent);
-                        return true;
-                    }
-                    return false;
-                }
-
-                const MinimalPopupAnimationManager = {
-                    rafId: null,
-                    handlers: new Set(),
-                    
-                    schedule(callback) {
-                        this.cancel();
-                        this.rafId = requestAnimationFrame(callback);
-                    },
-                    
-                    cancel() {
-                        if (this.rafId) {
-                            cancelAnimationFrame(this.rafId);
-                            this.rafId = null;
-                        }
-                    },
-                    
-                    cleanup() {
-                        this.cancel();
-                        this.handlers.clear();
-                    }
-                };
-
-                function updateMinimalPopups() {
-                    MinimalPopupAnimationManager.schedule(() => {
-                        const currentZoom = map.getZoom();
-                        const showMinimal = currentZoom >= 17 && currentZoom < 20;
-                        
-                        if (!showMinimal) {
-                            markerPool.active.forEach((marker, id) => {
-                                if (marker) createOrUpdateMinimalTooltip(id, false);
-                            });
-                            return;
-                        }
-                        
-                        const bounds = map.getBounds();
-                        
-                        markerPool.active.forEach((marker, markerId) => {
-                            if (!marker) return;
-                            
-                            const markerLatLng = marker.getLatLng();
-                            const isInBounds = bounds.contains(markerLatLng);
-                            const shouldShow = showMinimal && !marker.isPopupOpen() && isInBounds;
-                            
-                            if (shouldShow) {
-                                createOrUpdateMinimalTooltip(markerId, true);
-                                if (marker.minimalPopup) {
-                                    marker.minimalPopup.setLatLng(markerLatLng);
-                                }
-                            } else {
-                                createOrUpdateMinimalTooltip(markerId, false);
-                            }
-                        });
-                    });
-                }
-
-
-            if (markerPool.has(id)) {
-                const marker = markerPool.get(id);
-                animateMarker(marker, [latitude, longitude]);
-
-                if (navVehicleId === id) {
-                    const payload = { type: 'vehicleNavUpdate', lat: latitude, lon: longitude };
-                    const iframe = document.getElementById('webview-frame');
-                    if (iframe?.contentWindow) iframe.contentWindow.postMessage(payload, '*');
-                    if (navWindow && !navWindow.closed) navWindow.postMessage(payload, '*');
-                }
-                
-                if (marker.minimalPopup) {
-                    createOrUpdateMinimalTooltip(id, true);
-                    animateTooltip(marker.minimalPopup, L.latLng(latitude, longitude));
-                }
-
-                if (marker.minimalPopup && marker.minimalPopup._container) {
-                    const thumbImg = marker.minimalPopup._container.querySelector('img');
-                    if (thumbImg) {
-                        const newRotation = (bearing + 90 + 360) % 360;
-                        thumbImg.style.transform = `rotate(${newRotation}deg)`;
-                    }
-                }
-                
-                const hasChanges = (
-                    marker.line !== line ||
-                    marker.destination !== lastStopName ||
-                    marker._lastNextStopsHTML !== nextStopsHTML
-                );
-
-                if (hasChanges) {
-                    marker.vehicleData = vehicle;
-                    marker.destination = lastStopName;
-                    marker._lastNextStopsHTML = nextStopsHTML;
-
-                    if (marker.line !== line) {
-                        marker.line = line;
-                        markerPool.updateMarkerStyle(marker, line, bearing);
-                        
-                        if (marker.isPopupOpen()) {
-                            const menubtm = document.getElementById('menubtm');
-                            if (menubtm) {
-                                const color = lineColors[line] || '#000000';
-                                lastActiveColor = color;
-                                menubtm.style.backgroundColor = `${color}9c`;
-                                
-                                const textColor = TextColorUtils.getOptimal(color);
-                                StyleManager.applyMenuStyle(textColor);
-                            }
-                        }
-                    }
-                    
-                    updateLinesDisplay();
-
-                    if (marker.isPopupOpen()) {
-                        patchPopupContent(marker, id, { lastStopName, nextStopsHTML, stopsHeaderText });
-                    } else {
-                        const cacheKey = `${id}-${line}-${nextStopsHTML.substring(0, 80)}`;
-                        contentCache.cache.delete(cacheKey);
-
-                        const newContent = generatePopupContent(
-                            vehicle, line, lastStopName, nextStopsHTML,
-                            vehicleOptionsBadges, vehicleBrandHtml, stopsHeaderText,
-                            backgroundColor, textColor, id
-                        );
-                        const popup = marker.getPopup();
-                        if (popup) {
-                            popup.setContent(newContent);
-                        }
-                    }
-                }
-                
-                if (marker._icon) {
-                    const zoom = mapInstance.getZoom();
-                    const wrapper = marker._icon.querySelector('.vt-wrapper');
-
-                    if (zoom >= 15 && wrapper) {
-                        const rotation = (bearing + 90 + 360) % 360;
-                        wrapper.style.transform = `rotate(${rotation}deg)`;
-
-                        const badge = wrapper.querySelector('div[style*="bottom"]');
-                        if (badge) badge.style.transform = `rotate(${-rotation}deg)`;
-
-                    } else {
-                        const arrowElement = marker._icon.querySelector('.marker-arrow');
-                        if (arrowElement) {
-                            arrowElement.style.transform = `rotate(${bearing - 90}deg)`;
-                        }
-                    }
-                }
-
-                if (selectedLine && marker.line !== selectedLine) {
-                    if (map.hasLayer(marker)) {
-                        map.removeLayer(marker);
-                    }
-                } else {
-                    if (!map.hasLayer(marker)) {
-                        map.addLayer(marker);
-                    }
-                }
-                
-                updateMinimalPopupsGlobal();
-                
-            } else {
-                const marker = markerPool.acquire(id, latitude, longitude, line, bearing);
-                marker.line = line;
-                marker.vehicleData = vehicle;
-                marker.destination = lastStopName;
-                marker._lastNextStopsHTML = nextStopsHTML;
-                
-                if (!selectedLine || selectedLine === line) {
-                    marker.addTo(map);
-                }
-
-                const popupPlaceholder = L.popup().setContent('<div style="padding:10px;color:white;font-family:League Spartan;">⏳ Chargement...</div>');
-                marker.bindPopup(popupPlaceholder);
-
-                const capturedVehicle = vehicle;
-                const capturedLine = line;
-                const capturedLastStopName = lastStopName;
-                const capturedNextStopsHTML = nextStopsHTML;
-                const capturedVehicleOptionsBadges = vehicleOptionsBadges;
-                const capturedVehicleBrandHtml = vehicleBrandHtml;
-                const capturedStopsHeaderText = stopsHeaderText;
-                const capturedBackgroundColor = backgroundColor;
-                const capturedTextColor = textColor;
-                const capturedId = id;
-
-                eventManager.on(marker, 'popupopen', function(e) {
-                    if (marker.minimalPopup) {
-                        createOrUpdateMinimalTooltip(capturedId, false);
-                    }
-
-                    const popup = marker.getPopup();
-                    if (popup && !marker._popupGenerated) {
-                        marker._popupGenerated = true;
-                        requestAnimationFrame(() => {
-                            const popupContent = generatePopupContent(
-                                capturedVehicle, capturedLine, capturedLastStopName, capturedNextStopsHTML,
-                                capturedVehicleOptionsBadges, capturedVehicleBrandHtml, capturedStopsHeaderText,
-                                capturedBackgroundColor, capturedTextColor, capturedId
-                            );
-                            popup.setContent(popupContent);
-                            popup.update();
-                        });
-                    }
-
-                    if (e.popup && e.popup._contentNode) {
-                        const popupElement = e.popup._contentNode.parentElement;
-                        if (popupElement) {
-                            popupElement.classList.remove('hide');
-                            popupElement.classList.add('show');
-                        }
-                    }
-                }, id);
-
-                eventManager.on(marker, 'popupclose', function(e) {
-                    if (e.popup && e.popup._contentNode) {
-                        const popupElement = e.popup._contentNode.parentElement;
-                        if (popupElement) {
-                            popupElement.classList.remove('show');
-                            popupElement.classList.add('hide');
-                            setTimeout(() => updateMinimalPopupsGlobal(), 10);
-                        }
-                    }
-                }, id);
-
-                eventManager.on(marker, 'click', function() {
-                    if (marker.minimalPopup) {
-                        createOrUpdateMinimalTooltip(id, false);
-                    }
-                }, id);
-                
-                updateMinimalPopupsGlobal();
-            }
+        if (!prediction || iconChanged) updateVehicleBearing(marker);
+        if (!prediction && moved) {
+            animateMarker(marker, [latitude, longitude]);
         }
-});
+        if (!old) {
+            bindVehiclePopup(marker);
+        } else if (marker.isPopupOpen()) {
+            if (!marker._popupGenerated) {
+                marker.getPopup().setContent(marker._renderPopup());
+                marker._popupGenerated = true;
+            }
+            updateVehiclePopupTimes(marker, now);
+            if (lineChanged) saveAndFilterSingleLine(line);
+        }
+    });
 
 
-const activeIds = Array.from(markerPool.active.keys());
-activeIds.forEach(id => {
-    if (!activeVehicleIds.has(id)) {
-        delete window.minimalTooltipStates[id];
-        markerPool.release(id);
+    for (const id of markerPool.active.keys()) {
+        if (!activeVehicleIds.has(id)) {
+            vehicleAssociationsChanged = true;
+            markerPool.release(id);
+        }
     }
-});
-
-if (activeVehicleIds.size === 0) {
-    if (!window.noVehiclesPopupShown) {
+    if (prediction) {
+        for (const id of prediction.pending.keys()) {
+            if (activeVehicleIds.has(id)) continue;
+            prediction.pending.delete(id);
+            prediction.engine.remove(id);
+        }
+        if (awaitingJourneys) void loadCurrentVehicleJourneys();
+        loadPredictionShapes(prediction, neededShapes);
+    }
+    if (!runningPlugin && !activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
         window.noVehiclesPopupShown = true;
         showFluentPopup({
             title: 'My Bus Finder',
             message: t('toastnobus'),
-            buttons: {
-                primary: t('understood'),
-                primaryAction: () => fluentPopupManager.close()
-            }
+            buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
         });
+    } else if (activeVehicleIds.size) {
+        window.noVehiclesPopupShown = false;
     }
-} else {
-    window.noVehiclesPopupShown = false;
+    updateLinesDisplay();
+    if (prediction) queuePredictionRender();
+    updateMenu();
+    updateMinimalPopupsGlobal();
+    openRequestedVehicle();
+    if (vehicleAssociationsChanged) refreshVisiblePassages();
 }
-
-trackVehicleService(Array.from(activeVehicleIds), vehicleStatusMap);
-
 
 let isMenuVisible = true;
 
@@ -10611,11 +9610,11 @@ function createNearbyVehiclesControl() {
 
             const userLocation = map.getCenter();
 
-            const closestVehicles = Object.values(markers)
-                .filter(marker => marker.options && marker.options.icon)
+            const closestVehicles = [...markerPool.active.values()]
+                .filter(marker => map.hasLayer(marker))
                 .map(marker => ({
                     marker: marker,
-                    distance: userLocation.distanceTo(marker.getLatLng())
+                    distance: userLocation.distanceTo(vehicleReferenceLatLng(marker))
                 }))
                 .sort((a, b) => a.distance - b.distance)
                 .slice(0, 5);
@@ -10649,7 +9648,7 @@ function createNearbyVehiclesControl() {
 
                 vehicleItem.innerHTML = `
                     <div style="flex-grow: 1; z-index: 1; position: relative;">
-                        <strong>Ligne ${lineName[line] || 'Inconnue'}</strong>
+                        <strong>Ligne ${escapeTransitHtml(lineName[line] || 'Inconnue')}</strong>
                         <div style="font-size: 0.8em; opacity: 0.7;">
                             à ${distance} km
                         </div>
@@ -10663,7 +9662,7 @@ function createNearbyVehiclesControl() {
                         position: relative;
                         border: 1px solid white;
                     ">
-                        ${vehicleId}
+                        ${escapeTransitHtml(vehicleId)}
                     </div>
                 `;
 
@@ -10748,22 +9747,19 @@ function createNearbyVehiclesControl() {
     return nearbyVehiclesControl;
 }
 
+function setupVehicleControls() {
 createNearbyVehiclesControl();
 
 let menuScroller = null;
 // ==================== FIN VIRTUAL SCROLLING ====================
 
-const menubottom1 = document.getElementById('menubtm');
-
-
         function showMenu() {
-            // cacheBoutonsenHaut();
+            BottomSheet.collapse();
             soundsUX('MBF_SelectedVehicle_DoorOpen');
             window.isMenuShowed = true;
             const mapp = document.getElementById('map');
             mapp.style.opacity = '0.5';
             const menu = document.getElementById('menu');
-            const menubotom = document.getElementById('menubottom');
             menu.classList.remove('hidden');
             if (localStorage.getItem('transparency') === 'true') {
                 const map = document.getElementById('map');
@@ -10784,15 +9780,21 @@ const menubottom1 = document.getElementById('menubtm');
                 mapp.style.animationPlayState = 'running';
             }
 
-            isMenuVisible = true; 
-            setMenuBtmVisible(false);
+            isMenuVisible = true;
+            if (!MenuManager.isInitialized) updateMenu();
             MenuManager._handleScrollAnimations();
 
         }
 
-        const menubutton = document.getElementById('menubutton');
-        menubutton.onclick = showMenu; 
+        document.getElementById('bs-network-lines').onclick = runningPlugin && !currentTransitSource().available('vehpos')
+            ? () => showUpdatePopup('schedule.html') : showMenu;
 
+        const vehiclesMenu = document.getElementById('menu');
+        vehiclesMenu.onanimationend = event => {
+            if (event.target === vehiclesMenu && event.animationName === 'slideInBounceInv' && vehiclesMenu.classList.contains('hidden')) {
+                vehiclesMenu.style.display = 'none';
+            }
+        };
         const closeMap = document.getElementById('map');
         closeMap.onclick = () => {
             const menu = document.getElementById('menu');
@@ -10811,56 +9813,10 @@ const menubottom1 = document.getElementById('menubtm');
                 map.classList.remove('appearnotransition');
             }
             window.isMenuShowed = false;
-            menu.addEventListener('animationend', function onAnimationEnd(event) {
-                if (event.animationName === 'slideInBounceInv' && menu.classList.contains('hidden')) {
-                    menu.style.display = 'none';
-                }
-            });
-
-            if (!BottomSheet.expanded) {
-                setMenuBtmVisible(true);
-            }
             isMenuVisible = false;
         };
             
-        updateMenu();    
-        updateActiveLines();  
-    } catch (error) {
-        return;
-    }
 }
-
-
-
-function updateActiveLines() {
-    const activeLinesSet = new Set();
-    
-    markerPool.active.forEach((marker) => {
-        if (marker.line) {
-            activeLinesSet.add(marker.line);
-        }
-    });
-    
-    geoJsonLines.forEach(layer => {
-        const routeId = layer.feature.properties.route_id;
-        
-        const hasVehicles = activeLinesSet.has(routeId);
-        const isFilteredIn = selectedLines.length === 0 || selectedLines.includes(routeId);
-        
-        if (hasVehicles && isFilteredIn) {
-            if (!map.hasLayer(layer)) {
-                map.addLayer(layer);
-            }
-        } else {
-            if (map.hasLayer(layer)) {
-                map.removeLayer(layer);
-            }
-        }
-    });
-    
-    //updateBusStopsForActiveLines(activeLinesSet);
-}
-
 
 const FluentSettingsMenu = (function() {
   let menuElement = null;
@@ -11150,23 +10106,15 @@ const FluentSettingsMenu = (function() {
     header.className = 'fluent-settings-header';
 
     // mhhhh les bonnes pizzas à l'ananas
-    const pizza = document.getElementById('menuicon');
-    const ananas = document.getElementById('myscheduleicon');
-    const bousse = document.getElementById('vehicleicon');
-    const mamamia = document.getElementById('actuicon');
-
     let naderbousse = 0;
     header.addEventListener('click', () => {
-    naderbousse++;
-
-    if (naderbousse === 5) {
-        pizza.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-        ananas.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-        bousse.src = 'https://mybusfinder.fr/mamamialapizza.png';         
-        mamamia.src = 'https://mybusfinder.fr/mamamialapizza.png'; 
-    }
+      if (++naderbousse === 5) {
+        document.querySelectorAll('#bs-navigation img').forEach(icon => {
+          icon.src = 'https://mybusfinder.fr/mamamialapizza.png';
+        });
+      }
     });
-    
+
     const title = document.createElement('h2');
     title.className = 'fluent-settings-title';
     title.textContent = options.title;
@@ -11282,6 +10230,15 @@ const FluentSettingsMenu = (function() {
     return this;
   }
   
+
+  function setToggleValue(id, value, disabled = false) {
+    for (const section of Object.values(sections)) {
+      const item = section.items.find(item => item.id === id && item.type === 'toggle');
+      if (item) { item.value = value; item.disabled = disabled; }
+    }
+    const input = menuElement?.container.querySelector(`[data-item-id="${id}"] input[type="checkbox"]`);
+    if (input) { input.checked = value; input.disabled = disabled; }
+  }
 
   function addSelect(sectionId, id, options) {
     const section = sections[sectionId];
@@ -11475,6 +10432,7 @@ function addSubmenu(sectionId, id, options) {
         const toggleInput = document.createElement('input');
         toggleInput.type = 'checkbox';
         toggleInput.checked = item.value;
+        toggleInput.disabled = !!item.disabled;
         toggleInput.addEventListener('change', (e) => {
           item.value = e.target.checked;
           if (item.onChange) item.onChange(item.value);
@@ -11633,22 +10591,18 @@ function addSubmenu(sectionId, id, options) {
     close,
     createSection,
     addToggle,
+    setToggleValue,
     addSelect,
     addSubmenu,
     addLanguageSwitcher
   };
 })();
 
-setTimeout(() => {
-    if (localStorage.getItem('locateonstart') === 'true') {
-        locateUser();
-    } 
-}, 2000);
-
 
 const receivedSettings = {};
 
 window.addEventListener('message', function(event) {
+    if (event.origin !== location.origin || !event.data || typeof event.data !== 'object') return;
 
     if (event.data.type === 'schedule') {
         showUpdatePopup('schedule.html?lang=' + (window.i18n ? window.i18n.currentLang : 'fr'));
@@ -11672,7 +10626,7 @@ window.addEventListener('message', function(event) {
 
     if (event.data.type === 'boutique') {
         const boutiqueLink = globalSettings.boutique;
-        if (!boutiqueAvailable) {
+        if (!window.boutiqueAvailable) {
             showFluentPopup({
                 title: t('noboutique'),
                 message: t('noboutiqueinfo'),
@@ -11726,55 +10680,21 @@ window.addEventListener('message', function(event) {
 
     if (event.data.type === 'settingUpdate') {
         const { setting, value } = event.data;
-        receivedSettings[setting] = value;        
-        handleSettingUpdate(setting, value);
-        
+        receivedSettings[setting] = value;
     } else if (event.data.type === 'settingsComplete') {
-        console.log('OOBE terminée !!');
-        console.log('Params', receivedSettings);
+        for (const [setting, key] of Object.entries({
+            language: 'preferredLanguage', theme: 'theme', mapview: 'isStandardView',
+            transparency: 'transparency', locateonstart: 'locateonstart', darkmap: 'darkmap'
+        })) {
+            const value = receivedSettings[setting];
+            if (typeof value === 'string' || typeof value === 'boolean') localStorage.setItem(key, String(value));
+        }
         localStorage.setItem('OutOfBoxExperienceTerminee', 'true');
-        applyAllSettings(receivedSettings);
+        if (typeof receivedSettings.spottingmode === 'boolean') toggleSunOrientation(receivedSettings.spottingmode);
+        const url = new URL(location.href);
+        if (i18n.supportedLanguages.includes(receivedSettings.language)) url.searchParams.set('lang', receivedSettings.language);
+        location.replace(url.href);
     }
-
-
-
-
-    function handleSettingUpdate(setting, value) {
-    switch(setting) {
-        case 'language':
-            console.log('Redémarrage app pr changement langue...', value);
-            window.location.reload();
-            break;
-        case 'theme':
-            console.log('Thème sélectionné:', value);
-            changeColorBkg(value);
-            break;
-            
-        case 'mapview':
-            localStorage.setItem('isStandardView', value);
-            break;
-            
-        case 'transparency':
-            localStorage.setItem('transparency', value);
-            break;
-            
-        case 'locateonstart':
-            localStorage.setItem('locateonstart', value);
-            break;
-            
-        case 'spottingmode':
-            toggleSunOrientation(value);
-            break;
-            
-        case 'darkmap':
-            localStorage.setItem('darkmap', value);
-            window.location.reload();
-            break;
-            
-        default:
-            console.log('Parametre inconnu :(', setting, value);
-    }
-}
 });
 
 function afficherMenu() {
@@ -11784,74 +10704,22 @@ function afficherMenu() {
     }
 }
 
-async function modeSombre() {
-    const mapPane = await map.getPanes().tilePane;
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        mapPane.style.filter = 'invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)';
-    }
-
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
-        if (event.matches) {
-            mapPane.style.filter = 'invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)';
-        } else {
-            mapPane.style.filter = 'none';
-        }
-    });
+let removeMapThemeListener;
+function modeSombre() {
+    removeMapThemeListener?.();
+    const pane = map.getPanes().tilePane;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+        pane.style.filter = media.matches ? 'invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)' : 'none';
+    };
+    apply();
+    if (media.addEventListener) media.addEventListener('change', apply);
+    else media.addListener(apply);
+    removeMapThemeListener = () => {
+        if (media.removeEventListener) media.removeEventListener('change', apply);
+        else media.removeListener(apply);
+    };
 }
-
-
-
-
-
-
-// ==================== FETCH ADAPTATIF ====================
-let lastTripUpdateTimestamp = 0;
-let worker;
-let fetchInProgress = false;
-
-const FetchManager = {
-    baseInterval: 4000,
-    currentInterval: 4000,
-    minInterval: 4000,
-    maxInterval: 30000,
-    consecutiveErrors: 0,
-    consecutiveSuccess: 0,
-    
-    onSuccess() {
-        this.consecutiveErrors = 0;
-        this.consecutiveSuccess++;
-        
-        if (this.consecutiveSuccess > 3) {
-            this.currentInterval = Math.max(
-                this.minInterval, 
-                this.currentInterval - 500
-            );
-        }
-    },
-    
-    onError() {
-        this.consecutiveSuccess = 0;
-        this.consecutiveErrors++;
-        
-        this.currentInterval = Math.min(
-            this.maxInterval,
-            this.currentInterval * 1.5
-        );
-        
-        console.warn(`Fetch error, new interval: ${this.currentInterval}ms`);
-    },
-    
-    getInterval() {
-        return this.currentInterval;
-    },
-    
-    reset() {
-        this.currentInterval = this.baseInterval;
-        this.consecutiveErrors = 0;
-        this.consecutiveSuccess = 0;
-    }
-};
-// ==================== FIN FETCH ADAPTATIF ====================
 
 class LRUCache {
     constructor(maxSize = 100) {
@@ -11892,219 +10760,181 @@ const contentCache = new LRUCache(50);
 const colorCache = new LRUCache(100);
 const textColorCache = new LRUCache(100);
 
-let workerInstance = null;
-let workerRestartAttempts = 0;
-const MAX_WORKER_RESTARTS = 3;
+let workerInstance;
+let cancelWorkerJob;
+let tripRequest;
 
 function initWorker() {
-    if (workerRestartAttempts >= MAX_WORKER_RESTARTS) {
-        console.warn('Trop de redémarrages worker, mode fallback');
-        return;
-    }
-    
     try {
-        if (workerInstance) {
-            workerInstance.terminate();
-            workerInstance = null;
-        }
-        
         workerInstance = new Worker('worker.js');
-        workerRestartAttempts = 0; 
-        
-        workerInstance.onerror = (error) => {
-            console.error('Erreur worker', error);
-            workerRestartAttempts++;
-            
-            if (workerRestartAttempts < MAX_WORKER_RESTARTS) {
-                setTimeout(() => {
-                    if (workerInstance) {
-                        workerInstance.terminate();
-                        workerInstance = null;
-                    }
-                    initWorker();
-                }, 2000);
-            } else {
-                console.warn('Worker désactivé après échecs répétés');
-                if (workerInstance) {
-                    workerInstance.terminate();
-                    workerInstance = null;
-                }
-            }
-        };
-        
-        worker = workerInstance;
-        
     } catch (error) {
-        console.error('Worker non supporté', error);
-        worker = null;
-        workerInstance = null;
+        console.warn('Worker horaires indisponible', error);
     }
 }
 
-async function fetchTripUpdates() {
-    if (fetchInProgress) return Promise.resolve(null);
-    
-    fetchInProgress = true;
-    const fetchStartTime = performance.now();
-    
+async function normalizeTripUpdates(message) {
+    const worker = workerInstance;
+    if (!worker) return Transit.normalizeFeed(message);
     try {
-        let timeoutId;
-        const controller = typeof AbortController !== 'undefined' 
-            ? new AbortController() 
-            : null;
-        
-        const fetchOptions = {
-            cache: 'no-store',
-            headers: {
-                'Cache-Control': 'no-cache', // Safari a besoin de ça
-                'Pragma': 'no-cache'
+        return await new Promise((resolve, reject) => {
+            const finish = (error, feed) => {
+                clearTimeout(timer);
+                worker.onmessage = worker.onerror = null;
+                cancelWorkerJob = null;
+                if (error) reject(error);
+                else resolve(feed);
+            };
+            const timer = setTimeout(() => finish(new Error('Délai du worker dépassé')), 5000);
+            cancelWorkerJob = () => finish(new Error('Réseau changé'));
+            worker.onmessage = event => finish(event.data.error ? new Error(event.data.error) : null, event.data.feed);
+            worker.onerror = error => finish(new Error(error.message || 'Erreur worker'));
+            try {
+                worker.postMessage(message);
+            } catch (error) {
+                finish(error);
             }
-        };
-        
-        if (controller) {
-            fetchOptions.signal = controller.signal;
-            timeoutId = setTimeout(() => controller.abort(), 8000); // 8s pour Safari
-        }
-        
-        const response = await fetch(netPath('proxy-cors/proxy_tripupdate.php'), fetchOptions);
-        
-        if (timeoutId) clearTimeout(timeoutId);
-        
-        if (!response.ok) {
-            throw new Error(`Erreur HTTP: ${response.status}`);
-        }
-        
-        const buffer = await response.arrayBuffer();
-        const data = await decodeProtobuf(buffer);
-        
-        // Safari verifier si le worker existe
-        if (!worker) {
-            const processedData = processTripsSync(data);
-            tripUpdates = processedData;
-            fetchInProgress = false;
-            return tripUpdates;
-        }
-        
-        return new Promise((resolve, reject) => {
-            const workerTimeoutId = setTimeout(() => {
-                reject(new Error('Worker timeout'));
-                fetchInProgress = false;
-            }, 5000);
-            
-            worker.onmessage = (e) => {
-                clearTimeout(workerTimeoutId);
-                tripUpdates = e.data.tripUpdates;
-                resolve(e.data.tripUpdates);
-                fetchInProgress = false;
-            };
-            
-            worker.onerror = (error) => {
-                clearTimeout(workerTimeoutId);
-                console.error('Worker error:', error);
-                reject(error);
-                fetchInProgress = false;
-            };
-            
-            worker.postMessage(data);
         });
     } catch (error) {
-        console.error('Erreur récupération trip updates:', error);
-        fetchInProgress = false;
-        throw error;
-    }
-}
-
-function processTripsSync(data) {
-    const updates = {};
-    if (!data.entity) return updates;
-    data.entity.forEach(entity => {
-        if (entity.tripUpdate) {
-            const tu = entity.tripUpdate;
-            const tripId = tu.trip.tripId;
-            const stopUpdates = [];
-            if (tu.stopTimeUpdate) {
-                tu.stopTimeUpdate.forEach(stopUpdate => {
-                    const stopId = stopUpdate.stopId || '';
-                    const arrivalDelay = stopUpdate.arrival ? stopUpdate.arrival.delay : 0;
-                    const departureDelay = stopUpdate.departure ? stopUpdate.departure.delay : 0;
-                    stopUpdates.push({ stopId, arrivalDelay, departureDelay });
-                });
-            }
-            updates[tripId] = {
-                stopUpdates,
-                routeId: tu.trip.routeId || null,
-                directionId: tu.trip.directionId ?? null 
-            };
+        if (workerInstance === worker) {
+            worker.terminate();
+            workerInstance = null;
         }
-    });
-    return updates;
-}
-
-let fetchTimerId = null;
-
-function cancelFetchTimer() {
-    if (fetchTimerId) {
-        clearTimeout(fetchTimerId);
-        fetchTimerId = null;
+        return Transit.normalizeFeed(message);
     }
 }
 
-function getFetchDelay() {
-    const baseDelay = FetchManager.getInterval();
-    return document.visibilityState === 'visible' ? baseDelay : Math.max(baseDelay, 15000);
+function fetchTripUpdates() {
+    if (tripRequest) return tripRequest;
+    const epoch = networkEpoch;
+    tripRequest = currentTransitSource().realtime().then(async message => {
+        if (epoch !== networkEpoch) return false;
+        const feed = await normalizeTripUpdates(message);
+        if (epoch !== networkEpoch) return false;
+        const now = Date.now() / 1000;
+        const snapshot = Transit.acceptTripUpdates(transitFeed, feed, now);
+        if (snapshot !== transitFeed) {
+            transitFeed = snapshot;
+            updateTripExpiry(now);
+            scheduleTransportRender();
+            refreshVisiblePassages();
+            void loadCurrentVehicleJourneys();
+        }
+        return true;
+    }).catch(error => {
+        if (epoch === networkEpoch) console.warn('Données de passages indisponibles', error);
+        return false;
+    }).finally(() => {
+        if (epoch === networkEpoch) tripRequest = null;
+    });
+    return tripRequest;
 }
 
-function startFetchUpdates({ forceRefresh = false } = {}) {
-    if (fetchTimerId) return;
+let transportPolls = [];
 
-    async function scheduleFetch() {
-        try {
-            await fetchTripUpdates().catch(err => {
-                FetchManager.onError();
-            });
-
-            await fetchVehiclePositions().catch(err => {
-                FetchManager.onError();
-            });
-
-            await fetchAllOutOfServiceVehicles().catch(() => {});
-
-            FetchManager.onSuccess();
-
-            if (BottomSheet.expanded) {
-                if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') {
-                    _refreshBottomSheetStopView();
-                } else {
-                    _refreshBottomSheetFavorites();
+async function refreshStaticTransport() {
+    const epoch = networkEpoch;
+    try {
+        const core = await currentTransitSource().core();
+        if (epoch !== networkEpoch) return false;
+        staticTransportFailed = false;
+        if (!transitCore || (core.revision && transitCore.revision !== core.revision)) {
+            staticJourneys.clear();
+            journeyRetryAt = 0;
+            resetStopMarkers();
+            await initializeGTFS();
+            if (epoch !== networkEpoch) return false;
+            gtfsInitialized = true;
+            if (runningPlugin) {
+                void loadGeoJsonLines();
+                if (!runningPlugin.network.map && !pluginPreference('mapPosition') && map.getZoom() < 6) {
+                    let south = 90, west = 180, north = -90, east = -180;
+                    for (const stop of Object.values(core.stops)) {
+                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) continue;
+                        south = Math.min(south, stop.lat);
+                        west = Math.min(west, stop.lon);
+                        north = Math.max(north, stop.lat);
+                        east = Math.max(east, stop.lon);
+                    }
+                    if (north >= south) map.fitBounds([[south, west], [north, east]], { padding: [24, 24], maxZoom: 13 });
+                    if (north >= south && map.getZoom() >= 6) map.setMinZoom(6);
                 }
             }
-
-            if (window._nearestStopState?.nearbyStops?.length &&
-                document.getElementById('bottom-sheet')?.dataset.stopView !== 'true') {
-                _renderNearestStopWidget();
-            }
-        } catch (error) {
-            console.warn('Erreur lors des mises à jour', error);
-        } finally {
-            cancelFetchTimer();
-            fetchTimerId = setTimeout(scheduleFetch, getFetchDelay());
+            scheduleTransportRender();
+            refreshVisiblePassages();
+            void loadCurrentVehicleJourneys();
         }
+        if (gtfsInitialized && !window._stopMarkersLoaded) void loadBusStopMarkers();
+        return true;
+    } catch (error) {
+        if (epoch === networkEpoch) {
+            const staticTransportFailedBefore = staticTransportFailed;
+            staticTransportFailed = true;
+            if (runningPlugin && !transitCore && !staticTransportFailedBefore) {
+                toastBottomRight?.error?.('GTFS indisponible · ' + error.message);
+            }
+            console.warn('GTFS statique indisponible', error);
+            scheduleTransportRender();
+        }
+        return false;
     }
+}
 
-    if (forceRefresh) {
-        void scheduleFetch();
+let passagesRefreshQueued = false;
+function refreshVisiblePassages() {
+    if (passagesRefreshQueued || document.hidden) return;
+    passagesRefreshQueued = true;
+    const epoch = networkEpoch;
+    queueMicrotask(() => {
+        if (epoch !== networkEpoch) return;
+        passagesRefreshQueued = false;
+        if (BottomSheet.expanded) {
+            if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') void _refreshBottomSheetStopView();
+            else _refreshBottomSheetFavorites();
+        }
+        if (locationMarker && !window._nearestStopState.dismissed) {
+            void _updateNearestStopWidget(locationMarker.getLatLng(), true);
+        }
+    });
+}
+
+function startFetchUpdates() {
+    applyVehiclePredictionPreference();
+    const source = currentTransitSource();
+    for (const poll of transportPolls) poll.stop();
+    clearInterval(transportClock);
+    transportPolls = [];
+    for (const [type, task] of [['tripupdate', fetchTripUpdates], ['vehpos', fetchVehiclePositions]]) {
+        if (!source.available(type)) continue;
+        const interval = source.interval(type, 4000);
+        transportPolls.push(Transit.createPoll(runningPlugin ? () => !document.hidden && task() : task,
+            interval, runningPlugin ? Math.max(interval, 60000) : 30000));
+    }
+    transportPolls.push(Transit.createPoll(refreshStaticTransport, 30000, 60000));
+    for (const poll of transportPolls) void poll.run();
+    transportClock = setInterval(tickTransportClock, 1000);
+}
+
+function renewVisibleTransportData() {
+    if (document.hidden) {
+        if (vehiclePrediction) pauseVehiclePredictionAnimation(vehiclePrediction);
         return;
     }
-
-    fetchTimerId = setTimeout(scheduleFetch, getFetchDelay());
+    if (__isSwitchingNetwork || !map) return;
+    tickTransportClock();
+    for (const poll of transportPolls) void poll.run();
+    refreshVisiblePassages();
 }
+document.addEventListener('visibilitychange', renewVisibleTransportData);
+window.addEventListener('online', renewVisibleTransportData);
+window.addEventListener('pageshow', event => { if (event.persisted) renewVisibleTransportData(); });
 
 let navWindow = null;
 let navVehicleId = null;
 let navIntervalId = null;
 
-function openVehicleNavigation(vehicleId, marker) {
-    const latlng  = marker.getLatLng();
+function openVehicleNavigation(vehicleId, marker = markerPool.get(vehicleId)) {
+    if (!marker) return;
+    const latlng  = vehicleReferenceLatLng(marker);
     const line    = marker.line || '';
     const color   = (lineColors[line] || '#1DB954').replace('#', '');
     const label   = String(marker.vehicleData?.vehicle?.label || marker.vehicleData?.vehicle?.id || vehicleId);
@@ -12115,7 +10945,7 @@ function openVehicleNavigation(vehicleId, marker) {
         lon:          latlng.lng,
         lineName:     lineLbl,
         vehicleLabel: label,
-        lineColor:    encodeURIComponent('#' + color)
+        lineColor:    '#' + color
     });
 
     const navUrl = `../navigate.html?${params.toString()}`;
@@ -12140,7 +10970,7 @@ function _startNavPositionBroadcast(vehicleId) {
         const marker = markerPool.get(vehicleId);
         if (!marker) return;
 
-        const latlng = marker.getLatLng();
+        const latlng = vehicleReferenceLatLng(marker);
         const payload = { type: 'vehicleNavUpdate', lat: latlng.lat, lon: latlng.lng };
 
         // iframe dans showUpdatePopup
@@ -12153,7 +10983,7 @@ function _startNavPositionBroadcast(vehicleId) {
             navWindow.postMessage(payload, '*');
         }
         // si les deux sont fermes, arreter
-        if ((!iframe || iframe.src === '') && (!navWindow || navWindow.closed)) {
+        if (!iframe?.hasAttribute('src') && (!navWindow || navWindow.closed)) {
             clearInterval(navIntervalId);
             navIntervalId = null;
         }
@@ -12218,76 +11048,49 @@ async function _performLogout() {
 
 window.logoutUser = logoutUser;
 
-async function main() {
-    try {
-        initWorker();
-        await initializeGTFS();
-        gtfsInitialized = true;
-        mapEventHandlers.attach(window.mapInstance);
-        
-        await fetchTripUpdates().catch(console.error);
-
-        await Promise.all([
-            fetchVehiclePositions(),
-            modeSombre(),
-            hideLoadingScreen(),
-        ]);
-
-        await loadGeoJsonLines();
-        loadBusStopMarkers();
-        startReportsListener();
-        startFetchUpdates();
-        console.log('UID ', window.MBF_Auth.currentUid);
-        console.log('is logged in? ', window.MBF_Auth.isLoggedIn);
-        console.log(localStorage.setItem.toString());
-        console.log('MBF_Auth:', typeof window.MBF_Auth);
-        console.log('SettingsSyncReady:', typeof window.SettingsSyncReady);
-        
-    } catch (error) {
-        console.error("Erreur critique dans main():", error);
-        toastBottomRight.error('Une erreur interne est survenue ! Prière contacter le support MyBusFinder en leur indiquant ce code d\'erreur : fatal MAIN_INIT_FAIL');
-        showFluentPopup({
-            title: t("crashed"),
-            message: `${t("crashedtext")} fatal MAIN_INIT_FAIL`,
-            buttons: {
-                primary: t("clearcache"),
-                primaryAction: () => {
-                    clearGTFSCache();
-                    clearVehicleCache()
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 1000);
-                },
-                secondary: t("understood"),
-                secondaryAction: () => {
-                    fluentPopupManager.close();
-                }
-            }
-        });
-        soundsUX('MBF_NotificationError');
-    }
+function main() {
+    if (runningPlugin && transportPolls.length) { renewVisibleTransportData(); return; }
+    requestedVehicleId = getVehicleFromUrl();
+    initWorker();
+    mapEventHandlers.attach(window.mapInstance);
+    setupVehicleControls();
+    modeSombre();
+    hideLoadingScreen();
+    void initializeApp();
+    void fetchAllOutOfServiceVehicles();
+    if (!runningPlugin) void loadGeoJsonLines();
+    const alerts = document.getElementById('bs-service-alerts');
+    if (alerts) alerts.hidden = !currentTransitSource().available('servicealerts');
+    const report = document.getElementById('bs-report-section');
+    if (report) report.hidden = !!runningPlugin;
+    const attribution = runningPlugin?.metadata.attribution;
+    if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
+    const epoch = networkEpoch;
+    void window.SettingsSyncReady.then(() => {
+        if (epoch !== networkEpoch) return;
+        scheduleTransportRender();
+        if (window.firebase && !runningPlugin) startReportsListener();
+    });
+    if (localStorage.getItem('locateonstart') === 'true') locateUser();
+    startFetchUpdates();
 }
 
 // ==================== NETTOYAGE GLOBAL ====================
-window.addEventListener('beforeunload', () => {
+window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
     MinimalPopupAnimationManager.cleanup();
     mapEventHandlers.cleanup();
-    destroyTimeToggle();
+    networkEpoch++;
+    transitSource?.dispose();
+    _stopAllTimers();
 
+    resetStopMarkers();
     if (markerPool)     markerPool.clear();
-    if (eventManager)   eventManager.clear();
-    if (TooltipManager) TooltipManager.clear();
-    if (StyleManager)   StyleManager.clearAll();
     if (AnimationManager) AnimationManager.cancelAll();
 
     if (workerInstance) {
         workerInstance.terminate();
         workerInstance = null;
-    }
-
-    if (fetchTimerId) {
-        clearTimeout(fetchTimerId);
-        fetchTimerId = null;
     }
 
     if (navIntervalId) {
@@ -12312,7 +11115,6 @@ setInterval(() => {
         const keysToDelete = Array.from(TextColorUtils.cache.keys()).slice(0, 25);
         keysToDelete.forEach(key => TextColorUtils.cache.delete(key));
     }
-    StyleCleanupManager.cleanup();
 }, 60000);
 
 if (performance && performance.memory) {
@@ -12329,43 +11131,94 @@ if (performance && performance.memory) {
 
 // ==================== FIN NETTOYAGE GLOBAL ====================
 
-main().catch(error => {
-    console.error("Erreur critique lors de l'initialisation de l'application :", error);
-    toastBottomRight.error("Critical error: unable to start the application.");
-    showFluentPopup({
-        title: t("crashed"),
-        message: `${t("crashedtext")} fatal INIT_LOGIC_ERROR`,
-        buttons: {
-            primary: t("clearcache"),
-            primaryAction: () => {
-                clearGTFSCache();
-                clearVehicleCache()
-                setTimeout(() => {
-                    window.location.reload();
-                }, 1000);
-            },
-            secondary: t("understood"),
-            secondaryAction: () => {
-                fluentPopupManager.close();
+let startingNetwork = true;
+document.addEventListener('DOMContentLoaded', async () => {
+    try {
+        const index = await loadNetworksIndex().catch(error => {
+            console.warn('Sélecteur de réseaux indisponible', error);
+            return null;
+        });
+        if (requestedPlugin) {
+            await Promise.race([firstPluginAuth, new Promise(resolve => setTimeout(resolve, 3000))]);
+            await window.PluginAccount.ready;
+            const record = window.PluginAccount.find(requestedPlugin);
+            if (record?.enabled) {
+                runningPlugin = record.plugin;
+                requestedPlugin = null;
+                _updateNetworkChromeForSwitch(window.ACTIVE_NETWORK);
+                loadFavoriteLines();
             }
         }
-    });
-    soundsUX('MBF_NotificationError');
+        if (!runningPlugin && (NetworkPlugins.customId(window.ACTIVE_NETWORK) ||
+            (index && !index.groups.some(group => group.networks.some(network => network.id === window.ACTIVE_NETWORK))))) {
+            const fallback = index?.default || 'palmbus';
+            window.ACTIVE_NETWORK = fallback;
+            window.NETWORK_BASE = 'networks/' + fallback;
+            localStorage.setItem('activeNetwork', fallback);
+            const url = new URL(location.href);
+            url.searchParams.set('network', fallback);
+            history.replaceState({ ...history.state, network: fallback }, '', url);
+            _updateNetworkChromeForSwitch(fallback);
+            loadFavoriteLines();
+        }
+        if (queuedNetworkSwitch && queuedNetworkSwitch.newId !== window.ACTIVE_NETWORK) return;
+        await changeColorBkg();
+        if (queuedNetworkSwitch && queuedNetworkSwitch.newId !== window.ACTIVE_NETWORK) return;
+        map = await initMap();
+        main();
+    } catch (error) {
+        console.error("Erreur critique lors de l'initialisation de l'application :", error);
+        toastBottomRight.error("Critical error: unable to start the application.");
+        showFluentPopup({
+            title: t("crashed"),
+            message: `${t("crashedtext")} fatal INIT_LOGIC_ERROR`,
+            buttons: {
+                primary: t("clearcache"),
+                primaryAction: () => {
+                    clearGTFSCache();
+                    clearVehicleCache()
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1000);
+                },
+                secondary: t("understood"),
+                secondaryAction: () => {
+                    fluentPopupManager.close();
+                }
+            }
+        });
+        soundsUX('MBF_NotificationError');
+    } finally {
+        startingNetwork = false;
+        if (requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+            const id = requestedPlugin;
+            requestedPlugin = null;
+            void softSwitchNetwork(id);
+        } else {
+            switchToQueuedNetwork();
+        }
+    }
 });
 
-
 let __networksIndexCache = null;
+let __networksIndexRequest;
 
 async function loadNetworksIndex() {
     if (__networksIndexCache) return __networksIndexCache;
-    const res = await fetch('networks-index.json', { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status} on networks-index.json`);
-    __networksIndexCache = await res.json();
-    return __networksIndexCache;
+    if (!__networksIndexRequest) {
+        __networksIndexRequest = Transit.request('networks-index.json', {}, 6000)
+            .then(({ data }) => {
+                if (!Array.isArray(data?.groups)) throw new Error('Catalogue réseaux invalide');
+                __networksIndexCache = data;
+                return data;
+            }).finally(() => { __networksIndexRequest = null; });
+    }
+    return __networksIndexRequest;
 }
 
 function selectNetwork(networkId) {
-    if (!networkId || networkId === window.ACTIVE_NETWORK) {
+    requestedPlugin = null;
+    if (!networkId || (networkId === window.ACTIVE_NETWORK && !__isSwitchingNetwork && !startingNetwork)) {
         closeNetworkSwitcher();
         return;
     }
@@ -12374,6 +11227,7 @@ function selectNetwork(networkId) {
 }
 
 let __isSwitchingNetwork = false;
+let queuedNetworkSwitch;
 
 function showNetworkSwitchOverlay(targetNetworkId) {
     const overlay = document.getElementById('network-switch-overlay');
@@ -12400,10 +11254,11 @@ function _resetNetworkScopedState() {
     // Settings caches
     globalSettings = {};
     settingsCache = null;
-    cacheTimestamp = null;
+    settingsRequest = null;
 
     // Vehicle models / types
     for (const k of Object.keys(vehicleModels)) delete vehicleModels[k];
+    vehicleModelLookupCache.clear();
     for (const k of Object.keys(vehicleTypes)) {
         if (vehicleTypes[k] && typeof vehicleTypes[k].clear === 'function') {
             vehicleTypes[k].clear();
@@ -12420,15 +11275,30 @@ function _resetNetworkScopedState() {
     for (const k of Object.keys(lineColors))       delete lineColors[k];
     for (const k of Object.keys(lineName))         delete lineName[k];
     for (const k of Object.keys(stopNameMap))      delete stopNameMap[k];
-    for (const k of Object.keys(tripUpdates))      delete tripUpdates[k];
-    for (const k of Object.keys(markers))          delete markers[k];
+    transitFeed = null;
+    positionSnapshot = null;
+    journeyRequest = null;
+    tripExpiry = Infinity;
+    passagesRefreshQueued = false;
+    openVehicleMarker = null;
+    transitCore = null;
+    transitSource = null;
+    staticJourneys = new Map();
+    journeyRetryAt = 0;
+    staticTransportFailed = false;
+    tripRequest = null;
+    vehicleRequest = null;
+    window._stopClusters = [];
+    window.nearbyVehiclesControlInstance = null;
+    window.nearbyVehiclesControl = null;
+    window.vehicleServiceSince = {};
+    window.vehicleServiceEnd = {};
+    window.vehicleLastRoute = {};
+    window.noVehiclesPopupShown = false;
+    window._nearestStopState.dismissed = false;
 
     // Init flags
     gtfsInitialized = false;
-    fetchInProgress = false;
-    lastTripUpdateTimestamp = 0;
-    lastActiveMarkerId = null;
-    lastActiveColor = null;
     selectedLine = null;
     HorairesCharges = false;
     savedFilterState = null;
@@ -12444,23 +11314,20 @@ function _resetNetworkScopedState() {
     }
     watchId = null;
 
-    if (window._stopLayerGroup) {
-    if (window._stopZoomHandler) map.off('zoomend', window._stopZoomHandler);
-        try { map.removeLayer(window._stopLayerGroup); } catch (_) {}
-        window._stopLayerGroup = null;
-        window._stopZoomHandler = null;
-    }
-    window._stopMarkersLoaded = false;
     const _sv = document.getElementById('bs-stop-view');
     if (_sv) _sv.remove();
-    _restoreBottomSheetTitle();
+    _restoreBottomSheetTitle({ refresh: false });
     _hideNearestStopWidget();
 }
 
 function _stopAllTimers() {
-    if (typeof fetchTimerId !== 'undefined' && fetchTimerId) {
-        clearTimeout(fetchTimerId); fetchTimerId = null;
-    }
+    removeMapThemeListener?.();
+    for (const poll of transportPolls) poll.stop();
+    transportPolls = [];
+    clearInterval(transportClock);
+    clearVehiclePrediction();
+    if (transportRenderFrame != null) cancelAnimationFrame(transportRenderFrame);
+    transportRenderFrame = null;
     if (typeof navIntervalId !== 'undefined' && navIntervalId) {
         clearInterval(navIntervalId); navIntervalId = null;
     }
@@ -12470,13 +11337,6 @@ function _stopAllTimers() {
     }
     if (typeof vibrationTimeout !== 'undefined' && vibrationTimeout) {
         clearTimeout(vibrationTimeout); vibrationTimeout = null;
-    }
-    if (typeof _timeToggleInterval !== 'undefined' && _timeToggleInterval) {
-        clearInterval(_timeToggleInterval); _timeToggleInterval = null;
-    }
-    // Favorites realtime updater (favorites.js)
-    if (typeof stopFavoritesUpdate === 'function') {
-        _safe(() => stopFavoritesUpdate());
     }
 }
 
@@ -12488,23 +11348,12 @@ function _runManagerCleanup() {
     if (typeof mapEventHandlers !== 'undefined' && mapEventHandlers.cleanup) {
         _safe(() => mapEventHandlers.cleanup());
     }
-    if (typeof destroyTimeToggle === 'function') {
-        _safe(() => destroyTimeToggle());
-    }
     if (typeof markerPool !== 'undefined' && markerPool.clear) _safe(() => markerPool.clear());
-    if (typeof eventManager !== 'undefined' && eventManager.clear) _safe(() => eventManager.clear());
-    if (typeof TooltipManager !== 'undefined' && TooltipManager.clear) _safe(() => TooltipManager.clear());
-    if (typeof StyleManager !== 'undefined' && StyleManager.clearAll) _safe(() => StyleManager.clearAll());
     if (typeof AnimationManager !== 'undefined' && AnimationManager.cancelAll) _safe(() => AnimationManager.cancelAll());
 
-    if (typeof workerInstance !== 'undefined' && workerInstance) {
-        _safe(() => workerInstance.terminate());
-        workerInstance = null;
-    }
-    if (typeof worker !== 'undefined' && worker) {
-        _safe(() => worker.terminate && worker.terminate());
-        worker = null;
-    }
+    cancelWorkerJob?.();
+    workerInstance?.terminate();
+    workerInstance = null;
 
     if (typeof contentCache !== 'undefined' && contentCache.clear)     _safe(() => contentCache.clear());
     if (typeof colorCache !== 'undefined' && colorCache.clear)         _safe(() => colorCache.clear());
@@ -12515,6 +11364,12 @@ function _runManagerCleanup() {
 }
 
 function _emptyMenuAndOverlays() {
+    const search = document.getElementById('bs-search-input');
+    if (search) search.value = '';
+    const results = document.getElementById('bs-search-results');
+    if (results) { results.replaceChildren(); results.style.display = 'none'; }
+    const clear = document.getElementById('bs-search-clear');
+    if (clear) clear.style.display = 'none';
     const menuEl = document.getElementById('menu');
     if (menuEl) {
         menuEl.innerHTML = '';
@@ -12522,13 +11377,6 @@ function _emptyMenuAndOverlays() {
         menuEl.style.display = 'none';
     }
     window.isMenuShowed = false;
-
-    // Make sure the bottom-bar is in its idle state
-    const menubtm = document.getElementById('menubtm');
-    if (menubtm) {
-        menubtm.classList.remove('slide-upb');
-        menubtm.style.display = 'flex';
-    }
 
     // Ensure the map div is visible (state may have hidden it)
     const mapDiv = document.getElementById('map');
@@ -12539,6 +11387,7 @@ function _emptyMenuAndOverlays() {
 
     // Reset MenuManager so it rebuilds on next showMenu()
     if (typeof MenuManager !== 'undefined') {
+        MenuManager.allBuses = [];
         if (MenuManager.sections && MenuManager.sections.clear) {
             _safe(() => MenuManager.sections.clear());
         }
@@ -12550,24 +11399,43 @@ function _emptyMenuAndOverlays() {
 function _updateNetworkChromeForSwitch(newId) {
     // Update favicon / apple-touch-icon to new network's logo
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
-    if (apple) apple.href = `networks/${newId}/src/logo.png`;
+    const logo = NetworkPlugins.customId(newId) ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png';
+    if (apple) apple.href = logo;
     const favicon = document.querySelector('link[rel="icon"]');
-    if (favicon) favicon.href = `networks/${newId}/src/logo.png`;
+    if (favicon) favicon.href = logo;
 
     // Refresh the loading-screen logo (used by hideLoadingScreen on next main())
     const logoscr = document.getElementById('logoscr');
-    if (logoscr) logoscr.src = `networks/${newId}/src/whitelogo.png`;
+    if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
 }
 
-async function softSwitchNetwork(newId) {
-    if (__isSwitchingNetwork) return;
-    if (!newId || newId === window.ACTIVE_NETWORK) return;
+async function softSwitchNetwork(newId, fromHistory = false, force = false) {
+    if (!NetworkPlugins.networkId(newId)) return;
+    const custom = NetworkPlugins.customId(newId);
+    const record = custom ? window.PluginAccount.find(newId) : null;
+    if (custom && !record?.enabled) return;
+    if (!custom && __networksIndexCache && !__networksIndexCache.groups.some(group => group.networks.some(net => net.id === newId))) return;
+    if (startingNetwork || __isSwitchingNetwork) {
+        queuedNetworkSwitch = { newId, fromHistory, force };
+        return;
+    }
+    if (newId === window.ACTIVE_NETWORK && !force) return;
     __isSwitchingNetwork = true;
 
     showNetworkSwitchOverlay(newId);
 
     try {
-        if (window.mapInstance) {
+        networkEpoch++;
+        transitSource?.dispose();
+        const popup = document.getElementById('update-popup');
+        if (popup?.classList.contains('is-open')) closeUpdatePopup();
+        if (runningPlugin) {
+            clearTimeout(pluginMapWrite);
+            if (pluginMapPosition && window.PluginAccount.find(window.ACTIVE_NETWORK)?.enabled) {
+                void writeNetworkPreference('mapPosition', pluginMapPosition);
+            }
+            pluginMapPosition = null;
+        } else if (window.mapInstance) {
             try {
                 const c = window.mapInstance.getCenter();
                 const z = window.mapInstance.getZoom();
@@ -12581,6 +11449,7 @@ async function softSwitchNetwork(newId) {
         _stopAllTimers();
 
         _runManagerCleanup();
+        resetStopMarkers();
 
         if (window.mapInstance) {
             _safe(() => window.mapInstance.remove());
@@ -12595,19 +11464,30 @@ async function softSwitchNetwork(newId) {
         _resetNetworkScopedState();
         _emptyMenuAndOverlays();
 
+        runningPlugin = record?.plugin;
         window.ACTIVE_NETWORK = newId;
-        window.NETWORK_BASE  = `networks/${newId}`;
+        window.NETWORK_BASE = custom ? '' : 'networks/' + newId;
         localStorage.setItem('activeNetwork', newId);
+        loadFavoriteLines();
+        if (!fromHistory) {
+            const url = new URL(location.href);
+            url.searchParams.set('network', newId);
+            url.searchParams.delete('vehicle');
+            history.pushState({ network: newId }, '', url);
+        }
 
         _updateNetworkChromeForSwitch(newId);
-        await getSetvar();
         await changeColorBkg();
         map = await initMap();
-        await initializeApp();
-        await main();
+        if (custom && !window.PluginAccount.find(newId)?.enabled) {
+            if (!queuedNetworkSwitch || NetworkPlugins.customId(queuedNetworkSwitch.newId)) {
+                queuedNetworkSwitch = { newId: __networksIndexCache?.default || 'palmbus' };
+            }
+            return;
+        }
+        main();
         _refreshBottomSheetGreeting();
         _refreshBottomSheetFavorites(true);
-        setMenuBtmVisible(false);
         const mapmonde = document.getElementById('map');
         mapmonde.classList.add('appearnotransition');
 
@@ -12620,13 +11500,33 @@ async function softSwitchNetwork(newId) {
         setTimeout(() => window.location.reload(), 600);
     } finally {
         // Slight delay so the new map has time to paint before we fade
-        setTimeout(() => {
-            hideNetworkSwitchOverlay();
-            __isSwitchingNetwork = false;
-        }, 250);
+        hideNetworkSwitchOverlay();
+        __isSwitchingNetwork = false;
+        switchToQueuedNetwork();
     }
 }
+function switchToQueuedNetwork() {
+    if (!queuedNetworkSwitch) return;
+    const next = queuedNetworkSwitch;
+    queuedNetworkSwitch = null;
+    void softSwitchNetwork(next.newId, next.fromHistory, next.force);
+}
 window.softSwitchNetwork = softSwitchNetwork;
+history.replaceState({ ...history.state, network: window.ACTIVE_NETWORK }, '', location.href);
+window.addEventListener('popstate', event => {
+    const network = event.state?.network || new URLSearchParams(location.search).get('network');
+    if (!network) return;
+    if (NetworkPlugins.customId(network) && !window.PluginAccount.find(network)?.enabled) {
+        const fallback = __networksIndexCache?.default || 'palmbus';
+        const url = new URL(location.href);
+        url.searchParams.set('network', fallback);
+        url.searchParams.delete('vehicle');
+        history.replaceState({ network: fallback }, '', url);
+        void softSwitchNetwork(fallback, true);
+    } else {
+        void softSwitchNetwork(network, true);
+    }
+});
 
 function _hexToRgb(hex) {
     if (!hex) return null;
@@ -12717,7 +11617,15 @@ async function openNetworkSwitcher() {
     const body = document.createElement('div');
     body.className = 'ns-body';
 
-    const groups = Array.isArray(index.groups) ? index.groups : [];
+    const customNetworks = window.PluginAccount.state.entries.filter(record => record.enabled).map(({ plugin }) => ({
+        id: NetworkPlugins.runtimeId(plugin.id), name: plugin.metadata.name,
+        region: [plugin.network.city, plugin.network.region, plugin.network.country].filter(Boolean).join(' · '),
+        plugin
+    }));
+    const groups = [
+        { label: 'Réseaux officiels', networks: [] }, ...index.groups,
+        { label: 'Mes réseaux personnalisés', networks: customNetworks }
+    ];
     let stagger = 0;
     const STEP = 35; 
 
@@ -12738,15 +11646,16 @@ async function openNetworkSwitcher() {
             item.innerHTML = `
                 <div class="ns-item-text">
                     <div class="ns-item-name">
-                        ${net.name}${net.nightly ? ' <span class="ns-nightly">nightly</span>' : ''}
+                        ${escapeTransitHtml(net.name)}${net.nightly ? ' <span class="ns-nightly">nightly</span>' : ''}
                     </div>
-                    <div class="ns-item-region">${net.region || ''}</div>
+                    <div class="ns-item-region">${escapeTransitHtml(net.region)}</div>
                 </div>
                 ${isActive
                     ? `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M5 12L10 17L20 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
                     : `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`}
             `;
 
+            if (net.plugin) item.prepend(NetworkStudio.badge(net.plugin));
             item.addEventListener('click', () => {
                 if (isActive) { closeNetworkSwitcher(); return; }
                 safeVibrate?.(15);
@@ -12757,6 +11666,12 @@ async function openNetworkSwitcher() {
         });
     });
 
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'ns-item ripple-container';
+    manage.textContent = 'Gérer mes réseaux personnalisés';
+    manage.onclick = () => { closeNetworkSwitcher(); NetworkStudio.open(); };
+    body.appendChild(manage);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'ns-close-btn ripple-container';
     closeBtn.setAttribute('aria-label', 'Fermer');
@@ -12795,18 +11710,14 @@ window.selectNetwork        = selectNetwork;
 
 const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
-    const EXPAND_VEL     = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, menubtmEl;
-    let collapsedHeight = 0;
-    let expandedHeight  = 0;
+    let sheetEl, contentEl, handleZoneEl, handleBarEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
     let dragMode = null; 
     let dragStartX = 0, dragStartY = 0;
-    let dragStartTime = 0;
     let lastY = 0, lastTime = 0;
     let velocity = 0;
     let activePointerId = null;
@@ -12891,24 +11802,6 @@ const BottomSheet = (() => {
         document.head.appendChild(style);
     }
 
-    function _measure() {
-        if (!sheetEl) return;
-        const wasCollapsed = sheetEl.classList.contains('bs-collapsed');
-        if (!wasCollapsed) sheetEl.classList.add('bs-collapsed');
-        collapsedHeight = sheetEl.getBoundingClientRect().height;
-        if (!wasCollapsed) {
-            sheetEl.classList.remove('bs-collapsed');
-            sheetEl.classList.add('bs-expanded');
-            expandedHeight = Math.min(window.innerHeight * 0.88, sheetEl.scrollHeight);
-        } else {
-            sheetEl.classList.remove('bs-collapsed');
-            sheetEl.classList.add('bs-expanded');
-            expandedHeight = Math.min(window.innerHeight * 0.88, sheetEl.scrollHeight);
-            sheetEl.classList.remove('bs-expanded');
-            sheetEl.classList.add('bs-collapsed');
-        }
-    }
-
     function expand() {
         if (!sheetEl) return;
         _refreshBottomSheetFavorites();
@@ -12916,10 +11809,10 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
+        handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         soundsUX('MBF_Popup');
         safeVibrate?.([20]);
-        setMenuBtmVisible(false);
     }
 
     function collapse() {
@@ -12928,9 +11821,11 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
+        handleBarEl.setAttribute('aria-expanded', 'false');
         sheetEl.style.transform = '';
+        sheetEl.style.height = '';
+        if (sheetEl.dataset.stopView === 'true') _restoreBottomSheetTitle({ refresh: false });
         safeVibrate?.([15]);
-        setMenuBtmVisible(true);
     }
 
     function enterFullscreen() {
@@ -12940,11 +11835,11 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
+        handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         if (contentEl) contentEl.style.overflowY = 'auto';
         soundsUX('MBF_Popup');
         safeVibrate?.([25]);
-        setMenuBtmVisible(false);
         setStatusBarColor('#252525');
     }
 
@@ -12962,6 +11857,11 @@ const BottomSheet = (() => {
     }
 
     function toggle() { isExpanded ? collapse() : expand(); }
+
+    function activateHandle() {
+        if (isFullscreen) exitFullscreen();
+        else toggle();
+    }
 
     function _isInteractiveTarget(target) {
         return !!target.closest(
@@ -13011,14 +11911,13 @@ const BottomSheet = (() => {
         } else if (isExpanded) {
             translateY = totalDelta;
         } else {
-            translateY = Math.min(0, totalDelta);
-            if (totalDelta > 0) translateY = totalDelta / 6;
+            translateY = totalDelta / 6;
         }
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
     }
 
     function _onHandlePointerDown(e) {
-        if (e.target.closest('button')) return;
+        if (e.target !== handleBarEl && e.target.closest('button')) return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
 
         dragMode = 'handle';
@@ -13026,7 +11925,7 @@ const BottomSheet = (() => {
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         lastY = e.clientY;
-        dragStartTime = lastTime = performance.now();
+        lastTime = performance.now();
         velocity = 0;
         sheetEl.classList.add('bs-dragging');
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
@@ -13054,8 +11953,7 @@ const BottomSheet = (() => {
 
         if (dx < 5 && dy < 5) {
             sheetEl.style.transform = '';
-            if (isFullscreen) exitFullscreen();
-            else toggle();
+            activateHandle();
         } else {
             _resolveDragEnd(e.clientY - dragStartY);
         }
@@ -13073,7 +11971,7 @@ const BottomSheet = (() => {
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         lastY = e.clientY;
-        dragStartTime = lastTime = performance.now();
+        lastTime = performance.now();
         velocity = 0;
     }
 
@@ -13089,12 +11987,9 @@ const BottomSheet = (() => {
 
             if (Math.abs(dx) > Math.abs(dy)) { dragMode = null; return; }
 
-            if (isFullscreen) {
-                const scrollTop = contentEl ? contentEl.scrollTop : 0;
-                if (!(scrollTop <= 2 && dy > 0)) {
-                    return;
-                }
-            }
+            const canScroll = isExpanded && contentEl?.scrollHeight > contentEl?.clientHeight &&
+                getComputedStyle(contentEl).overflowY === 'auto';
+            if ((isFullscreen || canScroll) && !(contentEl.scrollTop <= 2 && dy > 0)) return;
 
             dragMode = 'content-active';
             dragStartY = e.clientY;
@@ -13134,13 +12029,15 @@ const BottomSheet = (() => {
         sheetEl      = document.getElementById('bottom-sheet');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
-        menubtmEl    = document.getElementById('menubtm');
+        handleBarEl  = handleZoneEl?.querySelector('.bs-handle-bar');
 
-        if (!sheetEl || !handleZoneEl) return;
+        if (!sheetEl || !handleBarEl) return;
 
         _injectFullscreenStyles();
-        _measure();
-        window.addEventListener('resize', () => _measure());
+        handleBarEl.addEventListener('click', event => {
+            // Pointer activation is handled on pointerup.
+            if (event.detail === 0) activateHandle();
+        });
 
         handleZoneEl.addEventListener('pointerdown', _onHandlePointerDown);
         handleZoneEl.addEventListener('pointermove', _onHandlePointerMove);
@@ -13151,22 +12048,6 @@ const BottomSheet = (() => {
         window.addEventListener('pointermove', _onContentPointerMove, { passive: false });
         window.addEventListener('pointerup', _onContentPointerUp);
         window.addEventListener('pointercancel', _onContentPointerUp);
-
-        let rowStartY = 0, rowStartT = 0, rowTracking = false;
-        menubtmEl?.addEventListener('pointerdown', (e) => {
-            if (isExpanded) return;
-            rowTracking = true;
-            rowStartY = e.clientY;
-            rowStartT = performance.now();
-        });
-        menubtmEl?.addEventListener('pointerup', (e) => {
-            if (!rowTracking) return;
-            rowTracking = false;
-            const dy = rowStartY - e.clientY;
-            const dt = performance.now() - rowStartT;
-            if (dy > 50 && dt < 350) expand();
-        });
-        menubtmEl?.addEventListener('pointercancel', () => { rowTracking = false; });
     }
 
     return {
@@ -13187,6 +12068,10 @@ window.expandBottomSheet   = expandBottomSheet;
 window.collapseBottomSheet = collapseBottomSheet;
 
 function _wireBottomSheetButtons() {
+    document.querySelectorAll('#bs-navigation button').forEach(button => {
+        button.addEventListener('touchstart', () => safeVibrate(50), { passive: true });
+        button.addEventListener('touchend', () => safeVibrate(50), { passive: true });
+    });
     ['bs-settings-icon', 'bs-switch-network'].forEach(id => {
         const btn = document.getElementById(id);
         if (!btn) return;
@@ -13264,6 +12149,11 @@ function _wireBottomSheetButtons() {
             results.push(...stopResults.slice(0, 5));
         }
 
+        if (runningPlugin && transitCore) {
+            const lines = Object.entries(transitCore.routes).filter(([id, route]) =>
+                [id, route.s, route.l].some(value => value?.toLowerCase().includes(q))).slice(0, 5);
+            lines.forEach(([id, route]) => results.push({ id, route, type: 'line' }));
+        }
         if (!results.length) {
             bsSearchResults.innerHTML = `
                 <div style="color:rgba(255,255,255,0.5);text-align:center;
@@ -13278,12 +12168,39 @@ function _wireBottomSheetButtons() {
         const busItems   = results.filter(r => r.type === 'bus');
 
         const byLine = new Map();
+        const lineItems = results.filter(result => result.type === 'line');
         busItems.forEach(item => {
             if (!byLine.has(item.line)) byLine.set(item.line, []);
             byLine.get(item.line).push(item);
         });
 
         bsSearchResults.innerHTML = '';
+        for (const { id, route } of lineItems) {
+            const row = document.createElement('div');
+            row.className = 'mbf-search-line';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'bs-result-item ns-item';
+            button.textContent = [route.s || id, route.l].filter(Boolean).join(' · ');
+            button.onclick = () => showUpdatePopup('schedule.html?' + new URLSearchParams({ route: id }));
+            const favorite = document.createElement('button');
+            favorite.type = 'button';
+            favorite.className = 'bs-result-item ns-item';
+            const paint = () => {
+                const selected = favoriteLines.has(id);
+                favorite.textContent = selected ? '🌟' : '☆';
+                favorite.setAttribute('aria-label', selected ? 'Retirer la ligne des favoris' : 'Ajouter la ligne aux favoris');
+            };
+            paint();
+            favorite.onclick = () => {
+                if (!favoriteLines.delete(id)) favoriteLines.add(id);
+                const saved = writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+                paint();
+                void saved?.then(paint);
+            };
+            row.append(button, favorite);
+            bsSearchResults.append(row);
+        }
         bsSearchResults.style.display = 'block';
 
         if (stopItems.length) {
@@ -13316,7 +12233,7 @@ function _wireBottomSheetButtons() {
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:14px; font-weight:600; color:white;
                                     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${cluster.name}
+                            ${escapeTransitHtml(cluster.name)}
                         </div>
                         <div style="font-size:11px; color:rgba(255,255,255,0.45); margin-top:1px;">
                             ${cluster.stopIds.length} quai${cluster.stopIds.length > 1 ? 's' : ''}
@@ -13369,7 +12286,7 @@ function _wireBottomSheetButtons() {
                 lineEl.innerHTML = `
                     <div style="font-size:11px; opacity:0.55; color:white;
                                 margin-bottom:4px; padding:0 4px;">
-                        ${t('breadcrumb_lines')} ${lname}
+                        ${t('breadcrumb_lines')} ${escapeTransitHtml(lname)}
                     </div>`;
 
                 items.slice(0, 3).forEach(item => {
@@ -13386,13 +12303,13 @@ function _wireBottomSheetButtons() {
                         <span style="background:${color}; color:${textC};
                                     padding:2px 8px; border-radius:6px;
                                     font-size:12px; font-weight:600; white-space:nowrap;">
-                            ${lname}
+                            ${escapeTransitHtml(lname)}
                         </span>
                         <span style="font-size:12px; font-weight:600; color:white;
-                                    min-width:36px;">${label}</span>
+                                    min-width:36px;">${escapeTransitHtml(label)}</span>
                         <span style="font-size:12px; color:rgba(255,255,255,0.7);
                                     flex:1; overflow:hidden; text-overflow:ellipsis;
-                                    white-space:nowrap;">➜ ${item.destination}</span>`;
+                                    white-space:nowrap;">➜ ${escapeTransitHtml(item.destination)}</span>`;
 
                     vEl.addEventListener('click', () => {
                         const marker = markerPool?.active?.get(item.parkNumber);
@@ -13448,16 +12365,17 @@ function _wireBottomSheetButtons() {
 function _refreshBottomSheetGreeting() {
     const sub = document.getElementById('bs-network-name');
     if (!sub) return;
-    const id = window.ACTIVE_NETWORK || 'palmbus';
-    sub.textContent = `${id} · My Bus Finder`;
+    sub.hidden = !runningPlugin;
+    sub.textContent = runningPlugin?.metadata.name || '';
 }
 
 function getFavoriteSchedules() {
-    const key = `favoriteSchedules_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    const raw = localStorage.getItem(key) || localStorage.getItem('favoriteSchedules');
+    const raw = readNetworkPreference('favoriteSchedules') ??
+        (window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteSchedules') : null);
     try {
-        return JSON.parse(raw || '[]');
-    } catch (e) {
+        const values = JSON.parse(raw || '[]');
+        return Array.isArray(values) ? values.filter(item => item?.routeId && item?.stopId) : [];
+    } catch (error) {
         return [];
     }
 }
@@ -13474,6 +12392,10 @@ function _animateBsHeight(targetHeight, durationMs = 380) {
         : 1 - Math.pow(-2 * t + 2, 2) / 2; 
 
     function frame(now) {
+        if (!BottomSheet.expanded || BottomSheet.fullscreen) {
+            sheet.style.height = '';
+            return;
+        }
         const elapsed  = now - start;
         const progress = Math.min(elapsed / durationMs, 1);
         const eased    = ease(progress);
@@ -13494,13 +12416,13 @@ function _animateBsHeight(targetHeight, durationMs = 380) {
 function _withBsHeightAnimation(fn, threshold = 12) {
     const sheet   = document.getElementById('bottom-sheet');
     const content = document.getElementById('bs-content');
-    if (!sheet || !content) { fn(); return; }
+    if (!sheet || !content || !BottomSheet.expanded || BottomSheet.fullscreen) { fn(); return; }
 
     const before = sheet.getBoundingClientRect().height;
 
     fn();
 
-    const natural = content.scrollHeight + 60;
+    const natural = content.scrollHeight + sheet.getBoundingClientRect().height - content.getBoundingClientRect().height;
     const after   = Math.min(natural, window.innerHeight * 0.88);
 
     if (Math.abs(after - before) < threshold) return;
@@ -13625,7 +12547,7 @@ async function _renderNearestStopWidget() {
 
         content.appendChild(wrapper);
 
-        _renderStopPassages(cardsContainer, item.cluster.stopIds, item.cluster.name, item.passages, true);
+        _renderStopPassages(cardsContainer, item.cluster.stopIds, item.cluster.name, item.passages, true, 'nearest');
     });
 
     content.dataset.loaded = 'true';
@@ -13639,6 +12561,8 @@ function _hideNearestStopWidget() {
     const section = document.getElementById('bs-nearest-stop-section');
     if (section) section.style.display = 'none';
 
+    window._nearestStopState.pending = null;
+    window._nearestStopState.queuedLocation = null;
     window._nearestStopState.nearbyStops        = [];
     window._nearestStopState.lastComputedLatLng = null;
 }
@@ -13734,11 +12658,11 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                             <circle cx="12" cy="10" r="3"/>
                             <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
                         </svg>
-                        <span>${fav.stopName}</span>
+                        <span>${escapeTransitHtml(fav.stopName)}</span>
                     </div>
                 </div>
                 <div class="bs-fav-card-body">
-                    <div class="bs-fav-times" id="bs-stopfav-times-${fav.stopIds[0]}">
+                    <div class="bs-fav-times" id="bs-stopfav-times-${escapeTransitHtml(fav.stopIds[0])}">
                         ${_bsSkeletonTimesRow()}
                     </div>
                 </div>`;
@@ -13753,221 +12677,32 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
             list.appendChild(card);
 
             _computeStopPassages(fav.stopIds).then(passages => {
-                const timesEl = document.getElementById(`bs-stopfav-times-${fav.stopIds[0]}`);
-                if (!timesEl) return;
+                const timesEl = card.querySelector('.bs-fav-times');
+                if (!timesEl || !card.isConnected) return;
 
-                const allTimes = [];
-                Object.values(passages).forEach(group => {
-                    if (group.routeId !== 'Inconnu') {
-                        group.times.forEach(t2 => {
-                            allTimes.push({ ...t2, routeId: group.routeId, dest: group.dest });
-                        });
-                    }
-                });
-                allTimes.sort((a, b) => a.time - b.time);
-
-                if (!allTimes.length) {
-                    timesEl.innerHTML = `<span class="bs-fav-no-data">${t("nodepartures")}</span>`;
+                const groups = Object.values(passages).filter(group => group.routeId !== 'Inconnu');
+                timesEl.replaceChildren();
+                if (!groups.length) {
+                    timesEl.innerHTML = `<span class="bs-fav-no-data">${t('nodepartures')}</span>`;
                     return;
                 }
-
-                const now = Date.now() / 1000;
-                const rssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M4 4a16 16 0 0 1 16 16"/>
-                    <path d="M4 11a9 9 0 0 1 9 9"/>
-                    <circle cx="5" cy="19" r="1"/>
-                </svg>`;
-
-                timesEl.innerHTML = '';
-                allTimes.slice(0, 5).forEach(item => {
-                    const color     = lineColors[item.routeId] || '#444';
-                    const textColor = getTextColor(color);
-                    const lname     = lineName[item.routeId] || item.routeId;
-                    const diffMin   = Math.round((item.time - now) / 60);
-                    const label     = diffMin <= 1 ? t("imminent") : `${diffMin} ${t("min")}`;
-                    const isNow     = diffMin <= 0;
-
-                    const pill = document.createElement('span');
-                    pill.style.cssText = `
-                        display: inline-flex; align-items: center; gap: 4px;
-                        font-size: 12px; font-weight: ${item.realtime ? '600' : '400'};
-                        font-style: ${item.realtime ? 'normal' : 'italic'};
-                        padding: 3px 8px; border-radius: 20px; white-space: nowrap;
-                        border: 1px solid rgba(255,255,255,0.15);
-                        background: ${color};
-                        color: ${textColor};
-                        opacity: ${item.realtime ? '1' : '0.7'};`;
-
-                    pill.innerHTML = item.realtime ? rssIcon : '';
-                    const span = document.createElement('span');
-                    const destText = item.dest && item.dest !== 'Destination inconnue' ? ` > ${item.dest}` : '';
-                    span.textContent = `${lname} · ${label}${destText}`;
-                    pill.appendChild(span);
-                    timesEl.appendChild(pill);
-                });
+                timesEl.classList.add('bs-departure-groups');
+                for (const group of groups) {
+                    const color = lineColors[group.routeId] || '#444';
+                    const label = document.createElement('div');
+                    label.className = 'bs-fav-stop-name';
+                    label.textContent = `${lineName[group.routeId] || group.routeId} · ${group.dest}`;
+                    timesEl.appendChild(label);
+                    renderDepartureGroup(timesEl, group, departureGroupKey('favorite-stop', fav.stopIds, group), {
+                        color, textColor: getTextColor(color), compact: true
+                    });
+                }
+            }).catch(error => {
+                console.warn('Horaires du favori indisponibles', error);
+                const times = card.querySelector('.bs-fav-times');
+                if (times) times.textContent = 'Horaires indisponibles';
             });
 
-            async function _computeStopPassages(stopIdArr) {
-                const now = Date.now() / 1000;
-                const byLine = {};
-                const seenKeys = new Set();
-                const cleanStops = stopIdArr.map(id => id.replace('0:', '').trim());
-
-                function matchStop(sid) {
-                    return cleanStops.includes(sid.replace('0:', '').trim());
-                }
-
-                Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-                    const nextStops = tripData.nextStops || [];
-                    const match = nextStops.find(s => matchStop(s.stopId));
-                    if (!match) return;
-
-                    const marker = [...markerPool.active.values()]
-                        .find(m => m.vehicleData?.trip?.tripId === tripId);
-
-                    const routeId = marker?.line || 'Inconnu';
-                    const dest    = marker?.destination || 'Destination inconnue';
-                    const vehicleLabel = marker?.vehicleData?.vehicle?.label
-                        || marker?.vehicleData?.vehicle?.id || null;
-
-                    const stopTime = match.departureTime || match.arrivalTime;
-                    if (!stopTime) return;
-
-                    let arrivalSecs = _parseStopTime(stopTime);
-                    if (arrivalSecs === null || arrivalSecs < now - 30) return;
-
-                    const dedupKey = `rt|${tripId}|${Math.round(arrivalSecs / 60)}`;
-                    if (seenKeys.has(dedupKey)) return;
-                    seenKeys.add(dedupKey);
-
-                    const key = `${routeId}|||${dest}`;
-                    if (!byLine[key]) byLine[key] = { routeId, dest, times: [] };
-                    byLine[key].times.push({
-                        time: arrivalSecs,
-                        realtime: true,
-                        vehicleLabel,
-                        marker: marker || null,
-                        tripId
-                    });
-                });
-
-                // on tente meme si stoptimesready est false, on load a la demande
-                if (!window.stopTimesReady && !window._stopTimesLoadAttempted) {
-                    window._stopTimesLoadAttempted = true;
-                    try {
-                        const r = await fetch(
-                            new URL(netPath('proxy-cors/proxy_gtfs.php?action=stop_times'), window.location.href).href,
-                            { cache: 'no-store' }
-                        );
-                        if (r.ok) {
-                            const json = await r.json();
-                            window.staticStopTimes = json;
-                            window.stopTimesReady  = true;
-                        }
-                    } catch (e) {
-                        console.warn('Chargement stop_times échoué:', e);
-                    }
-                }
-
-                if (window.staticStopTimes && Object.keys(window.staticStopTimes).length > 0) {
-                    const { activeIds, tripServiceMap } = await _getActiveServiceIdsToday();
-                    const rtTripIds = new Set(Object.keys(tripUpdates));
-
-                    const rtByTrip = {};
-                    Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-                        (tripData.nextStops || []).forEach(stop => {
-                            const sid = stop.stopId.replace('0:', '').trim();
-                            if (!rtByTrip[tripId]) rtByTrip[tripId] = {};
-                            rtByTrip[tripId][sid] = stop.departureTime || stop.arrivalTime;
-                        });
-                    });
-
-                    for (const [tripId, tripStops] of Object.entries(window.staticStopTimes)) {
-                        if (activeIds.length > 0 && tripServiceMap[tripId]) {
-                            if (!activeIds.includes(tripServiceMap[tripId])) continue;
-                        } else if (activeIds.length > 0 && !tripServiceMap[tripId]) {
-                            continue; 
-                        }
-
-                        let stopData = null;
-                        let matchedStopId = null;
-                        for (const cleanId of cleanStops) {
-                            stopData = tripStops[cleanId] || tripStops[`0:${cleanId}`];
-                            if (stopData) { matchedStopId = cleanId; break; }
-                        }
-                        if (!stopData) continue;
-
-                        const timeStr = stopData.d || stopData.a;
-                        if (!timeStr) continue;
-
-                        const parts = timeStr.split(':').map(Number);
-                        const d = new Date();
-                        let theoreticalSecs = new Date(
-                            d.getFullYear(), d.getMonth(), d.getDate(),
-                            parts[0], parts[1], parts[2] || 0
-                        ).getTime() / 1000;
-                        if (theoreticalSecs < now - 3600) theoreticalSecs += 86400;
-                        if (theoreticalSecs < now - 60) continue;
-
-                        let finalSecs = theoreticalSecs;
-                        let isRealtime = false;
-                        let rtVehicleLabel = null;
-                        let rtMarker = null;
-
-                        if (rtByTrip[tripId]?.[matchedStopId]) {
-                            const rtTime = _parseStopTime(rtByTrip[tripId][matchedStopId]);
-                            if (rtTime !== null) {
-                                finalSecs = rtTime;
-                                isRealtime = true;
-                            }
-                            const rtMarkerObj = [...markerPool.active.values()]
-                                .find(m => m.vehicleData?.trip?.tripId === tripId);
-                            if (rtMarkerObj) {
-                                rtMarker = rtMarkerObj;
-                                rtVehicleLabel = rtMarkerObj.vehicleData?.vehicle?.label
-                                    || rtMarkerObj.vehicleData?.vehicle?.id || null;
-                            }
-                        }
-
-                        if (finalSecs < now - 30) continue;
-
-                        const dedupKey = `st|${tripId}|${Math.round(finalSecs / 60)}`;
-                        if (seenKeys.has(dedupKey)) continue;
-                        // Aussi vérifier qu'on n'a pas déjà ce trip en RT pur
-                        const rtDedupKey = `rt|${tripId}|${Math.round(finalSecs / 60)}`;
-                        if (seenKeys.has(rtDedupKey)) continue;
-                        seenKeys.add(dedupKey);
-
-                        // deviner la route depuis le marker actif ou le trip index
-                        const marker = rtMarker || [...markerPool.active.values()]
-                            .find(m => m.vehicleData?.trip?.tripId === tripId);
-                        const routeId = marker?.line || _guessRouteFromTrip(tripId);
-                        const dest    = marker?.destination || 'Destination inconnue';
-
-                        const key = `${routeId}|||${dest}`;
-                        if (!byLine[key]) byLine[key] = { routeId, dest, times: [] };
-                        byLine[key].times.push({
-                            time: finalSecs,
-                            realtime: isRealtime,
-                            vehicleLabel: rtVehicleLabel,
-                            marker: rtMarker,
-                            tripId
-                        });
-                    }
-                }
-
-                Object.values(byLine).forEach(group => {
-                    group.times.sort((a, b) => a.time - b.time);
-                    group.times = group.times.filter((t, i, arr) => {
-                        if (i === 0) return true;
-                        return (t.time - arr[i - 1].time) > 90;
-                    });
-                    group.times = group.times.slice(0, 8);
-                });
-
-                return byLine;
-            }
         });
     }
 
@@ -13983,12 +12718,9 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
         if (favorite.addedFromStop || !favorite.destinationId) {
             const stopIdArr = favorite.stopId ? [favorite.stopId] : [];
             
-            let clusterStopIds = stopIdArr;
-            if (window._stopClusters && stopIdArr.length) {
-                const cleanTarget = stopIdArr[0].replace('0:', '').trim();
-                const cluster = window._stopClusters.find(c =>
-                    c.stopIds.some(id => id.replace('0:', '').trim() === cleanTarget)
-                );
+            let clusterStopIds = favorite.stopIds?.length ? favorite.stopIds : stopIdArr;
+            if (!favorite.stopIds && window._stopClusters && stopIdArr.length) {
+                const cluster = window._stopClusters.find(item => item.stopIds.includes(stopIdArr[0]));
                 if (cluster) clusterStopIds = cluster.stopIds;
             }
 
@@ -14031,7 +12763,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                                     18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                         </svg>
                         <span style="font-size:16px; font-weight:700; color:${textColor};">
-                            ${t('line')} ${lineLbl}
+                            ${t('line')} ${escapeTransitHtml(lineLbl)}
                         </span>
                     </div>
                     <div style="display:flex; align-items:center; gap:5px; opacity:0.8;">
@@ -14041,7 +12773,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                             <circle cx="12" cy="10" r="3"/>
                             <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
                         </svg>
-                        <span style="font-size:12px; color:${textColor};">${favorite.stopName || stopName}</span>
+                        <span style="font-size:12px; color:${textColor};">${escapeTransitHtml(favorite.stopName || stopName)}</span>
                     </div>
                 </div>
                 <button class="bs-stop-line-fav-btn"
@@ -14087,34 +12819,17 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
 
             list.appendChild(card);
 
-            _computeStopPassages(clusterStopIds).then(passages => {
+            _computeStopPassages(clusterStopIds, routeId).then(passages => {
+                if (!card.isConnected) return;
                 body.innerHTML = '';
 
-                const byRoute = {};
-                Object.values(passages).forEach(entry => {
-                    if (entry.routeId === routeId && entry.times.length > 0) {
-                        const dest = entry.dest;
-                        if (!byRoute[dest]) byRoute[dest] = [];
-                        byRoute[dest].push(...entry.times);
-                    }
-                });
-
-                const destinations = Object.entries(byRoute)
-                    .map(([dest, times]) => ({ dest, times: times.sort((a, b) => a.time - b.time) }))
-                    .sort((a, b) => (a.times[0]?.time ?? Infinity) - (b.times[0]?.time ?? Infinity));
+                const destinations = Object.values(passages).filter(group => group.routeId === routeId)
+                    .sort((a, b) => a.times[0].time - b.times[0].time);
 
                 if (!destinations.length) {
                     body.innerHTML = `<span class="bs-fav-no-data">${t("nodepartures")}</span>`;
                     return;
                 }
-
-                const now = Date.now() / 1000;
-                const rssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M4 4a16 16 0 0 1 16 16"/>
-                    <path d="M4 11a9 9 0 0 1 9 9"/>
-                    <circle cx="5" cy="19" r="1"/>
-                </svg>`;
 
                 destinations.forEach((entry, destIdx) => {
                     const destSection = document.createElement('div');
@@ -14134,80 +12849,18 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                         </svg>
                         <span style="font-size:12px; color:rgba(255,255,255,0.7);
                                     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${entry.dest}
+                            ${escapeTransitHtml(entry.dest)}
                         </span>`;
                     destSection.appendChild(destHeader);
 
-                    const timesRow = document.createElement('div');
-                    timesRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:5px;';
-
-                    entry.times.slice(0, 4).forEach(t2 => {
-                        const diffMin = Math.round((t2.time - now) / 60);
-                        const label   = diffMin <= 1 ? t('imminent') : `${diffMin} ${t('min')}`;
-                        const isNow   = diffMin <= 0;
-                        const isRT    = t2.realtime === true;
-                        const numLabel = t2.vehicleLabel
-                            ? String(t2.vehicleLabel).padStart(3, '0').replace(/[A-Z]+:/g, '')
-                            : null;
-
-                        const pill = document.createElement('span');
-                        pill.style.cssText = `
-                            display: inline-flex; align-items: center; gap: 4px;
-                            font-size: 12px;
-                            font-weight: ${isRT ? '600' : '400'};
-                            font-style: ${isRT ? 'normal' : 'italic'};
-                            padding: 3px 9px; border-radius: 20px; white-space: nowrap;
-                            border: 1px solid rgba(255,255,255,0.18);
-                            cursor: ${isRT && t2.marker ? 'pointer' : 'default'};
-                            transition: background 0.15s ease, transform 0.15s ease;
-                        `;
-
-                        if (isNow && isRT) {
-                            pill.style.background = color;
-                            pill.style.color      = textColor;
-                            pill.style.fontWeight = '700';
-                        } else if (isRT) {
-                            pill.style.background = 'rgba(255,255,255,0.14)';
-                            pill.style.color      = 'rgba(255,255,255,0.9)';
-                        } else {
-                            pill.style.background  = 'rgba(255,255,255,0.05)';
-                            pill.style.color       = 'rgba(255,255,255,0.38)';
-                            pill.style.borderColor = 'rgba(255,255,255,0.07)';
-                        }
-
-                        if (isRT) pill.innerHTML = rssIcon;
-                        const labelEl = document.createElement('span');
-                        labelEl.textContent = numLabel ? `${label} · ${numLabel}` : label;
-                        pill.appendChild(labelEl);
-
-                        if (isRT && t2.marker) {
-                            const marker = t2.marker;
-                            pill.addEventListener('click', e => {
-                                e.stopPropagation();
-                                safeVibrate?.([30, 20, 30], true);
-                                soundsUX('MBF_Menu_VehicleSelect');
-                                map.setView(marker.getLatLng(), 15);
-                                marker.openPopup();
-                                BottomSheet.collapse();
-                            });
-                            pill.addEventListener('pointerenter', () => {
-                                pill.style.transform = 'scale(1.05)';
-                                pill.style.background = isNow ? color : 'rgba(255,255,255,0.22)';
-                            });
-                            pill.addEventListener('pointerleave', () => {
-                                pill.style.transform = 'scale(1)';
-                                pill.style.background = isNow ? color : 'rgba(255,255,255,0.14)';
-                            });
-                        }
-
-                        timesRow.appendChild(pill);
+                    renderDepartureGroup(destSection, entry, departureGroupKey('favorite-line', clusterStopIds, entry), {
+                        color, textColor
                     });
-
-                    destSection.appendChild(timesRow);
                     body.appendChild(destSection);
                 });
-            }).catch(() => {
-                body.innerHTML = `<span class="bs-fav-no-data">${t("nodepartures")}</span>`;
+            }).catch(error => {
+                console.warn('Horaires du favori indisponibles', error);
+                body.textContent = 'Horaires indisponibles';
             });
 
             return;
@@ -14231,7 +12884,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                                 17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
                                 18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                     </svg>
-                    <span>${t('line')} ${lineName_}</span>
+                    <span>${t('line')} ${escapeTransitHtml(lineName_)}</span>
                 </div>
                 <p class="bs-fav-dest" style="color:${textColor};">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
@@ -14239,7 +12892,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                         stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="9 18 15 12 9 6"/>
                     </svg>
-                    ${destName}
+                    ${escapeTransitHtml(destName)}
                 </p>
             </div>
             <div class="bs-fav-card-body">
@@ -14251,7 +12904,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                         <circle cx="12" cy="10" r="3"/>
                         <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
                     </svg>
-                    <span class="bs-fav-stop-name">${stopName}</span>
+                    <span class="bs-fav-stop-name">${escapeTransitHtml(stopName)}</span>
                 </div>
                 <div class="bs-fav-times" id="bs-fav-times-${idx}">
                     ${_bsSkeletonTimesRow()}
@@ -14261,14 +12914,19 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
         card.addEventListener('click', () => {
             safeVibrate?.([30], true);
             soundsUX('MBF_Menu_LineSelect');
-            BottomSheet.collapse();
+            openFavoriteSchedule(favorite);
         });
 
         list.appendChild(card);
 
         fetchRealtimeDataForFavorite(favorite)
-            .then(arrivals => _displayFavTimes(idx, arrivals, lineColor, textColor, favorite))
-            .catch(()       => _displayFavTimes(idx, [],       lineColor, textColor, favorite));
+            .then(arrivals => {
+                if (card.isConnected) _displayFavTimes(card.querySelector(".bs-fav-times"), arrivals, favorite);
+            }).catch(error => {
+                console.warn('Horaires du favori indisponibles', error);
+                const times = card.querySelector('.bs-fav-times');
+                if (times && card.isConnected) times.textContent = 'Horaires indisponibles';
+            });
     });
     }
     };
@@ -14281,13 +12939,14 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
 }
 
 function _getStopFavorites() {
-    const key = `favoriteStops_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
+    try {
+        const values = JSON.parse(readNetworkPreference('favoriteStops') || '[]');
+        return Array.isArray(values) ? values.filter(item => Array.isArray(item?.stopIds) && item.stopIds.length) : [];
+    } catch { return []; }
 }
 
 function _saveStopFavorites(favs) {
-    const key = `favoriteStops_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    localStorage.setItem(key, JSON.stringify(favs));
+    void writeNetworkPreference('favoriteStops', JSON.stringify(favs));
 }
 
 function _isStopFavorite(stopIdArr) {
@@ -14317,6 +12976,8 @@ function _toggleStopFavorite(stopIdArr, stopName, btn) {
     safeVibrate?.([30], true);
     _refreshBottomSheetFavorites(true);
 }
+
+let stopViewSelection = 0;
 
 async function openStopInBottomSheet(stopIds, stopName) {
     safeVibrate?.([30], true);
@@ -14358,7 +13019,7 @@ async function openStopInBottomSheet(stopIds, stopName) {
                     <div style="font-size:20px; font-weight:600;
                                 overflow:hidden; text-overflow:ellipsis;
                                 white-space:nowrap; max-width:220px; line-height:1.15;">
-                        ${stopName}
+                        ${escapeTransitHtml(stopName)}
                     </div>
                     <div style="font-size:11px; opacity:0.55; text-transform:uppercase;
                                 letter-spacing:0.06em; margin-top:1px;">
@@ -14390,256 +13051,201 @@ async function openStopInBottomSheet(stopIds, stopName) {
     if (content) content.scrollTop = 0;
 
     const ids = Array.isArray(stopIds) ? stopIds : [stopIds];
+    const stopContext = JSON.stringify([...ids].sort());
+    if (stopView.dataset.context !== stopContext) expandedDepartureGroups.clear();
+    stopView.dataset.context = stopContext;
     stopView.dataset.stopIds = JSON.stringify(ids);
     stopView.dataset.stopName = stopName;
-    const passages = await _computeStopPassages(ids);
-
-    const withPassages = Object.values(passages).filter(g => g.times.length > 0);
-    if (withPassages.length === 0) {
-        _withBsHeightAnimation(() => {
-        stopView.innerHTML = `
-            <div style="display:flex; flex-direction:column; align-items:center;
-                        gap:10px; padding:30px 0; text-align:center; opacity:0.6;">
-                <div style="font-size:36px;">🚌</div>
-                <div style="font-size:14px;">${t('nodepartures')}</div>
-            </div>`;
-        return;
-        });
-    }
-
-    _withBsHeightAnimation(() => {
-        _renderStopPassages(stopView, ids, stopName, passages);
-    });
+    stopViewSelection++;
+    await _refreshBottomSheetStopView(true);
 }
 
 window.openStopFromPopup = function(stopId, stopName) {
-    const cleanId = stopId.replace('0:', '').trim();
-    const cluster = window._stopClusters?.find(
-        c => c.stopIds.some(id => id.replace('0:', '').trim() === cleanId)
-    );
+    const cluster = window._stopClusters?.find(item => item.stopIds.includes(stopId));
     const ids  = cluster ? cluster.stopIds : [stopId];
     const name = cluster ? cluster.name   : stopName;
-    mapInstance.closePopup();
+    mapInstance?.closePopup();
     openStopInBottomSheet(ids, name);
 };
 
-async function _computeStopPassages(stopIdArr) {
+function markerMatchesDeparture(marker, departure, now) {
+    const trip = marker.vehicleData?.trip;
+    const sameVehicle = departure.vehicleId && departure.vehicleId === marker.vehicleData?.vehicle?.id;
+    const direction = Transit.direction(trip?.directionId);
+    return trip?.tripId === departure.tripId && marker.line === departure.routeId &&
+        (direction === 'unknown' || departure.directionId === 'unknown' || direction === departure.directionId) &&
+        Transit.isFresh(marker._positionTimestamp, now) &&
+        (!departure.vehicleId || sameVehicle) &&
+        (marker._journeyDate ? marker._journeyDate === departure.date : sameVehicle) &&
+        (marker._journeyStartTime == null || marker._journeyStartTime === departure.startTime);
+}
+
+function openDepartureVehicle(departure) {
+    const marker = markerPool.get(departure.markerId);
     const now = Date.now() / 1000;
-    const byLine = {};
-    const seenKeys = new Set();
-    const cleanStops = stopIdArr.map(id => id.replace('0:', '').trim());
+    if (!marker || marker !== departure.marker || marker._journeyInstance !== departure.markerInstance ||
+        !markerMatchesDeparture(marker, departure, now) ||
+        (departure.stopSequence != null && departure.stopSequence < marker._minimumSequence) ||
+        Transit.minutesUntil(departure.time, now) === null || !map.hasLayer(marker)) return;
+    map.setView(marker.getLatLng(), 15);
+    marker.openPopup();
+    BottomSheet.collapse();
+}
 
-    function matchStop(sid) {
-        return cleanStops.includes(sid.replace('0:', '').trim());
+async function _collectStopDepartures(stopIds, routeId, destinationId, directionId) {
+    const epoch = networkEpoch;
+    const feed = transitFeed;
+    const { core, routes } = await currentTransitSource().forStops(stopIds, routeId, feed);
+    if (epoch !== networkEpoch) return [];
+    const markerByTrip = new Map();
+    for (const marker of markerPool.active.values()) {
+        const trip = marker.vehicleData?.trip;
+        if (!trip?.tripId) continue;
+        if (!markerByTrip.has(trip.tripId)) markerByTrip.set(trip.tripId, []);
+        markerByTrip.get(trip.tripId).push(marker);
     }
-
-    function resolveRouteId(tripId) {
-        if (tripUpdates[tripId]?.routeId) return tripUpdates[tripId].routeId;
-        const marker = [...markerPool.active.values()]
-            .find(m => m.vehicleData?.trip?.tripId === tripId);
-        if (marker?.line && marker.line !== 'Inconnu') return marker.line;
-        const trm = window._gtfsCalendarCache?.tripRouteMap;
-        if (trm?.[tripId]) return trm[tripId];
-        return null;
-    }
-
-    Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-        const nextStops = tripData.nextStops || [];
-        const match = nextStops.find(s => matchStop(s.stopId));
-        if (!match) return;
-
-        const routeId = resolveRouteId(tripId);
-        if (!routeId) return; 
-
-        const marker = [...markerPool.active.values()]
-            .find(m => m.vehicleData?.trip?.tripId === tripId);
-        const dest = marker?.destination || tripData.lastStopId
-            ? (stopNameMap[tripData.lastStopId] || tripData.lastStopId || 'Destination inconnue')
-            : 'Destination inconnue';
-        const vehicleLabel = marker?.vehicleData?.vehicle?.label
-            || marker?.vehicleData?.vehicle?.id || null;
-
-        const stopTime = match.departureTime || match.arrivalTime;
-        if (!stopTime) return;
-
-        const arrivalSecs = _parseStopTime(stopTime);
-        if (arrivalSecs === null || arrivalSecs < now - 30) return;
-
-        const dedupKey = `rt|${tripId}|${Math.round(arrivalSecs / 60)}`;
-        if (seenKeys.has(dedupKey)) return;
-        seenKeys.add(dedupKey);
-
-        const key = `${routeId}|||${dest}`;
-        if (!byLine[key]) byLine[key] = { routeId, dest, times: [] };
-        byLine[key].times.push({
-            time: arrivalSecs,
-            realtime: true,
-            vehicleLabel,
-            marker: marker || null,
-            tripId
+    const now = Date.now() / 1000;
+    return Transit.collectDepartures(core, routes, stopIds, { routeId, destinationId, directionId, feed, now })
+        .flatMap(departure => {
+            const matches = markerByTrip.get(departure.tripId)?.filter(marker => markerMatchesDeparture(marker, departure, now));
+            const match = matches?.length === 1 ? matches[0] : null;
+            if (match && departure.stopSequence != null && departure.stopSequence < match._minimumSequence) return [];
+            const marker = departure.realtime ? match : null;
+            return [{
+                ...departure, timezone: core.timezone, marker, markerId: marker?.id, markerInstance: marker?._journeyInstance,
+                vehicleLabel: departure.vehicleLabel || marker?.vehicleData?.vehicle?.label || departure.vehicleId
+            }];
         });
-    });
+}
 
-    if (!window.stopTimesReady && !window._stopTimesLoadAttempted) {
-        window._stopTimesLoadAttempted = true;
-        try {
-            const r = await fetch(
-                new URL(netPath('proxy-cors/proxy_gtfs.php?action=stop_times'), window.location.href).href,
-                { cache: 'no-store' }
-            );
-            if (r.ok) {
-                window.staticStopTimes = await r.json();
-                window.stopTimesReady = true;
-            }
-        } catch (e) {
-            console.warn('Chargement stop_times échoué:', e);
-        }
-    }
-
-    if (window.staticStopTimes && Object.keys(window.staticStopTimes).length > 0) {
-        const { activeIds, tripServiceMap } = await _getActiveServiceIdsToday();
-
-        const tripRouteMap = window._gtfsCalendarCache?.tripRouteMap || {};
-
-        const rtByTrip = {};
-        Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-            (tripData.nextStops || []).forEach(stop => {
-                const sid = stop.stopId.replace('0:', '').trim();
-                if (!rtByTrip[tripId]) rtByTrip[tripId] = {};
-                rtByTrip[tripId][sid] = stop.departureTime || stop.arrivalTime;
-            });
-        });
-
-        for (const [tripId, tripStops] of Object.entries(window.staticStopTimes)) {
-            if (activeIds.length > 0 && tripServiceMap[tripId]) {
-                if (!activeIds.includes(tripServiceMap[tripId])) continue;
-            } else if (activeIds.length > 0 && !tripServiceMap[tripId]) {
-                continue;
-            }
-
-            let stopData = null;
-            let matchedStopId = null;
-            for (const cleanId of cleanStops) {
-                stopData = tripStops[cleanId] || tripStops[`0:${cleanId}`];
-                if (stopData) { matchedStopId = cleanId; break; }
-            }
-            if (!stopData) continue;
-
-            const timeStr = stopData.d || stopData.a;
-            if (!timeStr) continue;
-
-            const routeId = resolveRouteId(tripId)
-                || tripRouteMap[tripId]
-                || null;
-            if (!routeId) continue; 
-
-            const parts = timeStr.split(':').map(Number);
-            const d = new Date();
-            let theoreticalSecs = new Date(
-                d.getFullYear(), d.getMonth(), d.getDate(),
-                parts[0], parts[1], parts[2] || 0
-            ).getTime() / 1000;
-            if (theoreticalSecs < now - 3600) theoreticalSecs += 86400;
-            if (theoreticalSecs < now - 60) continue;
-
-            let finalSecs = theoreticalSecs;
-            let isRealtime = false;
-            let rtVehicleLabel = null;
-            let rtMarker = null;
-
-            if (rtByTrip[tripId]?.[matchedStopId]) {
-                const rtTime = _parseStopTime(rtByTrip[tripId][matchedStopId]);
-                if (rtTime !== null) { finalSecs = rtTime; isRealtime = true; }
-                rtMarker = [...markerPool.active.values()]
-                    .find(m => m.vehicleData?.trip?.tripId === tripId) || null;
-                rtVehicleLabel = rtMarker?.vehicleData?.vehicle?.label
-                    || rtMarker?.vehicleData?.vehicle?.id || null;
-            }
-
-            if (finalSecs < now - 30) continue;
-
-            const dedupKey = `st|${tripId}|${Math.round(finalSecs / 60)}`;
-            const rtDedupKey = `rt|${tripId}|${Math.round(finalSecs / 60)}`;
-            if (seenKeys.has(dedupKey) || seenKeys.has(rtDedupKey)) continue;
-            seenKeys.add(dedupKey);
-
-            const dest = rtMarker?.destination
-                || (tripData => tripData?.lastStopId
-                    ? (stopNameMap[tripData.lastStopId] || tripData.lastStopId)
-                    : null)(tripUpdates[tripId])
-                || 'Destination inconnue';
-
-            const key = `${routeId}|||${dest}`;
-            if (!byLine[key]) byLine[key] = { routeId, dest, times: [] };
-            byLine[key].times.push({
-                time: finalSecs,
-                realtime: isRealtime,
-                vehicleLabel: rtVehicleLabel,
-                marker: rtMarker,
-                tripId
-            });
-        }
-    }
-
-    Object.values(byLine).forEach(group => {
-        group.times.sort((a, b) => a.time - b.time);
-        group.times = group.times.filter((t, i, arr) =>
-            i === 0 || (t.time - arr[i - 1].time) > 90
-        );
-    });
-
+async function _computeStopPassages(stopIds, routeId) {
+    const byLine = Object.create(null);
+    for (const departure of await _collectStopDepartures(stopIds, routeId)) addStopPassage(byLine, departure);
     return byLine;
 }
 
-function _parseStopTime(stopTime) {
-    const now = Date.now() / 1000;
-    if (typeof stopTime === 'string' && stopTime.includes(':')) {
-        const parts = stopTime.split(':').map(Number);
-        const d = new Date();
-        let secs = new Date(
-            d.getFullYear(), d.getMonth(), d.getDate(),
-            parts[0], parts[1], parts[2] || 0
-        ).getTime() / 1000;
-        if (secs < now - 3600) secs += 86400;
-        return secs;
+function addStopPassage(groups, departure) {
+    const dest = departure.destination || 'Destination inconnue';
+    const key = JSON.stringify([departure.routeId, departure.destinationId, departure.directionId, dest]);
+    if (!groups[key]) groups[key] = { key, routeId: departure.routeId, dest, times: [] };
+    groups[key].times.push(departure);
+}
+
+function departureGroupKey(context, ids, group) {
+    return JSON.stringify([context, [...ids].sort(), group.key]);
+}
+
+const expandedDepartureGroups = new Set();
+const departureGroupRenderers = new WeakMap();
+let nextDepartureGroupId = 0;
+const departureRssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 4a16 16 0 0 1 16 16"/><path d="M4 11a9 9 0 0 1 9 9"/><circle cx="4" cy="20" r="1"/>
+</svg>`;
+
+function createDeparturePill(departure, absolute, now, { color, textColor, compact }) {
+    const clickable = departure.marker && !compact;
+    const pill = document.createElement(clickable ? 'button' : 'span');
+    pill.className = 'bs-fav-time-pill bs-departure-pill';
+    pill.classList.toggle('is-theoretical', !departure.realtime);
+    if (departure.realtime) pill.innerHTML = departureRssIcon;
+    if (compact || (departure.realtime && departure.time === now)) {
+        pill.style.backgroundColor = color;
+        pill.style.color = textColor;
     }
-    if (typeof stopTime === 'number' && stopTime > 86400) return stopTime;
-    return null;
+    const label = document.createElement('span');
+    const time = absolute ? Transit.formatTime(departure.time, departure.timezone) : '';
+    setDepartureLabel(label, departure.time, time, now);
+    pill.appendChild(label);
+
+    if (!absolute && departure.vehicleLabel && !compact) {
+        const number = String(departure.vehicleLabel).replace(/[A-Z]+:/g, '').padStart(3, '0');
+        pill.append(' · ' + number);
+    }
+    if (departure.fromNightLine) pill.append('🌙');
+    if (clickable) {
+        pill.type = 'button';
+        pill.addEventListener('click', event => {
+            event.stopPropagation();
+            safeVibrate?.([30, 20, 30], true);
+            soundsUX('MBF_Menu_VehicleSelect');
+            openDepartureVehicle(departure);
+        });
+    }
+    return pill;
 }
 
-function _guessRouteFromTrip(tripId) {
-    const parts = tripId.split(/[_\-:]/);
-    return parts[0] || 'Inconnu';
+function renderDepartureGroup(host, group, key, options) {
+    const departures = group.times;
+    const container = document.createElement('div');
+    container.className = 'bs-departure-group';
+    const row = document.createElement('div');
+    row.className = 'bs-departure-row';
+    const primary = document.createElement('div');
+    primary.className = 'bs-fav-times';
+    const extra = document.createElement('div');
+    extra.className = 'bs-fav-times bs-departure-extra';
+    extra.id = 'bs-departures-extra-' + ++nextDepartureGroupId;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'bs-departure-toggle';
+    toggle.dataset.departureGroup = key;
+    toggle.setAttribute('aria-controls', extra.id);
+    let upcoming = [];
+
+    function updateExtra(now) {
+        const hasExtra = upcoming.length > 5;
+        const expanded = hasExtra && expandedDepartureGroups.has(key);
+        toggle.hidden = !hasExtra;
+        toggle.textContent = expanded ? '−' : '+';
+        const description = t(expanded ? 'hide_more_departures' : 'show_more_departures');
+        toggle.setAttribute('aria-label', `${description} — ${lineName[group.routeId] || group.routeId} · ${group.dest}`);
+        toggle.setAttribute('aria-expanded', String(expanded));
+        extra.hidden = !expanded;
+        extra.replaceChildren();
+        if (expanded) {
+            for (const departure of upcoming.slice(5)) extra.appendChild(createDeparturePill(departure, true, now, options));
+        }
+    }
+
+    function render(now) {
+        upcoming = departures.filter(departure => departure.time >= now);
+        const absolute = !upcoming[0]?.realtime;
+        primary.replaceChildren(...upcoming.slice(0, 5).map(departure => createDeparturePill(departure, absolute, now, options)));
+        if (!upcoming.length) {
+            const empty = document.createElement('span');
+            empty.className = 'bs-fav-no-data';
+            empty.textContent = t('nodepartures');
+            primary.appendChild(empty);
+        }
+        updateExtra(now);
+    }
+
+    toggle.addEventListener('click', event => {
+        event.stopPropagation();
+        if (expandedDepartureGroups.has(key)) expandedDepartureGroups.delete(key);
+        else expandedDepartureGroups.add(key);
+        // Reconcile against the clock in case the first departure has just expired.
+        const now = Date.now() / 1000;
+        if (upcoming[0]?.time < now) render(now);
+        else updateExtra(now);
+    });
+    row.append(primary, toggle);
+    container.append(row, extra);
+    departureGroupRenderers.set(container, render);
+    render(Date.now() / 1000);
+    host.appendChild(container);
 }
 
-function _getLineFavoritesForStop() {
-    const key = `favoriteSchedules_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
-}
-
-function _isLineFavoriteForStop(routeId, stopIdArr) {
-    return _getLineFavoritesForStop().some(f =>
-        f.routeId === routeId &&
-        f.stopId && stopIdArr.some(id =>
-            id.replace('0:','').trim() === (f.stopId || '').replace('0:','').trim()
-        )
-    );
+function _isLineFavoriteForStop(routeId, stopIds) {
+    return getFavoriteSchedules().some(favorite => favorite.routeId === routeId && !favorite.destinationId &&
+        (favorite.stopIds || [favorite.stopId]).some(id => stopIds.includes(id)));
 }
 
 function _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColor) {
-    const favs = _getLineFavoritesForStop();
-    const cleanStops = stopIdArr.map(id => id.replace('0:','').trim());
-    
-    const idx = favs.findIndex(f =>
-        f.routeId === routeId &&
-        f.stopId && cleanStops.includes((f.stopId || '').replace('0:','').trim())
-    );
-
-    const marker = [...(markerPool?.active?.values() || [])]
-        .find(m => m.line === routeId);
-
-    const stopId = stopIdArr[0] || '';
-    const dest   = marker?.destination || '';
+    const favs = getFavoriteSchedules();
+    const idx = favs.findIndex(favorite => favorite.routeId === routeId && !favorite.destinationId &&
+        (favorite.stopIds || [favorite.stopId]).some(id => stopIdArr.includes(id)));
 
     if (idx !== -1) {
         favs.splice(idx, 1);
@@ -14647,11 +13253,11 @@ function _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColo
         btn.style.background = 'rgba(255,255,255,0.18)';
         if (typeof soundsUX === 'function') soundsUX('MBF_SettingOff');
     } else {
-        const bestStop = _findBestStopForRoute(routeId, stopIdArr);
         favs.push({
             routeId,
             routeName:       lineName[routeId] || routeId,
-            stopId:          bestStop || stopId,
+            stopId:          stopIdArr[0],
+            stopIds:         [...stopIdArr],
             stopName,
             destinationId:   '',
             destinationName: '',
@@ -14666,55 +13272,26 @@ function _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColo
 
     }
 
-    const key = `favoriteSchedules_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    localStorage.setItem(key, JSON.stringify(favs));
+    void writeNetworkPreference('favoriteSchedules', JSON.stringify(favs));
     safeVibrate?.([30], true);
     _refreshBottomSheetFavorites(true);
 }
 
-function _findBestStopForRoute(routeId, stopIdArr) {
-    for (const [tripId, tripData] of Object.entries(tripUpdates)) {
-        const marker = [...(markerPool?.active?.values() || [])]
-            .find(m => m.vehicleData?.trip?.tripId === tripId && m.line === routeId);
-        if (!marker) continue;
-        const nextStops = tripData.nextStops || [];
-        const match = nextStops.find(s =>
-            stopIdArr.some(id => s.stopId.replace('0:','').trim() === id.replace('0:','').trim())
-        );
-        if (match) return match.stopId;
-    }
-    return stopIdArr[0];
-}
 
-function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh = false) {
-    const now = Date.now() / 1000;
-    const allEntries = Object.values(byLine).filter(g => g.times.length > 0);
 
-    if (!allEntries.length) {
-        container.innerHTML = `
-            <div style="display:flex;flex-direction:column;align-items:center;
-                        gap:10px;padding:30px 0;text-align:center;opacity:0.6;">
-                <div style="font-size:36px;">🚌</div>
-                <div style="font-size:14px;">${t('nodepartures')}</div>
-            </div>`;
-        return;
-    }
-
-    const byRoute = {};
-    allEntries.forEach(entry => {
+function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh = false, context = 'stop') {
+    const byRoute = Object.create(null);
+    for (const entry of Object.values(byLine)) {
         const rid = entry.routeId;
         if (!byRoute[rid]) byRoute[rid] = [];
         byRoute[rid].push(entry);
-    });
+    }
 
     const sortedRoutes = Object.entries(byRoute)
         .filter(([routeId]) => routeId !== 'Inconnu')
         .sort(([, a], [, b]) => {
         const aNext = Math.min(...a.map(e => e.times[0]?.time ?? Infinity));
         const bNext = Math.min(...b.map(e => e.times[0]?.time ?? Infinity));
-        const aRT = a.some(e => e.times.some(t => t.realtime));
-        const bRT = b.some(e => e.times.some(t => t.realtime));
-        if (aRT !== bRT) return aRT ? -1 : 1;
         return aNext - bNext;
     });
 
@@ -14728,20 +13305,14 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
         return;
     }
 
-    const rssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 4a16 16 0 0 1 16 16"/>
-        <path d="M4 11a9 9 0 0 1 9 9"/>
-        <circle cx="5" cy="19" r="1"/>
-    </svg>`;
-
-    container.innerHTML = '';
+    const scrollContainer = document.getElementById('bs-content');
+    const scrollTop = scrollContainer?.scrollTop;
+    const focusedGroup = container.contains(document.activeElement) && document.activeElement.dataset?.departureGroup;
+    container.replaceChildren();
 
     sortedRoutes.forEach(([routeId, destinations], routeIdx) => {
         const color    = lineColors[routeId] || '#444';
         const textColor = getTextColor(color);
-        const lineLbl  = lineName[routeId] || routeId;
-
         destinations.sort((a, b) => (a.times[0]?.time ?? Infinity) - (b.times[0]?.time ?? Infinity));
 
         const card = document.createElement('div');
@@ -14781,13 +13352,11 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
                             18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                 </svg>
                 <span style="font-size:16px; font-weight:700; color:${textColor};">
-                    ${t('line')} ${lname}
+                    ${t('line')} ${escapeTransitHtml(lname)}
                 </span>
             </div>
             <button class="bs-stop-line-fav-btn"
-                data-route-id="${routeId}"
-                data-stop-ids="${JSON.stringify(stopIdArr).replace(/"/g, '&quot;')}"
-                data-stop-name="${stopName.replace(/"/g, '&quot;')}"
+                data-route-id="${escapeTransitHtml(routeId)}"
                 style="
                     background: ${isFavLine ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.18)'};
                     border: none;
@@ -14805,17 +13374,11 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
             </button>`;
         card.appendChild(header);
 
-        setTimeout(() => {
-            const btn = header.querySelector('.bs-stop-line-fav-btn');
-            if (btn) {
-                btn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColor);
-                });
-            }
-        }, 0);
-
-        card.appendChild(header);
+        const favoriteButton = header.querySelector('.bs-stop-line-fav-btn');
+        favoriteButton.addEventListener('click', event => {
+            event.stopPropagation();
+            _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, favoriteButton, textColor);
+        });
 
         destinations.forEach((entry, destIdx) => {
             const destSection = document.createElement('div');
@@ -14841,97 +13404,55 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
                 </svg>
                 <span style="font-size:13px; color:rgba(255,255,255,0.75);
                              overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                    ${entry.dest}
+                    ${escapeTransitHtml(entry.dest)}
                 </span>`;
             destSection.appendChild(destHeader);
 
-            const timesRow = document.createElement('div');
-            timesRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; align-items:center;';
-
-            entry.times.forEach(t2 => {
-                const diffMin = Math.round((t2.time - now) / 60);
-                const label   = diffMin <= 1 ? t('imminent') : `${diffMin} ${t('min')}`;
-                const isNow   = diffMin <= 0;
-                const numLabel = t2.vehicleLabel
-                    ? String(t2.vehicleLabel).replace(/[A-Z]+:/g, '').padStart(3, '0')
-                    : null;
-
-                const pill = document.createElement('span');
-                pill.style.cssText = `
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    font-size: 12px;
-                    font-weight: ${t2.realtime ? '600' : '400'};
-                    font-style: ${t2.realtime ? 'normal' : 'italic'};
-                    padding: 4px 10px;
-                    border-radius: 20px;
-                    white-space: nowrap;
-                    border: 1px solid rgba(255,255,255,0.18);
-                    cursor: ${t2.marker ? 'pointer' : 'default'};
-                    transition: transform 0.15s ease, background 0.15s ease;
-                `;
-
-                if (isNow && t2.realtime) {
-                    pill.style.background  = color;
-                    pill.style.color       = textColor;
-                    pill.style.fontWeight  = '700';
-                    pill.style.borderColor = 'transparent';
-                } else if (t2.realtime) {
-                    pill.style.background = 'rgba(255,255,255,0.14)';
-                    pill.style.color      = 'rgba(255,255,255,0.9)';
-                } else {
-                    pill.style.background  = 'rgba(255,255,255,0.05)';
-                    pill.style.color       = 'rgba(255,255,255,0.35)';
-                    pill.style.borderColor = 'rgba(255,255,255,0.06)';
-                }
-
-                if (t2.realtime) pill.innerHTML = rssIcon;
-                const labelEl = document.createElement('span');
-                labelEl.textContent = numLabel ? `${label} · ${numLabel}` : label;
-                pill.appendChild(labelEl);
-
-                if (t2.marker) {
-                    pill.addEventListener('click', e => {
-                        e.stopPropagation();
-                        safeVibrate?.([30, 20, 30], true);
-                        soundsUX('MBF_Menu_VehicleSelect');
-                        map.setView(t2.marker.getLatLng(), 15);
-                        t2.marker.openPopup();
-                        BottomSheet.collapse();
-                    });
-                    pill.addEventListener('pointerenter', () => pill.style.transform = 'scale(1.05)');
-                    pill.addEventListener('pointerleave', () => pill.style.transform = 'scale(1)');
-                }
-
-                timesRow.appendChild(pill);
-            });
-
-            destSection.appendChild(timesRow);
+            renderDepartureGroup(destSection, entry, departureGroupKey(context, stopIdArr, entry), { color, textColor });
             card.appendChild(destSection);
         });
 
         container.appendChild(card);
     });
+    if (focusedGroup) {
+        const replacement = [...container.querySelectorAll('.bs-departure-toggle')].find(button =>
+            button.dataset.departureGroup === focusedGroup && !button.hidden);
+        replacement?.focus({ preventScroll: true });
+    }
+    if (scrollContainer) scrollContainer.scrollTop = scrollTop;
 }
 
-async function _refreshBottomSheetStopView() {
+let stopRefresh;
+async function _refreshBottomSheetStopView(initial = false) {
     const stopView = document.getElementById('bs-stop-view');
     if (!stopView || stopView.style.display === 'none') return;
-    
+    const selection = stopViewSelection;
+    if (stopRefresh?.selection === selection) {
+        stopRefresh.pending = true;
+        return;
+    }
+    const refresh = stopRefresh = { selection, pending: false };
     try {
         const stopIds = JSON.parse(stopView.dataset.stopIds || '[]');
         const stopName = stopView.dataset.stopName || '';
         if (!stopIds.length) return;
-        
         const passages = await _computeStopPassages(stopIds);
-        _renderStopPassages(stopView, stopIds, stopName, passages, true);
-    } catch (e) {
-        console.warn('Erreur rafraîchissement vue arrêt:', e);
+        if (selection !== stopViewSelection || !stopView.isConnected || stopView.style.display === 'none') return;
+        if (initial) _withBsHeightAnimation(() => _renderStopPassages(stopView, stopIds, stopName, passages));
+        else _renderStopPassages(stopView, stopIds, stopName, passages, true);
+    } catch (error) {
+        if (selection !== stopViewSelection || error.name === 'AbortError') return;
+        console.warn('Horaires à l’arrêt indisponibles', error);
+        if (initial) stopView.innerHTML = '<div class="bs-fav-no-data">Horaires indisponibles</div>';
+    } finally {
+        if (stopRefresh === refresh) stopRefresh = null;
+        if (refresh.pending && selection === stopViewSelection) void _refreshBottomSheetStopView();
     }
 }
 
-function _restoreBottomSheetTitle() {
+function _restoreBottomSheetTitle({ refresh = true } = {}) {
+    ++stopViewSelection;
+    expandedDepartureGroups.clear();
     _withBsHeightAnimation(() => {
         document.getElementById('bottom-sheet').dataset.stopView = 'false';
 
@@ -14955,810 +13476,59 @@ function _restoreBottomSheetTitle() {
         _refreshBottomSheetGreeting();
     });
 
-    setTimeout(() => {
+    if (refresh) {
         _refreshBottomSheetFavorites(true);
         if (!BottomSheet.expanded) BottomSheet.expand();
-        if (locationMarker) {
-            _updateNearestStopWidget(locationMarker.getLatLng());
-        }
-    }, 400);
+        if (locationMarker) void _updateNearestStopWidget(locationMarker.getLatLng());
+    }
 }
 
-function _renderRoutePassageCard(routeId, destinations, stopIdArr, stopName, isRefresh = false, routeIdx = 0) {
-    const color     = lineColors[routeId] || '#444';
-    const textColor = getTextColor(color);
-    const lineLbl   = lineName[routeId] || routeId;
-    const now       = Date.now() / 1000;
-
-    const rssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 4a16 16 0 0 1 16 16"/>
-        <path d="M4 11a9 9 0 0 1 9 9"/>
-        <circle cx="5" cy="19" r="1"/>
-    </svg>`;
-
-    destinations.sort((a, b) => (a.times[0]?.time ?? Infinity) - (b.times[0]?.time ?? Infinity));
-
-    const card = document.createElement('div');
-    const animationStyle = isRefresh ? '' : `animation: bsFadeUp 0.45s cubic-bezier(0.25,1.5,0.5,1) ${routeIdx * 55}ms both;`;
-    card.style.cssText = `
-        border-radius: 18px;
-        overflow: hidden;
-        background: rgba(255,255,255,0.07);
-        border: 1px solid rgba(255,255,255,0.12);
-        margin-bottom: 10px;
-        ${animationStyle}
-    `;
-
-    const isFavLine = _isLineFavoriteForStop(routeId, stopIdArr);
-
-    const header = document.createElement('div');
-    header.style.cssText = `
-        position: relative;
-        padding: 11px 14px 10px;
-        overflow: hidden;
-        background: ${color};
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    `;
-    header.innerHTML = `
-        <div class="bs-fav-beam bs-fav-beam1"></div>
-        <div class="bs-fav-beam bs-fav-beam2"></div>
-        <div style="display:flex; align-items:center; gap:8px; position:relative; z-index:1;">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                stroke="${textColor}" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20
-                         V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239
-                         20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315
-                         17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
-                         18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
-            </svg>
-            <span style="font-size:16px; font-weight:700; color:${textColor};">
-                ${t('line')} ${lineLbl}
-            </span>
-        </div>
-        <button class="bs-stop-line-fav-btn"
-            data-route-id="${routeId}"
-            style="
-                border: none;
-                border-radius: 10px;
-                width: 32px; height: 32px;
-                display: flex; align-items: center; justify-content: center;
-                cursor: pointer;
-                color: ${textColor};
-                font-size: 18px;
-                flex-shrink: 0;
-                position: relative; z-index: 1;
-                transition: transform 0.2s ease, background 0.2s ease;
-            ">
-            ${isFavLine ? '🌟' : '☆'}
-        </button>`;
-    card.appendChild(header);
-
-    setTimeout(() => {
-        const btn = header.querySelector('.bs-stop-line-fav-btn');
-        if (btn && stopIdArr) {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColor);
-            });
-        }
-    }, 0);
-
-    destinations.forEach((entry, destIdx) => {
-        const destSection = document.createElement('div');
-        destSection.style.cssText = `
-            padding: 10px 14px 12px;
-            ${destIdx < destinations.length - 1
-                ? 'border-bottom: 1px solid rgba(255,255,255,0.08);'
-                : ''}
-        `;
-
-        const destHeader = document.createElement('div');
-        destHeader.style.cssText = `
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            margin-bottom: 8px;
-        `;
-        destHeader.innerHTML = `
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
-                stroke="rgba(255,255,255,0.6)" stroke-width="2.5"
-                stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="9 18 15 12 9 6"/>
-            </svg>
-            <span style="font-size:13px; color:rgba(255,255,255,0.75);
-                         overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                ${entry.dest}
-            </span>`;
-        destSection.appendChild(destHeader);
-
-        const timesRow = document.createElement('div');
-        timesRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; align-items:center;';
-
-        entry.times.forEach(t2 => {
-            const diffMin = Math.round((t2.time - now) / 60);
-            const label   = diffMin <= 1 ? t('imminent') : `${diffMin} ${t('min')}`;
-            const isNow   = diffMin <= 0;
-            const numLabel = t2.vehicleLabel
-                ? String(t2.vehicleLabel).replace(/[A-Z]+:/g, '').padStart(3, '0')
-                : null;
-
-            const pill = document.createElement('span');
-            pill.style.cssText = `
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                font-size: 12px;
-                font-weight: ${t2.realtime ? '600' : '400'};
-                font-style: ${t2.realtime ? 'normal' : 'italic'};
-                padding: 4px 10px;
-                border-radius: 20px;
-                white-space: nowrap;
-                border: 1px solid rgba(255,255,255,0.18);
-                cursor: ${t2.marker ? 'pointer' : 'default'};
-                transition: transform 0.15s ease, background 0.15s ease;
-            `;
-
-            if (isNow && t2.realtime) {
-                pill.style.background  = color;
-                pill.style.color       = textColor;
-                pill.style.fontWeight  = '700';
-                pill.style.borderColor = 'transparent';
-            } else if (t2.realtime) {
-                pill.style.background = 'rgba(255,255,255,0.14)';
-                pill.style.color      = 'rgba(255,255,255,0.9)';
-            } else {
-                pill.style.background  = 'rgba(255,255,255,0.05)';
-                pill.style.color       = 'rgba(255,255,255,0.35)';
-                pill.style.borderColor = 'rgba(255,255,255,0.06)';
-            }
-
-            if (t2.realtime) pill.innerHTML = rssIcon;
-            const span = document.createElement('span');
-            const destText = t2.dest && t2.dest !== 'Destination inconnue' ? ` > ${t2.dest}` : '';
-            span.textContent = numLabel ? `${label} · ${numLabel}` : label;
-            pill.appendChild(span);
-
-            if (t2.marker) {
-                pill.addEventListener('click', e => {
-                    e.stopPropagation();
-                    safeVibrate?.([30, 20, 30], true);
-                    soundsUX('MBF_Menu_VehicleSelect');
-                    map.setView(t2.marker.getLatLng(), 15);
-                    t2.marker.openPopup();
-                    BottomSheet.collapse();
-                });
-                pill.addEventListener('pointerenter', () => pill.style.transform = 'scale(1.05)');
-                pill.addEventListener('pointerleave', () => pill.style.transform = 'scale(1)');
-            }
-
-            timesRow.appendChild(pill);
-        });
-
-        destSection.appendChild(timesRow);
-        card.appendChild(destSection);
-    });
-
-    return card;
-}
-
-function _displayFavTimes(idx, arrivals, lineColor, textColor, favorite) {
-    const container = document.getElementById(`bs-fav-times-${idx}`);
-    if (!container) return;
-
-    if (!arrivals || arrivals.length === 0) {
-        container.innerHTML = `<span class="bs-fav-no-data">${t("nodepartures")}</span>`;
+function _displayFavTimes(container, departures, favorite) {
+    const groups = Object.create(null);
+    for (const departure of departures) addStopPassage(groups, departure);
+    container.replaceChildren();
+    container.classList.add('bs-departure-groups');
+    const entries = Object.values(groups);
+    if (!entries.length) {
+        container.innerHTML = `<span class="bs-fav-no-data">${t('nodepartures')}</span>`;
         return;
     }
-
-    const now = Date.now() / 1000;
-    container.innerHTML = '';
-
-    const rssIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 4a16 16 0 0 1 16 16"/>
-        <path d="M4 11a9 9 0 0 1 9 9"/>
-        <circle cx="5" cy="19" r="1"/>
-    </svg>`;
-
-    if (favorite && favorite.addedFromStop) {
-        const byDest = new Map();
-        arrivals.forEach(arrival => {
-            const dest = (arrival.destination && arrival.destination !== 'Destination inconnue')
-                ? arrival.destination : '—';
-            if (!byDest.has(dest)) byDest.set(dest, []);
-            byDest.get(dest).push(arrival);
+    const context = JSON.stringify(['favorite-destination', favorite.routeId, favorite.destinationId, favorite.directionId]);
+    for (const group of entries) {
+        const color = lineColors[group.routeId] || '#444';
+        if (entries.length > 1) {
+            const label = document.createElement('div');
+            label.className = 'bs-fav-stop-name';
+            label.textContent = `${lineName[group.routeId] || group.routeId} · ${group.dest}`;
+            container.appendChild(label);
+        }
+        renderDepartureGroup(container, group, departureGroupKey(context, [favorite.stopId], group), {
+            color, textColor: getTextColor(color)
         });
-
-        byDest.forEach((destArrivals, dest) => {
-            const destLabel = document.createElement('div');
-            destLabel.style.cssText = `
-                font-size: 11px;
-                color: rgba(255,255,255,0.55);
-                margin-bottom: 4px;
-                margin-top: 6px;
-                display: flex;
-                align-items: center;
-                gap: 4px;
-            `;
-            destLabel.innerHTML = `
-                <svg width="9" height="9" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.5"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="9 18 15 12 9 6"/>
-                </svg>
-                ${dest}
-            `;
-            container.appendChild(destLabel);
-
-            const pillsRow = document.createElement('div');
-            pillsRow.style.cssText = 'display:flex; flex-wrap:wrap; gap:5px; margin-bottom:2px;';
-
-            destArrivals.slice(0, 4).forEach(arrival => {
-                const diffMin  = Math.round((arrival.time - now) / 60);
-                const label    = diffMin <= 1 ? t("imminent") : `${diffMin} ${t("min")}`;
-                const isNow    = diffMin <= 0;
-                const isRT     = arrival.realtime === true;
-                const numLabel = arrival.vehicleLabel
-                    ? String(arrival.vehicleLabel).padStart(3, '0').replace(/[A-Z]+:/g, '')
-                    : null;
-
-                const pill = document.createElement('span');
-                pill.style.cssText = `
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    font-size: 12px;
-                    font-weight: ${isRT ? '600' : '400'};
-                    font-style: ${isRT ? 'normal' : 'italic'};
-                    padding: 3px 9px;
-                    border-radius: 20px;
-                    white-space: nowrap;
-                    border: 1px solid rgba(255,255,255,0.18);
-                    cursor: ${isRT && arrival.marker ? 'pointer' : 'default'};
-                    transition: background 0.15s ease, transform 0.15s ease;
-                `;
-
-                if (isNow && isRT) {
-                    pill.style.background = lineColor;
-                    pill.style.color      = textColor;
-                    pill.style.fontWeight = '700';
-                } else if (isRT) {
-                    pill.style.background = 'rgba(255,255,255,0.14)';
-                    pill.style.color      = 'rgba(255,255,255,0.9)';
-                } else {
-                    pill.style.background  = 'rgba(255,255,255,0.05)';
-                    pill.style.color       = 'rgba(255,255,255,0.38)';
-                    pill.style.borderColor = 'rgba(255,255,255,0.07)';
-                    pill.style.fontStyle   = 'italic';
-                }
-
-                if (isRT) pill.innerHTML = rssIcon;
-
-                const labelEl = document.createElement('span');
-                labelEl.textContent = numLabel ? `${label} · ${numLabel}` : label;
-                pill.appendChild(labelEl);
-
-                if (arrival.fromNightLine) {
-                    const moon = document.createElement('span');
-                    moon.textContent = '🌙';
-                    moon.style.fontSize = '10px';
-                    pill.appendChild(moon);
-                }
-
-                if (isRT && arrival.marker) {
-                    const marker = arrival.marker;
-                    pill.addEventListener('click', e => {
-                        e.stopPropagation();
-                        safeVibrate?.([30, 20, 30], true);
-                        soundsUX('MBF_Menu_VehicleSelect');
-                        map.setView(marker.getLatLng(), 15);
-                        marker.openPopup();
-                        BottomSheet.collapse();
-                    });
-                    pill.addEventListener('pointerenter', () => {
-                        pill.style.transform = 'scale(1.05)';
-                        pill.style.background = isNow ? lineColor : 'rgba(255,255,255,0.22)';
-                    });
-                    pill.addEventListener('pointerleave', () => {
-                        pill.style.transform = 'scale(1)';
-                        pill.style.background = isNow ? lineColor : 'rgba(255,255,255,0.14)';
-                    });
-                }
-
-                pillsRow.appendChild(pill);
-            });
-
-            container.appendChild(pillsRow);
-        });
-
-        return;
     }
-
-    arrivals.slice(0, 5).forEach(arrival => {
-        const diffMin  = Math.round((arrival.time - now) / 60);
-        const label    = diffMin <= 1 ? t("imminent") : `${diffMin} ${t("min")}`;
-        const isNow    = diffMin <= 0;
-        const isRT     = arrival.realtime === true;
-        const numLabel = arrival.vehicleLabel
-            ? String(arrival.vehicleLabel).padStart(3, '0').replace(/[A-Z]+:/g, '')
-            : null;
-
-        const pill = document.createElement('span');
-        pill.style.cssText = `
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            font-size: 12px;
-            font-weight: ${isRT ? '600' : '400'};
-            font-style: ${isRT ? 'normal' : 'italic'};
-            padding: 3px 9px;
-            border-radius: 20px;
-            white-space: nowrap;
-            border: 1px solid rgba(255,255,255,0.18);
-            cursor: ${isRT && arrival.marker ? 'pointer' : 'default'};
-            transition: background 0.15s ease, transform 0.15s ease;
-        `;
-
-        if (isNow && isRT) {
-            pill.style.background = lineColor;
-            pill.style.color      = textColor;
-            pill.style.fontWeight = '700';
-        } else if (isRT) {
-            pill.style.background = 'rgba(255,255,255,0.14)';
-            pill.style.color      = 'rgba(255,255,255,0.9)';
-        } else {
-            pill.style.background  = 'rgba(255,255,255,0.05)';
-            pill.style.color       = 'rgba(255,255,255,0.38)';
-            pill.style.borderColor = 'rgba(255,255,255,0.07)';
-            pill.style.fontStyle   = 'italic';
-        }
-
-        if (isRT) pill.innerHTML = rssIcon;
-
-        const labelEl = document.createElement('span');
-        labelEl.textContent = numLabel ? `${label} · ${numLabel}` : label;
-        pill.appendChild(labelEl);
-
-        if (arrival.fromNightLine) {
-            const moon = document.createElement('span');
-            moon.textContent = '🌙';
-            moon.style.fontSize = '10px';
-            pill.appendChild(moon);
-        }
-
-        if (isRT && arrival.marker) {
-            const marker = arrival.marker;
-            pill.addEventListener('click', e => {
-                e.stopPropagation();
-                safeVibrate?.([30, 20, 30], true);
-                soundsUX('MBF_Menu_VehicleSelect');
-                map.setView(marker.getLatLng(), 15);
-                marker.openPopup();
-                BottomSheet.collapse();
-            });
-            pill.addEventListener('pointerenter', () => {
-                pill.style.transform = 'scale(1.05)';
-                pill.style.background = isNow ? lineColor : 'rgba(255,255,255,0.22)';
-            });
-            pill.addEventListener('pointerleave', () => {
-                pill.style.transform = 'scale(1)';
-                pill.style.background = isNow ? lineColor : 'rgba(255,255,255,0.14)';
-            });
-        }
-
-        container.appendChild(pill);
-    });
 }
 
 function openFavoriteSchedule(favorite) {
-    if (!favorite || !favorite.routeId || !favorite.stopId) return;
-    const route       = encodeURIComponent(favorite.routeId);
-    const stop        = encodeURIComponent(favorite.stopId);
-    const destination = favorite.destinationId
-        ? encodeURIComponent(favorite.destinationId) : '';
-    const url = destination
-        ? `schedule.html?lang=${window.i18n?.currentLang || 'fr'}&route=${route}&stop=${stop}&destination=${destination}`
-        : `schedule.html?lang=${window.i18n?.currentLang || 'fr'}&route=${route}&stop=${stop}`;
-    showUpdatePopup(url);
-}
-
-async function _getActiveServiceIdsToday() {
-    try {
-        const today = new Date();
-        const gtfsDate = today.toISOString().split('T')[0].replace(/-/g, '');
-        const dayOfWeek = today.getDay();
-        const days = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
-        const dayName = days[dayOfWeek];
-
-        if (!window._gtfsCalendarCache) {
-            const r = await fetch(netPath('proxy-cors/proxy_gtfs.php?action=core'));
-            if (!r.ok) return { activeIds: [], tripServiceMap: {} };
-            const d = await r.json();
-            
-            const tripServiceMap = {};
-            if (d.trips) {
-                Object.entries(d.trips).forEach(([routeId, trips]) => {
-                    (trips || []).forEach(trip => {
-                        if (trip.trip_id && trip.service_id) {
-                            tripServiceMap[trip.trip_id] = trip.service_id;
-                        }
-                    });
-                });
-            }
-
-            window._gtfsCalendarCache = {
-                calendar: d.calendar || {},
-                calendarDates: d.calendarDates || {},
-                tripServiceMap,
-                tripRouteMap: d.tripRouteMap || {} 
-            };
-
-            if (!Object.keys(window._gtfsCalendarCache.tripRouteMap).length) {
-                fetch(netPath('proxy-cors/proxy_gtfs.php?action=trip_index'))
-                    .then(r => r.json())
-                    .then(map => { window._gtfsCalendarCache.tripRouteMap = map; })
-                    .catch(e => console.warn('trip_index non disponible:', e));
-            }
-        }
-
-        const { calendar, calendarDates, tripServiceMap } = window._gtfsCalendarCache;
-        let ids = [];
-
-        for (const [id, cal] of Object.entries(calendar)) {
-            if (
-                gtfsDate >= cal.start_date &&
-                gtfsDate <= cal.end_date &&
-                String(cal[dayName]).trim() === '1'
-            ) {
-                ids.push(id);
-            }
-        }
-
-        const ex = calendarDates?.[gtfsDate];
-        if (ex) {
-            (ex.added || []).forEach(id => { if (!ids.includes(id)) ids.push(id); });
-            ids = ids.filter(id => !(ex.removed || []).includes(id));
-        }
-
-        return { activeIds: ids, tripServiceMap };
-    } catch (e) {
-        console.warn('_getActiveServiceIdsToday error:', e);
-        return { activeIds: [], tripServiceMap: {} };
-    }
-}
-
-function _getTripServiceId(tripId, routeId) {
-    for (const marker of markerPool.active.values()) {
-        if (marker.vehicleData?.trip?.tripId === tripId) {
-            return marker.vehicleData?.trip?.scheduleRelationship !== undefined
-                ? null 
-                : null;
-        }
-    }
-
-    if (tripUpdates[tripId]?.serviceId) {
-        return tripUpdates[tripId].serviceId;
-    }
-
-    return null; 
+    if (!favorite?.routeId || !favorite.stopId) return;
+    const query = new URLSearchParams({ route: favorite.routeId, stop: favorite.stopId });
+    if (favorite.destinationId) query.set('destination', favorite.destinationId);
+    if (favorite.directionId != null) query.set('direction', favorite.directionId);
+    showUpdatePopup('schedule.html?' + query);
 }
 
 async function fetchRealtimeDataForFavorite(favorite) {
-    const routeId   = favorite.routeId  || '';
-    const stopId    = favorite.stopId   || '';
-    const destId    = favorite.destinationId || '';
-    const now       = Date.now() / 1000;
-    const results   = [];
-    const seenKeys  = new Set();
-
-    let stopIdArr = [stopId];
-    if (favorite.addedFromStop && window._stopClusters) {
-        const cleanTarget = stopId.replace('0:', '').trim();
-        const cluster = window._stopClusters.find(c =>
-            c.stopIds.some(id => id.replace('0:', '').trim() === cleanTarget)
-        );
-        if (cluster) stopIdArr = cluster.stopIds;
-    }
-
-    const cleanStops = stopIdArr.map(id => id.replace('0:', '').trim());
-
-    function matchStop(sid) {
-        return cleanStops.includes(sid.replace('0:', '').trim());
-    }
-
-    const cleanStop = cleanStops[0]; // pour la compat avec le code static stop times
-
-    Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-        const nextStops = tripData.nextStops || [];
-        const stopMatch = nextStops.find(s => matchStop(s.stopId));
-        if (!stopMatch) return;
-
-        const marker = [...markerPool.active.values()]
-            .find(m => m.vehicleData?.trip?.tripId === tripId);
-
-        if (routeId && marker && marker.line !== routeId) return;
-        if (destId && marker?.destination && !favorite.addedFromStop) {
-            const dest    = marker.destination.toLowerCase();
-            const favDest = (favorite.destinationName || destId).toLowerCase();
-            if (!dest.includes(favDest) && !favDest.includes(dest)) return;
-        }
-
-        const stopTime = stopMatch.departureTime || stopMatch.arrivalTime;
-        if (!stopTime) return;
-        const arrivalSecs = _parseStopTime(stopTime);
-        if (arrivalSecs === null || arrivalSecs < now - 30) return;
-
-        const dedupKey = `rt|${tripId}|${Math.round(arrivalSecs / 60)}`;
-        if (seenKeys.has(dedupKey)) return;
-        seenKeys.add(dedupKey);
-
-        results.push({
-            time: arrivalSecs, tripId,
-            vehicleLabel: marker?.vehicleData?.vehicle?.label
-                    || marker?.vehicleData?.vehicle?.id || null,
-            marker: marker || null,
-            destination: marker?.destination || 
-                (tripData.lastStopId 
-                    ? (stopNameMap[tripData.lastStopId] || tripData.lastStopId)
-                    : 'Destination inconnue'),
-            realtime: true
-        });
-    });
-
-    if (window.stopTimesReady && window.staticStopTimes
-        && Object.keys(window.staticStopTimes).length > 0) {
-
-        const rtTimeByTripStop = {};
-        const rtMarkerByTrip   = {};
-        Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-            const marker = [...markerPool.active.values()]
-                .find(m => m.vehicleData?.trip?.tripId === tripId);
-            if (marker) rtMarkerByTrip[tripId] = marker;
-            (tripData.nextStops || []).forEach(stop => {
-                const sid = stop.stopId.replace('0:', '').trim();
-                const t   = _parseStopTime(stop.departureTime || stop.arrivalTime);
-                if (t !== null) {
-                    if (!rtTimeByTripStop[tripId]) rtTimeByTripStop[tripId] = {};
-                    rtTimeByTripStop[tripId][sid] = t;
-                }
-            });
-        });
-
-        let activeIds = [];
-        let tripServiceMap = {};
+    const { routeId, stopId, destinationId, directionId } = favorite;
+    const arrivals = await _collectStopDepartures([stopId], routeId, destinationId, directionId);
+    const nightRouteId = routeId && !_isNightLine(routeId) ? _getNightCounterpart(routeId) : null;
+    if (nightRouteId) {
         try {
-            const cal = await _getActiveServiceIdsToday();
-            activeIds = cal.activeIds;
-            tripServiceMap = cal.tripServiceMap;
-        } catch(e) {}
-
-        const tripRouteMap = window._gtfsCalendarCache?.tripRouteMap || {};
-
-        for (const [tripId, tripStops] of Object.entries(window.staticStopTimes)) {
-            if (activeIds.length > 0) {
-                const serviceId = tripServiceMap[tripId];
-                if (!serviceId || !activeIds.includes(serviceId)) continue;
-            }
-
-            let stopData = null;
-            let matchedCleanId = null;
-            for (const cid of cleanStops) {
-                stopData = tripStops[cid] || tripStops[`0:${cid}`];
-                if (stopData) { matchedCleanId = cid; break; }
-            }
-            if (!stopData) continue;
-
-            const timeStr = stopData.d || stopData.a;
-            if (!timeStr) continue;
-
-            const rtMarker = rtMarkerByTrip[tripId] || null;
-            const resolvedRouteId = rtMarker?.line
-                || tripUpdates[tripId]?.routeId
-                || tripRouteMap[tripId]
-                || null;
-
-            if (routeId && resolvedRouteId && resolvedRouteId !== routeId) continue;
-
-            const parts = timeStr.split(':').map(Number);
-            const d = new Date();
-            let theoreticalSecs = new Date(
-                d.getFullYear(), d.getMonth(), d.getDate(),
-                parts[0], parts[1], parts[2] || 0
-            ).getTime() / 1000;
-            if (theoreticalSecs < now - 3600) theoreticalSecs += 86400;
-
-            let finalSecs  = theoreticalSecs;
-            let isRealtime = false;
-            let rtVehicleLabel = null;
-
-            const rtTime = rtTimeByTripStop[tripId]?.[matchedCleanId];
-            if (rtTime !== null && rtTime !== undefined) {
-                finalSecs  = rtTime;
-                isRealtime = true;
-            }
-            if (rtMarker) {
-                rtVehicleLabel = rtMarker.vehicleData?.vehicle?.label
-                            || rtMarker.vehicleData?.vehicle?.id || null;
-            }
-
-            if (finalSecs < now - 60) continue;
-
-            const dedupRt = `rt|${tripId}|${Math.round(finalSecs / 60)}`;
-            const dedupSt = `st|${tripId}|${Math.round(finalSecs / 60)}`;
-            if (seenKeys.has(dedupRt) || seenKeys.has(dedupSt)) continue;
-            seenKeys.add(dedupSt);
-
-            const dest = rtMarker?.destination
-                || (tripUpdates[tripId]?.lastStopId
-                    ? stopNameMap[tripUpdates[tripId].lastStopId]
-                    : null)
-                || 'Destination inconnue';
-
-            results.push({
-                time: finalSecs, tripId,
-                vehicleLabel: rtVehicleLabel,
-                marker: rtMarker,
-                destination: dest,
-                realtime: isRealtime
-            });
+            const night = await _collectStopDepartures([stopId], nightRouteId, destinationId);
+            arrivals.push(...night.map(item => ({ ...item, fromNightLine: true })));
+        } catch (error) {
+            console.warn('Horaires de la ligne de nuit indisponibles', error);
         }
     }
-
-        const nightRouteId = routeId && !_isNightLine(routeId) ? _getNightCounterpart(routeId) : null;
-        if (nightRouteId) {
-        if (favorite.addedFromStop && !routeId) {
-            const allNightRoutes = Object.keys(lineColors).filter(rid => _isNightLine(rid));
-            for (const nrid of allNightRoutes) {
-                const nightArrivals = await _fetchNightArrivalsForStop(nrid, cleanStop, now);
-                nightArrivals.forEach(a => {
-                    results.push({ ...a, fromNightLine: true, routeId: nrid });
-                });
-            }
-        }
-        const nightArrivals = await _fetchNightArrivalsForStop(nightRouteId, cleanStop, now);
-        nightArrivals.forEach(a => {
-            results.push({ ...a, fromNightLine: true, routeId: nightRouteId });
-        });
-    }
-
-    const sorted = results.sort((a, b) => a.time - b.time);
-    return sorted
-        .filter((item, i, arr) => i === 0 || (item.time - arr[i - 1].time) > 90)
-        .slice(0, 8);
-}
-
-async function _fetchNightArrivalsForStop(nightRouteId, cleanStop, now) {
-    const results = [];
-    const seenKeys = new Set();
-
-    // temps réel
-    Object.entries(tripUpdates).forEach(([tripId, tripData]) => {
-        const marker = [...(markerPool?.active?.values() || [])]
-            .find(m => m.vehicleData?.trip?.tripId === tripId && m.line === nightRouteId);
-        if (!marker) return;
-
-        const nextStops = tripData.nextStops || [];
-        const match = nextStops.find(s =>
-            s.stopId.replace('0:', '').trim() === cleanStop
-        );
-        if (!match) return;
-
-        const stopTime = match.departureTime || match.arrivalTime;
-        if (!stopTime) return;
-        const t = _parseStopTime(stopTime);
-        if (t === null || t < now - 30) return;
-
-        const key = `nrt|${tripId}|${Math.round(t / 60)}`;
-        if (seenKeys.has(key)) return;
-        seenKeys.add(key);
-
-        results.push({
-            time: t,
-            realtime: true,
-            vehicleLabel: marker.vehicleData?.vehicle?.label || marker.vehicleData?.vehicle?.id || null,
-            marker,
-            destination: marker.destination || '',
-            routeId: nightRouteId,
-            fromNightLine: true
-        });
-    });
-
-    if (window.stopTimesReady && window.staticStopTimes) {
-        const { activeIds, tripServiceMap } = await _getActiveServiceIdsToday().catch(() => ({ activeIds: [], tripServiceMap: {} }));
-
-        for (const [tripId, tripStops] of Object.entries(window.staticStopTimes)) {
-            if (activeIds.length > 0 && tripServiceMap[tripId] && !activeIds.includes(tripServiceMap[tripId])) continue;
-
-            const stopData = tripStops[cleanStop] || tripStops[`0:${cleanStop}`];
-            if (!stopData) continue;
-
-            const resolvedRoute = tripUpdates[tripId]?.routeId
-                || [...(markerPool?.active?.values() || [])].find(m => m.vehicleData?.trip?.tripId === tripId)?.line;
-            if (resolvedRoute && resolvedRoute !== nightRouteId) continue;
-
-            const timeStr = stopData.d || stopData.a;
-            if (!timeStr) continue;
-
-            const parts = timeStr.split(':').map(Number);
-            const d = new Date();
-            let secs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), parts[0], parts[1], parts[2] || 0).getTime() / 1000;
-            if (secs < now - 3600) secs += 86400;
-            if (secs < now - 60) continue;
-
-            const key = `nst|${tripId}|${Math.round(secs / 60)}`;
-            if (seenKeys.has(key)) continue;
-            seenKeys.add(key);
-
-            results.push({
-                time: secs,
-                realtime: false,
-                vehicleLabel: null,
-                marker: null,
-                destination: '',
-                routeId: nightRouteId,
-                fromNightLine: true
-            });
-        }
-    }
-
-    return results.sort((a, b) => a.time - b.time).slice(0, 4);
-}
-
-function processRealtimeDataForFavorite(message, routeId, stopId) {
-    const arrivals = [];
-    const now = Date.now() / 1000;
-
-    message.entity.forEach(entity => {
-        if (!entity.tripUpdate) return;
-
-        const tu = entity.tripUpdate;
-        const td = tu.trip;
-
-        const tripId = td.tripId || td.trip_id;
-        if (!tripId) return;
-
-        const rtRouteId = td.routeId || td.route_id;
-        if (rtRouteId && String(rtRouteId) !== String(routeId)) return;
-
-        tu.stopTimeUpdate?.forEach(update => {
-            if (update.stopId !== stopId) return;
-
-            const arrivalTime = update.arrival?.time || update.departure?.time;
-            if (!arrivalTime || arrivalTime <= now) return;
-
-            arrivals.push({
-                time: arrivalTime,
-                tripId: tripId,
-                headsign: td.tripHeadsign || td.trip_headsign || 'Destination'
-            });
-        });
-    });
-
-    return arrivals.sort((a, b) => a.time - b.time).slice(0, 3); // Only show next 3 arrivals
-}
-
-function displayRealtimeArrivalsInFavorite(container, arrivals) {
-    container.innerHTML = '';
-
-    if (!arrivals || arrivals.length === 0) {
-        container.innerHTML = '<div style="font-size:11px; color:#cccccc; opacity:0.7;">Aucun passage</div>';
-        return;
-    }
-
-    arrivals.forEach(arrival => {
-        const timeDiff = Math.floor((arrival.time - (Date.now() / 1000)) / 60);
-        const timeStr = timeDiff <= 0 ? 'Maintenant' : `${timeDiff}m`;
-
-        const timeEl = document.createElement('div');
-        timeEl.style.cssText = 'font-size:11px; color:#4ade80; background:rgba(74,222,128,0.15); padding:3px 7px; border-radius:6px; font-weight:600; white-space:nowrap;';
-        timeEl.textContent = timeStr;
-
-        container.appendChild(timeEl);
-    });
+    return arrivals.sort((a, b) => a.time - b.time);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -15780,18 +13550,14 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 window.addEventListener('message', (event) => {
-    if (event.data && event.data.action === 'favoriteChanged') {
-        console.log('Favorite changed, refreshing bottom sheet...');
+    if (event.origin === location.origin && event.source === document.getElementById('webview-frame')?.contentWindow &&
+        event.data?.action === 'favoriteChanged' && event.data.network === window.ACTIVE_NETWORK &&
+        !runningPlugin && Array.isArray(event.data.favorites)) {
+        localStorage.setItem('favoriteSchedules_' + window.ACTIVE_NETWORK, JSON.stringify(event.data.favorites));
         _refreshBottomSheetFavorites();
     }
 });
 
-const __origSoftSwitch = softSwitchNetwork;
-softSwitchNetwork = async function (newId) {
-    await __origSoftSwitch(newId);
-    _refreshBottomSheetGreeting();
-};
-window.softSwitchNetwork = softSwitchNetwork;
 
 
 (function initSnapEdgeZoom() {
@@ -16108,7 +13874,7 @@ function _findNearestVehicleForReport(latlng, maxMeters = 80) {
     let best = null;
     let bestDist = maxMeters;
     markerPool.active.forEach((m, id) => {
-        const d = latlng.distanceTo(m.getLatLng());
+        const d = latlng.distanceTo(vehicleReferenceLatLng(m));
         if (d < bestDist) {
             bestDist = d;
             best = {
@@ -16282,10 +14048,14 @@ function stopReportsListener() {
 
 function startReportsListener(attempt = 0) {
     stopReportsListener();
+    if (runningPlugin) return;
 
     const db = _reportsDb();
     if (!db || !window.mapInstance) {
-        if (attempt < 20) setTimeout(() => startReportsListener(attempt + 1), 500);
+        if (attempt < 20) {
+            const epoch = networkEpoch;
+            setTimeout(() => { if (epoch === networkEpoch) startReportsListener(attempt + 1); }, 500);
+        }
         return;
     }
 
@@ -16416,6 +14186,7 @@ async function deleteReport(reportId) {
 window.deleteReport = deleteReport;
 
 async function submitReport({ type, note, position, imageB64 = null }) {
+    if (runningPlugin) return false;
     const uid = window.MBF_Auth?.currentUid;
     if (!uid) { _requireLoginForReport(); return { ok: false }; }
 
@@ -16528,6 +14299,7 @@ function closeReportModal() {
 }
 
 function openReportModal(presetType = null) {
+    if (runningPlugin) return;
     if (document.getElementById('rpt-overlay')) return;
 
     if (!window.MBF_Auth?.isLoggedIn) {
@@ -16798,7 +14570,6 @@ function _injectReportStyles() {
     style.id = 'rpt-styles';
     style.textContent = `
         #bs-report-section { margin: 0 36px 0px; }
-        #bottom-sheet[data-stop-view="true"] #bs-report-section { display: none; }
 
         .rpt-open-btn {
             width: 100%; display: flex; gap: 12px;

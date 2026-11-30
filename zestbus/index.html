@@ -4,11 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>MyBusFinder - Zest Bus</title>
-    <meta http-equiv="refresh" content="0; url=/app/?redirectedfromlegacy=true">
-    <link rel="canonical" href="https://mybusfinder.fr/app/?redirectedfromlegacy=true">
-    <script>window.location.replace('/app/?redirectedfromlegacy=true');</script>
+    <meta http-equiv="refresh" content="0; url=/app/?network=zestbus&amp;redirectedfromlegacy=true">
+    <link rel="canonical" href="https://mybusfinder.fr/app/?network=zestbus&amp;redirectedfromlegacy=true">
+    <script>const target = new URL('/app/?network=zestbus&redirectedfromlegacy=true', location.origin);
+        for (const key of ['vehicle', 'lang']) {
+            const value = new URLSearchParams(location.search).get(key);
+            if (value) target.searchParams.set(key, value);
+        }
+        window.location.replace(target);</script>
 </head>
 <body>
-    <p>Redirection vers <a href="/app/?redirectedfromlegacy=true">l'application unifiée…</a></p>
+    <p>Redirection vers <a href="/app/?network=zestbus&amp;redirectedfromlegacy=true">l'application unifiée…</a></p>
 </body>
 </html>

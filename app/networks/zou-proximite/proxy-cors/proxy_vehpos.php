@@ -1,7 +1,3 @@
 <?php
-
-
 $url = 'https://mybusfinder.fr/gtfsrt/zou-prox/vehicle_positions.pb';
-$data = file_get_contents($url);
-echo $data;
-?>
+require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

@@ -13,11 +13,12 @@
 			try {
 				var p = new URLSearchParams(window.location.search);
 				var q = p.get('network');
-				if (q && /^[a-z0-9-]+$/i.test(q)) {
+				if (q && /^[a-z0-9-]+$/.test(q)) {
 					localStorage.setItem('activeNetwork', q);
 				}
 			} catch (_) {}
 			var net = localStorage.getItem('activeNetwork') || 'palmbus';
+			if (!/^[a-z0-9-]+$/.test(net)) net = 'palmbus';
 			window.__BOOT_NETWORK = net;
 			document.write(
 				'<link rel="apple-touch-icon" href="networks/' + net + '/src/logo.png">' +
@@ -31,15 +32,37 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <script defer src="../src/defer/protobuf.js"></script>
     <script defer src="../src/defer/leaflet.js"></script>
-    <script defer src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
-    <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="../src/defer/L.Control.Locate.min.css" />
     <script defer src="../src/defer/L.Control.Locate.min.js"></script>
     <script defer src="../src/defer/suncalc.min.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+    <script>
+        (() => {
+            function loadScript(src) {
+                return new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = src;
+                    script.onload = resolve;
+                    script.onerror = () => reject(new Error('Script indisponible : ' + src));
+                    document.head.appendChild(script);
+                });
+            }
+            const firebaseBase = 'https://www.gstatic.com/firebasejs/10.13.0/';
+            window.firebaseReady = loadScript(firebaseBase + 'firebase-app-compat.js')
+                .then(() => Promise.all(['auth', 'firestore'].map(part => loadScript(firebaseBase + 'firebase-' + part + '-compat.js'))))
+                .then(() => true, error => { console.warn(error.message); return false; });
+            window.vectorMapReady = new Promise(resolve => {
+                document.addEventListener('DOMContentLoaded', resolve, { once: true });
+            }).then(() => {
+                const stylesheet = document.createElement('link');
+                stylesheet.rel = 'stylesheet';
+                stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
+                document.head.appendChild(stylesheet);
+                return loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js');
+            })
+                .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
+                .then(() => true, error => { console.warn(error.message); return false; });
+        })();
+    </script>
     <link rel="stylesheet" href="../src/defer/leaflet.css" />
     <link rel="stylesheet" href="style.css">
     <script src="../js/errlog.js"></script>
@@ -124,11 +147,12 @@
 </div>
 
 <div id="bottom-sheet" class="bs-collapsed">
-<div id="bs-handle-zone">
-  <div class="bs-handle-bar"></div>
-  <div id="bs-handle-row" style="display:flex; align-items:center; justify-content:space-between; padding: 4px 43px 8px;">
+<div id="bs-handle-zone" class="bs-handle-zone">
+  <button type="button" class="bs-handle-bar" aria-label="Panneau inférieur" aria-controls="bs-content" aria-expanded="false"></button>
+  <div id="bs-handle-row">
     <div id="bs-handle-title">
       <div id="bs-title-main" style="font-size:24px; font-weight:500;">My Bus Finder</div>
+      <div id="bs-network-name" hidden></div>
     </div>
     <div id="bs-handle-buttons" style="display:flex; gap:6px;">
       <button id="bs-settings-icon" class="bs-icon-btn" title="Paramètres" aria-label="Paramètres">
@@ -149,6 +173,25 @@
     </div>
   </div>
 </div>
+
+  <div id="bs-navigation">
+    <button type="button" class="bs-tile" onclick="showUpdatePopup('schedule.html')">
+      <img src="src/horloge.png" alt="" width="26" height="26">
+      <span data-i18n="schedule">Horaires</span>
+    </button>
+    <button type="button" id="bs-network-lines" class="bs-tile">
+      <img src="src/bus.png" alt="" width="26" height="26">
+      <span data-i18n="network">Réseau</span>
+    </button>
+    <button type="button" id="bs-service-alerts" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
+      <img src="src/newspaper.png" alt="" width="26" height="26">
+      <span data-i18n="news">Actualités</span>
+    </button>
+    <button type="button" id="bs-network-studio" class="bs-tile" onclick="NetworkStudio.open()">
+      <img src="src/newspaper.png" alt="" width="26" height="26">
+      <span>Studio</span>
+    </button>
+  </div>
 
   <div id="bs-content">
 
@@ -184,29 +227,6 @@
   </div>
 </div>
 
-
-
-<div class="menubottom">
-    <ul id="menubtm" class="menubottom-ul ripple-container">
-        <li>
-            <a onclick="BottomSheet.expand(); _restoreBottomSheetTitle()"><span class="icon"><img src="src/menu.png" id="menuicon" style="width: 30px; height: 30px;"></img></span> <span
-                class="title" data-i18n="menu">Menu</span></a>
-        </li>
-        <li>
-            <a onclick="showUpdatePopup('schedule.html')" id="clock"><span class="icon"><img src="src/horloge.png" id="myscheduleicon" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="schedule">Horaires</span></a>
-        </li>
-        <li>
-            <a id="menubutton"><span class="icon"><img src="src/bus.png" id="vehicleicon" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="network">Réseau</span></a>
-        </li>
-        <li>
-            <a onclick="showUpdatePopup('alerts.html');" id="histovecbutton"><span class="icon"><img id="actuicon" src="src/newspaper.png" style="width: 30px; height: 30px;"></img></span> <span
-                    class="title" data-i18n="news">Actualités</span></a>
-        </li>
-    </ul>
-</div>
-
 <div id="accueil" style="display:none; pointer-events:none;"></div>
 
 
@@ -219,7 +239,7 @@
 
 
 
-    <div id="menu"></div>
+    <div id="menu" class="hidden"></div>
     <div id="update-popup" class="update-popup">
         <div class="popup-content">
             <button id="close-popup" class="close-btn">
@@ -355,6 +375,13 @@
 <script src="welcome.js"></script>
 <script src="../js/toastjs.js"></script>
 <script src="../build.js"></script>
+<script src="network-plugins.js"></script>
+<script src="network-plugin-gtfs.js"></script>
+<script src="transit.js"></script>
+<script src="network-plugin-source.js"></script>
+<script src="network-plugin-account.js"></script>
+<script src="network-studio.js"></script>
+<script src="vehicle-prediction.js"></script>
 <script src="logic.js"></script>
 </html>
 

@@ -839,6 +839,9 @@ message TripDescriptor {
     // real-time predictions.
     // NOTE: This field is still experimental, and subject to change. It may be formally adopted in the future.
     DELETED = 7;
+
+    // Extra trip with its full itinerary in the TripUpdate.
+    NEW = 8;
   }
   optional ScheduleRelationship schedule_relationship = 4;
 

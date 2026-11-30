@@ -16,3 +16,5 @@ tedbus/proxy-cors/siriconverter/gtfs-realtime-bindings
 zestbus/proxy-cors/siriconverter/gtfs-realtime-bindings
 zou-express/proxy-cors/siriconverter/gtfs-realtime-bindings
 zou-proximite/proxy-cors/siriconverter/gtfs-realtime-bindings
+.claude
+tests/
