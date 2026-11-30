@@ -285,6 +285,41 @@ test('les positions utilisent la mesure par véhicule et les omissions du flux c
     assert.throws(() => Transit.acceptVehiclePositions(next, { header: { incrementality: 1 }, entity: [] }, now), /différentiel/);
 });
 
+test('un en-tête ancien ne masque pas les mesures GPS récentes du même flux', () => {
+    const now = 1796034600;
+    const snapshot = (...entity) => ({ header: { timestamp: now - 120 }, entity });
+    const vehicle = (id, timestamp, latitude = 43.126) => ({ id, vehicle: {
+        vehicle: { id }, timestamp, position: { latitude, longitude: 5.93 }
+    } });
+    const first = Transit.acceptVehiclePositions(null, snapshot(
+        vehicle('fresh', now - 12), vehicle('stale', now - 91), vehicle('undated')
+    ), now);
+    assert.equal(first.order, now - 12);
+    assert.deepEqual([...first.vehicles.keys()], ['fresh']);
+    assert.equal(first.vehicles.get('fresh').feedTimestamp, now - 120);
+    const moved = Transit.acceptVehiclePositions(first, snapshot(
+        vehicle('fresh', now - 2, 43.128), vehicle('new', now - 3)
+    ), now);
+    assert.equal(moved.vehicles.get('fresh').latitude, 43.128);
+    assert(moved.vehicles.has('new'));
+    assert.throws(() => Transit.acceptVehiclePositions(moved, snapshot(vehicle('stale', now - 91)), now), /obsolète/);
+});
+
+test('les passages récents restent exploitables avec un en-tête ancien', () => {
+    const now = 1796034600;
+    const message = {
+        header: { timestamp: now - 120 }, entity: [
+            { tripUpdate: { timestamp: now - 5, trip: { tripId: 'live' } } },
+            { tripUpdate: { timestamp: now - 100, trip: { tripId: 'stale' } } },
+            { tripUpdate: { trip: { tripId: 'undated' } } }
+        ]
+    };
+    const accepted = Transit.acceptTripUpdates(null, Transit.normalizeFeed(message), now);
+    assert.equal(accepted.order, now - 5);
+    assert.deepEqual(Transit.liveUpdates(accepted, now).map(update => update.tripId), ['live']);
+    assert.deepEqual(Transit.liveUpdates(accepted, now + 86), []);
+});
+
 test('un en-tête répété laisse passer les nouvelles mesures GPS sans appliquer les omissions', () => {
     const vehicle = (id, timestamp) => ({ id, vehicle: { timestamp, position: { latitude: 43, longitude: 2 } } });
     const packet = (...entity) => ({ header: { timestamp: now }, entity });

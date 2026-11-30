@@ -912,7 +912,7 @@ body::before {
 <div class="toast-container" id="toast-container"></div>
 
 <script src="network-plugins.js?v=gtfs-20261130.4"></script>
-<script src="transit.js?v=gtfs-20261130.4"></script>
+<script src="transit.js?v=gtfs-20261130.6"></script>
 <script src="network-plugin-account.js"></script>
 <script>
 
@@ -1953,8 +1953,8 @@ function updateScheduleClock() {
 }
 
 function updateRealtimeExpiry(now) {
-    const times = Transit.liveUpdates(state.feed, now).map(update => update.timestamp + 90);
-    if (state.feed?.timestamp != null && Transit.isFresh(state.feed.timestamp, now)) times.push(state.feed.timestamp + 90);
+    const times = Transit.liveUpdates(state.feed, now).map(update => update.timestamp + Transit.REALTIME_MAX_AGE);
+    if (Transit.isFresh(state.feed?.order, now)) times.push(state.feed.order + Transit.REALTIME_MAX_AGE);
     realtimeExpiresAt = times.reduce((first, time) => Math.min(first, time), Infinity);
 }
 
@@ -2002,7 +2002,7 @@ async function refreshScheduleView() {
 function renderRealtime() {
     const container = document.getElementById('realtime-content');
     const now = Date.now() / 1000;
-    const current = state.feed && (Transit.isFresh(state.feed.timestamp, now) || Transit.liveUpdates(state.feed, now).length);
+    const current = state.feed && (Transit.isFresh(state.feed.order, now) || Transit.liveUpdates(state.feed, now).length);
     if (!current) {
         const title = feedRequest || !lastFeedAttempt ? 'Chargement…' : 'Données temps réel indisponibles';
         container.innerHTML = `<div class="empty-state"><div class="state-title">${title}</div></div>`;

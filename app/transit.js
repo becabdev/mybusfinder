@@ -182,7 +182,7 @@
     }
 
     function liveUpdates(feed, now) {
-        if (!feed || (feed.timestamp !== null && !isFresh(feed.timestamp, now))) return noUpdates;
+        if (!feed || (feed.order == null && feed.timestamp !== null && !isFresh(feed.timestamp, now))) return noUpdates;
         const old = liveByFeed.get(feed);
         if (old && old.now <= now && now < old.until) return old.updates;
         const updates = [];
@@ -202,7 +202,7 @@
     }
 
     function snapshotTimestamp(time, entities, now) {
-        if (time !== null) return time;
+        if (isFresh(time, now) || time > now + 30) return time;
         let latest = null;
         for (const entity of entities) {
             if (isFresh(entity.timestamp, now) && (latest === null || entity.timestamp > latest)) latest = entity.timestamp;
@@ -267,7 +267,9 @@
         }
         const time = timestamp(message.header.timestamp);
         const receivedAt = timing?.receivedAt ?? now;
-        let latest = time;
+        // A publisher can reuse an old header while the onboard GPS continues reporting.
+        const useHeader = isFresh(time, now) || time > now + 30;
+        let latest = useHeader ? time : null;
         const vehicles = new Map();
         const vehicleIds = new Set();
         for (const { vehicle } of message.entity) if (vehicle?.vehicle?.id) vehicleIds.add(vehicle.vehicle.id);
@@ -287,7 +289,7 @@
             const positionTime = measured ?? time;
             if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 ||
                 !isFresh(positionTime, now)) continue;
-            if (time === null && (latest === null || latest < positionTime)) latest = positionTime;
+            if (!useHeader && (latest === null || latest < positionTime)) latest = positionTime;
             const old = vehicles.get(id);
             if (!old || old.timestamp <= positionTime) vehicles.set(id, {
                 identity, vehicle, latitude, longitude, timestamp: positionTime, measuredAt: measured,
@@ -849,17 +851,21 @@
         }
     }
 
+    const urgentQueue = [];
     const requestQueue = [];
     const backgroundQueue = [];
+    const preloadQueue = [];
     let activeRequests = 0;
     let activeBackground = 0;
+    let activePreloads = 0;
 
-    function limitedRequest(url, { background = false, ...options } = {}, timeout) {
+    function limitedRequest(url, { background = false, preload = false, ...options } = {}, timeout) {
         const signal = options.signal;
         if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
-        const queue = background ? backgroundQueue : requestQueue;
+        const queue = preload ? preloadQueue : background ? backgroundQueue :
+            options.priority === 'high' ? urgentQueue : requestQueue;
         return new Promise((resolve, reject) => {
-            const item = { url, options, timeout, resolve, reject, background, cancel: () => {
+            const item = { url, options, timeout, resolve, reject, background, preload, cancel: () => {
                 const index = queue.indexOf(item);
                 if (index === -1) return;
                 queue.splice(index, 1);
@@ -873,15 +879,21 @@
 
     function drainRequests() {
         while (activeRequests < 8) {
-            const item = requestQueue.shift() ?? (activeBackground < 2 ? backgroundQueue.shift() : undefined);
+            // Leave room for foreground requests when a preload or geometry download is slow.
+            const item = urgentQueue.shift() ?? requestQueue.shift() ?? (activeRequests < 6
+                ? (activeBackground < 2 ? backgroundQueue.shift() : undefined) ??
+                  (activePreloads < 2 ? preloadQueue.shift() : undefined)
+                : undefined);
             if (!item) return;
-            const { url, options, timeout, resolve, reject, cancel, background } = item;
+            const { url, options, timeout, resolve, reject, cancel, background, preload } = item;
             options.signal?.removeEventListener('abort', cancel);
             activeRequests++;
             if (background) activeBackground++;
+            if (preload) activePreloads++;
             request(url, options, timeout).then(resolve, reject).finally(() => {
                 activeRequests--;
                 if (background) activeBackground--;
+                if (preload) activePreloads--;
                 drainRequests();
             });
         }
@@ -1093,7 +1105,11 @@
             return loadRealtime(type, withTiming, decoder);
         }
 
-        function loadRealtime(type, withTiming, decoder, normalized = false) {
+        function preloadPositions() {
+            return loadRealtime('vehpos', true, decode, false, true);
+        }
+
+        function loadRealtime(type, withTiming, decoder, normalized = false, preload = false) {
             if (controller.signal.aborted) return Promise.reject(abortError());
             if (type === 'vehpos' && decoder === decode && typeof protobuf !== 'undefined') feedMessageType();
             if (adapter) return adapter.realtime(type, withTiming);
@@ -1103,7 +1119,8 @@
             if (!entry || (!entry.pending && Date.now() - entry.at >= 2000)) {
                 entry = { pending: true };
                 entry.promise = limitedRequest(base + 'proxy_' + proxy + '.php', {
-                    binary: true, withTiming: true, signal: controller.signal
+                    binary: true, withTiming: true, signal: controller.signal, preload,
+                    priority: preload ? 'low' : type === 'vehpos' ? 'high' : 'auto'
                 }, 10000).then(result => {
                     entry.at = Date.now();
                     return result;
@@ -1149,7 +1166,7 @@
                 cache: 'default', signal: controller.signal, background: true, priority: 'low', text: true
             });
         }
-        return { core, route, forStops, realtime, tripUpdates, batch, geometry, available, interval,
+        return { core, route, forStops, realtime, tripUpdates, preloadPositions, batch, geometry, available, interval,
             signal: controller.signal, dispose: () => controller.abort() };
     }
 

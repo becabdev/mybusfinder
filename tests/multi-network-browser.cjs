@@ -16,7 +16,7 @@ const type = protobuf.parse(fs.readFileSync(path.join(root, 'app/gtfs-realtime.p
 const fixtureRows = [
     ['palmbus', 'Palm Bus', [43.550, 7.020], '0074A9'],
     ['lignesdazur', 'Lignes d’Azur', [43.556, 7.034], 'BA532D'],
-    ['reseauastuce', 'Réseau Astuce', [49.445, 1.105], '427349']
+    ['reseaumistral', 'Réseau Mistral', [43.125, 5.93], '427349']
 ];
 const fleetSize = 80;
 const media = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css',
@@ -89,7 +89,8 @@ function loadFixture() {
                 const entity = kind === 'servicealerts' ? [{ id: 'E0', alert: {
                     informedEntity: [{ routeId: 'R' }], headerText: { translation: [{ text: 'Alerte ' + name, language: 'fr' }] }
                 } }] : entities;
-                const message = type.fromObject({ header: { gtfsRealtimeVersion: '2.0', timestamp: now }, entity });
+                const timestamp = id === 'reseaumistral' && kind !== 'servicealerts' ? now - 120 : now;
+                const message = type.fromObject({ header: { gtfsRealtimeVersion: '2.0', timestamp }, entity });
                 return [200, Buffer.from(type.encode(message).finish()), 'application/x-protobuf'];
             });
         }
@@ -342,7 +343,9 @@ async function run() {
         await expect("typeof window.PluginTransit?.create === 'function' && typeof window.PluginGTFS === 'undefined'");
         const key = (id, raw) => JSON.stringify(MultiNetwork.key(id, raw));
         await expect('markerPool.active.size === ' + fleetSize * 2);
-        assert.equal(requestLog.slice(offset).some(req => req.pathname.includes('reseauastuce') && req.pathname.includes('/proxy_')), false);
+        await expect("performance.getEntriesByType('resource').some(entry => entry.name.includes('/reseaumistral/proxy-cors/proxy_vehpos.php'))");
+        assert.deepEqual(requestLog.slice(offset).filter(req => req.pathname.includes('reseaumistral') && req.pathname.includes('/proxy_'))
+            .map(req => path.basename(req.pathname)), ['proxy_vehpos.php']);
         await evaluate('window.initialMap = map; void 0');
         await expect(`markerPool.get(${key('palmbus', 'V0')})._journeyStops.length > 1 &&
             markerPool.get(${key('lignesdazur', 'V0')})._journeyStops.length > 1`);
@@ -448,17 +451,20 @@ async function run() {
             document.getElementById('bs-network-lines').click();
         })()`);
         await expect("document.querySelector('#menu .bus-item[data-bus-id]') && !document.querySelector('#menu .out-of-service-section')");
-        await evaluate("closeMenu(); showUpdatePopup('alerts.html')");
-        await expect("document.querySelectorAll('#network-directory [data-alert]').length === 2");
+        await evaluate("closeMenu(); document.getElementById('bs-service-alerts').click()");
+        await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#alerts-container .alert-card')?.textContent.includes('Alerte Palm Bus')");
         await evaluate("closeUpdatePopup(); showUpdatePopup('schedule.html')");
-        await expect("document.querySelectorAll('#network-directory .network-directory-line').length === 2");
-        await evaluate("document.querySelector('#network-directory .network-directory-line').click()");
+        await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#lines-view.active #lines-list .bus-item')?.textContent.includes('Palm Bus')");
+        await evaluate("document.getElementById('webview-frame').contentDocument.querySelector('#lines-list .bus-item').click()");
         await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#destinations-view.active, #stops-view.active')");
-        await evaluate("map.setView([49.445, 1.105], 14, { animate: false }); void 0");
-        await expect("visibleNetworkIds.size === 1 && visibleNetworkIds.has('reseauastuce')");
+        await evaluate("map.setView([43.125, 5.93], 14, { animate: false }); void 0");
+        await expect("visibleNetworkIds.size === 1 && visibleNetworkIds.has('reseaumistral')");
         assert(await evaluate("map === initialMap && document.getElementById('webview-frame').hasAttribute('src')"));
-        await evaluate("document.getElementById('network-directory-back').click()");
-        await expect("document.querySelector('#network-directory h3')?.textContent === 'Réseau Astuce'");
+        await expect(`map.hasLayer(markerPool.get(${key('reseaumistral', 'V0')}))`);
+        await evaluate("closeUpdatePopup(); showUpdatePopup('schedule.html')");
+        await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#lines-view.active #lines-list .bus-item')?.textContent.includes('Réseau Mistral')");
+        await evaluate("closeUpdatePopup(); showUpdatePopup('alerts.html')");
+        await expect("document.getElementById('webview-frame').contentDocument?.querySelector('#alerts-container .alert-card')?.textContent.includes('Alerte Réseau Mistral')");
         await evaluate(`closeUpdatePopup(); openFavoriteSchedule({ network: 'palmbus', routeId: ${key('palmbus', 'R')},
             stopId: ${key('palmbus', 'B')}, destinationId: 'C', directionId: '0' })`);
         await expect("new URL(document.getElementById('webview-frame').src).searchParams.get('network') === 'palmbus'");
@@ -504,7 +510,7 @@ async function run() {
         await app.send('HeapProfiler.collectGarbage');
         const unloaded = await metrics(app, offset);
         for (let i = 0; i < 6; i++) {
-            await evaluate("map.setView([49.445, 1.105], 13); map.setView([43.55, 7.02], 14); void 0");
+            await evaluate("map.setView([43.125, 5.93], 13); map.setView([43.55, 7.02], 14); void 0");
             await expect('markerPool.active.size === ' + fleetSize * 2);
             await evaluate("map.setView([20, 0], 4); void 0");
             await expect('networkManager.context.wide && !markerPool.active.size && !vehiclePrediction.engine.get(networkKey("palmbus","V0"))');
@@ -538,6 +544,10 @@ async function run() {
         await mobile.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await mobile.expect("!document.querySelector('.network-settings')");
         await checkBottomSheetScroll(mobile);
+        await mobile.evaluate("document.getElementById('bs-service-alerts').click()");
+        await mobile.expect("document.getElementById('webview-frame').contentDocument?.querySelector('#alerts-container .alert-card')");
+        await mobile.evaluate("closeUpdatePopup(); showUpdatePopup('schedule.html')");
+        await mobile.expect("document.getElementById('webview-frame').contentDocument?.querySelector('#lines-view.active #lines-list .bus-item')");
         assert.equal(mobile.exceptions.length, 0, JSON.stringify(mobile.exceptions));
         await mobile.close();
 

@@ -2,7 +2,12 @@
     'use strict';
 
     const cellSize = 0.05;
-    const maxParallel = 6;
+    const maxParallel = 8;
+    const maxParallelPositions = 6;
+    const maxParallelOther = 3;
+    const maxParallelPreloads = 2;
+    const maxPreloadedVehicles = 1200;
+    const preloadLifetime = 30000;
     const maxWarmNetworks = 6;
     const maxWarmRecords = 60000;
     const coverageLifetime = 30 * 86400000;
@@ -103,7 +108,8 @@
             return {
                 id: plugins.runtimeId(plugin.id), name: plugin.metadata.name, plugin, record,
                 region: [plugin.network.city, plugin.network.region, plugin.network.country].filter(Boolean).join(' · '),
-                location: plugin.network.map, alerts: !!plugins.feedFor(plugin, 'servicealerts')
+                location: plugin.network.map, alerts: !!plugins.feedFor(plugin, 'servicealerts'),
+                hasPositions: !!plugins.feedFor(plugin, 'vehpos')
             };
         });
     }
@@ -128,7 +134,11 @@
         let official = read(storage, preferencesKey);
         let view;
         let timer;
-        let running = 0;
+        let runningPositions = 0;
+        let runningOther = 0;
+        const preloads = new Map();
+        const preloaded = new Map();
+        let preloadedVehicles = 0;
         let hidden = false;
         let stopped = false;
         let context = { networks: [], area: [], wide: false, enabled: 0 };
@@ -185,6 +195,8 @@
             entry.errors.clear();
             entry.positions = entry.trips = entry.serviceAlerts = null;
             if (dropCore) {
+                cancelPreload(entry);
+                removePreloaded(entry);
                 entry.core = null;
                 entry.cachedAt = null;
                 entry.coreRecords = 0;
@@ -202,7 +214,7 @@
             const retained = viewBounds(view, 0.30);
             const near = viewBounds(view, 0.50);
             const pinned = new Set(pins.values());
-            const area = [], networks = [], warm = [];
+            const area = [], networks = [], warm = [], loadedPositions = [];
             let discovering = false;
 
             for (const entry of entries.values()) {
@@ -218,8 +230,18 @@
                 if (isVisible && isEnabled && !wide) networks.push(entry);
                 if (entry.live || entry.near) {
                     entry.source ||= transport.createSource(entry.id, entry.plugin, entry.feeds);
+                    if (entry.live) {
+                        cancelPreload(entry);
+                        const cached = preloaded.get(entry);
+                        if (cached?.until > now() && !entry.positions) {
+                            entry.positions = cached.snapshot;
+                            loadedPositions.push(entry);
+                        }
+                        removePreloaded(entry);
+                    }
                 } else {
-                    if (entry.source) discard(entry, !isEnabled);
+                    if (entry.source || (!isEnabled && (preloads.has(entry) || preloaded.has(entry)))) discard(entry, !isEnabled);
+                    if (!isEnabled) entry.positionsRequested = false;
                     if (entry.core) warm.push(entry);
                 }
             }
@@ -234,13 +256,63 @@
             }
             context = { wide, area, networks, discovering, enabled: [...entries.values()].filter(enabled).length };
             onContext(context);
+            for (const entry of loadedPositions) {
+                if (entry.live && entry.positions) onData('positions', entry);
+            }
             pump();
+        }
+
+        function removePreloaded(entry) {
+            const cached = preloaded.get(entry);
+            if (!cached) return;
+            preloadedVehicles -= cached.snapshot.vehicles.size;
+            preloaded.delete(entry);
+        }
+
+        function cancelPreload(entry) {
+            const source = preloads.get(entry);
+            if (!source) return;
+            preloads.delete(entry);
+            source.dispose();
+        }
+
+        function distanceFromView(entry) {
+            const location = entry.location;
+            return location ? Math.hypot(location.latitude - view.lat,
+                wrap(location.longitude - view.lng) * Math.cos(view.lat * Math.PI / 180)) : Infinity;
+        }
+
+        function preload(entry) {
+            entry.positionsRequested = true;
+            const source = transport.createSource(entry.id, entry.plugin, entry.feeds);
+            if (!source.available('vehpos')) {
+                source.dispose();
+                return;
+            }
+            preloads.set(entry, source);
+            Promise.resolve().then(() => source.preloadPositions()).then(({ message, timing }) => {
+                if (preloads.get(entry) !== source) return;
+                const snapshot = transport.acceptVehiclePositions(null, message, now() / 1000, timing);
+                const size = snapshot.vehicles.size;
+                if (!size || size > maxPreloadedVehicles) return;
+                while (preloadedVehicles + size > maxPreloadedVehicles) removePreloaded(preloaded.keys().next().value);
+                preloaded.set(entry, { snapshot, until: now() + preloadLifetime });
+                preloadedVehicles += size;
+            }).catch(() => {
+                // Opening the network still fetches live data and reports its own errors.
+            }).finally(() => {
+                if (preloads.get(entry) === source) cancelPreload(entry);
+                pump();
+            });
         }
 
         function task(entry, name, job) {
             const source = entry.source;
             const date = now() / 1000;
-            running++;
+            if (name === 'positions') {
+                entry.positionsRequested = true;
+                runningPositions++;
+            } else runningOther++;
             job.pending = true;
             let request;
             try {
@@ -295,7 +367,8 @@
                 if (name === 'core' && entry.plugin && !entry.cells?.length) entry.discoveryAt = now() + 60000;
                 onData('error', entry);
             }).finally(() => {
-                running--;
+                if (name === 'positions') runningPositions--;
+                else runningOther--;
                 if (entry.source === source) {
                     job.pending = false;
                     const interval = name === 'core' ? intervals.core : source.interval(types[name], intervals[name]);
@@ -310,12 +383,15 @@
         function pump() {
             clearTimeout(timer);
             timer = null;
-            if (hidden || stopped || !view || running >= maxParallel) return;
+            if (hidden || stopped || !view) return;
             const time = now();
             let next = Infinity;
+            for (const [entry, cached] of preloaded) {
+                if (cached.until <= time) removePreloaded(entry);
+                else next = Math.min(next, cached.until);
+            }
             const queue = [];
             const pinned = new Set(pins.values());
-            const longitudeScale = Math.cos(view.lat * Math.PI / 180);
             for (const entry of entries.values()) {
                 if (!entry.source) {
                     if (enabled(entry) && !context.wide && entry.plugin && entry.discoveryAt > time) next = Math.min(next, entry.discoveryAt);
@@ -331,24 +407,28 @@
                     if (job.pending) continue;
                     if (job.next > time) next = Math.min(next, job.next);
                     else {
-                        const starting = job.next === 0 && !entry[name] && (name === 'core' || name === 'positions');
-                        const priority = entry.live ? (starting ? 0 : 1) : 2;
-                        const location = entry.location;
-                        let distance = Infinity;
-                        if (priority === 0) {
-                            if (pinned.has(entry.id)) distance = -1;
-                            else if (location) distance = Math.hypot(location.latitude - view.lat,
-                                wrap(location.longitude - view.lng) * longitudeScale);
-                        }
+                        const starting = job.next === 0 && !entry[name];
+                        const priority = entry.live ? (starting && name !== 'trips' ? 0 : 1) : 2;
+                        const distance = pinned.has(entry.id) ? -1 : distanceFromView(entry);
                         queue.push({ entry, name, job, priority, distance });
                     }
                 }
             }
-            // Start the closest networks' positions and metadata together, even with many slow static feeds.
-            queue.sort((a, b) => a.priority - b.priority || a.job.next - b.job.next || a.distance - b.distance ||
-                Number(b.name === 'positions') - Number(a.name === 'positions'));
-            for (const { entry, name, job } of queue.slice(0, maxParallel - running)) task(entry, name, job);
-            if (next < Infinity && running < maxParallel) {
+            // Metadata and trip updates cannot fill the slots reserved for GPS positions.
+            queue.sort((a, b) => Number(b.name === 'positions') - Number(a.name === 'positions') ||
+                a.priority - b.priority || a.job.next - b.job.next || a.distance - b.distance);
+            for (const { entry, name, job } of queue) {
+                if (runningPositions + runningOther >= maxParallel) break;
+                if (name === 'positions' ? runningPositions >= maxParallelPositions : runningOther >= maxParallelOther) continue;
+                task(entry, name, job);
+            }
+            if (preloads.size < maxParallelPreloads) {
+                const remaining = [...entries.values()].filter(entry => !entry.live && !entry.positionsRequested &&
+                    entry.hasPositions !== false && entry.feeds?.vehpos !== null && enabled(entry));
+                remaining.sort((a, b) => distanceFromView(a) - distanceFromView(b));
+                for (const entry of remaining.slice(0, maxParallelPreloads - preloads.size)) preload(entry);
+            }
+            if (next < Infinity) {
                 timer = setTimeout(() => {
                     if ([...entries.values()].some(entry => entry.discoveryAt && entry.discoveryAt <= now() &&
                         !entry.source && !entry.core && enabled(entry) && !context.wide)) reconcile();
@@ -381,7 +461,17 @@
                 if (id) pins.set(reason, id); else pins.delete(reason);
                 reconcile();
             },
-            setHidden(value) { hidden = value; pump(); },
+            setHidden(value) {
+                hidden = value;
+                if (hidden) {
+                    for (const entry of preloads.keys()) {
+                        entry.positionsRequested = false;
+                        cancelPreload(entry);
+                    }
+                    for (const entry of preloaded.keys()) removePreloaded(entry);
+                }
+                pump();
+            },
             updatePreferences() { official = read(storage, preferencesKey); reconcile(); },
             setOfficial(ids, value) {
                 if (!ids.length) return;

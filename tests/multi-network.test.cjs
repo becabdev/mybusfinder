@@ -33,6 +33,14 @@ function fixture(t, options = {}) {
             ...Transit,
             createSource(id) {
                 const controller = new AbortController();
+                const snapshot = () => Promise.resolve({
+                    message: {
+                        header: { timestamp: time / 1000 }, entity: [{ id: 'same', vehicle: {
+                            timestamp: time / 1000, vehicle: { id: 'same' }, trip: { tripId: 'T', routeId: 'R' },
+                            position: { latitude: 43.55, longitude: 7.02 }
+                        } }]
+                    }
+                });
                 const source = {
                     signal: controller.signal, dispose: () => controller.abort(),
                     available: type => type === 'vehpos', interval: () => 4000,
@@ -42,14 +50,11 @@ function fixture(t, options = {}) {
                     },
                     realtime() {
                         requests.push([id, 'positions']);
-                        return options.positions ? options.positions(id, controller.signal) : Promise.resolve({
-                            message: {
-                                header: { timestamp: day }, entity: [{ id: 'same', vehicle: {
-                                    timestamp: day, vehicle: { id: 'same' }, trip: { tripId: 'T', routeId: 'R' },
-                                    position: { latitude: 43.55, longitude: 7.02 }
-                                } }]
-                            }
-                        });
+                        return options.positions ? options.positions(id, controller.signal) : snapshot();
+                    },
+                    preloadPositions() {
+                        requests.push([id, 'preload']);
+                        return options.preload ? options.preload(id, controller.signal, snapshot) : snapshot();
                     }
                 };
                 sources.push([id, source]);
@@ -70,7 +75,7 @@ test('official defaults, overlap and identical feed identifiers', async t => {
     assert.deepEqual(manager.context.networks.map(entry => entry.id), ['city-a', 'city-b']);
     assert.equal(manager.entries.get('city-a').positions.vehicles.size, 1);
     assert.equal(manager.entries.get('city-b').positions.vehicles.size, 1);
-    assert(!requests.some(([id]) => id === 'remote'));
+    assert.deepEqual(requests.filter(([id]) => id === 'remote'), [['remote', 'preload']]);
     assert.notEqual(MultiNetwork.key('city-a', 'same'), MultiNetwork.key('city-b', 'same'));
     assert.deepEqual(MultiNetwork.split(MultiNetwork.key('mbf:org.test', 'vehicle:1')), ['mbf:org.test', 'vehicle:1']);
 });
@@ -170,11 +175,11 @@ test('realtime failure is isolated, backed off and recoverable', async t => {
     assert.equal(manager.entries.get('broken').errors.size, 0);
 });
 
-test('the shared queue starts at most six operations in a dense viewport', async t => {
+test('the queue reserves GPS slots in a dense viewport', async t => {
     const { manager, requests } = fixture(t, { positions: () => new Promise(() => {}) });
     manager.register(Array.from({ length: 30 }, (_, i) => descriptor('net-' + i, 43.55, 7.02)));
     manager.setView(view(43.55, 7.02));
-    assert.equal(requests.length, 6);
+    assert.equal(requests.length, 8);
     await tick();
     assert.equal(requests.filter(([, type]) => type === 'positions').length, 6);
 });
@@ -184,10 +189,36 @@ test('slow static loads do not block the first positions at the map centre', asy
     const others = Array.from({ length: 8 }, (_, index) => descriptor('overlap-' + index, 43.60 + index * 0.01, 7.02));
     manager.register([...others, descriptor('centre', 43.55, 7.02)]);
     manager.setView(view(43.55, 7.02));
-    assert.deepEqual(requests.slice(0, 2), [['centre', 'positions'], ['centre', 'core']]);
+    assert.deepEqual(requests.filter(([, type]) => type === 'positions').map(([id]) => id),
+        ['centre', 'overlap-0', 'overlap-1', 'overlap-2', 'overlap-3', 'overlap-4']);
+    assert.deepEqual(requests.find(([, type]) => type === 'core'), ['centre', 'core']);
     await tick();
     assert.equal(manager.entries.get('centre').positions.vehicles.size, 1);
     assert.equal(manager.entries.get('centre').core, undefined);
+});
+
+test('remote GPS snapshots are fetched in parallel and reused on arrival without loading remote schedules', async t => {
+    const pending = new Map();
+    const { manager, requests, events } = fixture(t, {
+        preload: (id, signal, snapshot) => new Promise(resolve => pending.set(id, { resolve, signal, snapshot }))
+    });
+    manager.register([descriptor('far', 49.4, 1.1), descriptor('centre', 43.55, 7.02),
+        descriptor('nearer', 44.1, 7.04), descriptor('middle', 46, 7.02)]);
+    manager.setView(view(43.55, 7.02));
+    await tick();
+    assert.deepEqual([...pending.keys()], ['nearer', 'middle']);
+    assert.equal(manager.entries.get('middle').source, undefined);
+    const { resolve, snapshot } = pending.get('nearer');
+    resolve(await snapshot());
+    await tick();
+    assert(pending.has('far'));
+    assert(!events.some(([kind, id]) => id === 'nearer' && kind === 'positions'));
+    manager.setView(view(44.1, 7.04));
+    assert.equal(manager.entries.get('nearer').positions.vehicles.size, 1);
+    assert(events.some(([kind, id]) => id === 'nearer' && kind === 'positions'));
+    manager.setOfficial(['middle'], false);
+    assert(pending.get('middle').signal.aborted);
+    assert(!requests.some(([id, kind]) => id === 'far' && kind !== 'preload'));
 });
 
 test('official positions and departures sharing one endpoint use one request', async t => {

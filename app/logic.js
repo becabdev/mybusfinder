@@ -2039,17 +2039,14 @@ let globalStopSpinner = null;
 let HorairesCharges = false;
 
 function showUpdatePopupPourHoraires() {
-    const query = new URLSearchParams({ lang: window.i18n?.currentLang || 'fr', network: window.ACTIVE_NETWORK });
+    const network = contextualDetailNetwork()?.id || window.ACTIVE_NETWORK;
+    const query = new URLSearchParams({ lang: window.i18n?.currentLang || 'fr', network });
     window.open('schedule.html?' + query, '_blank');
 }
 
 function showUpdatePopupLocalBus(link) {
     const popup = document.getElementById('update-popup');
-    document.getElementById('network-directory').hidden = true;
-    document.getElementById('network-directory-back').hidden = true;
-    directoryUrl = null;
     networkManager?.pin('webview', null);
-    refreshAlertDemand();
     const boutonFermer = document.getElementById('close-popup');
     boutonFermer.style.display = 'none';
     const iframe = document.getElementById('webview-frame');
@@ -2086,21 +2083,21 @@ function showUpdatePopup(link) {
     const iframe = document.getElementById('webview-frame');
     const url = new URL(link, location.href);
     url.searchParams.set('lang', i18n.currentLang);
-    const contextual = url.origin === location.origin && /\/(schedule|alerts)\.html$/.test(url.pathname);
-    const back = document.getElementById('network-directory-back');
-    back.hidden = !contextual;
-    back.onclick = contextual ? () => openNetworkDirectory(new URL(url.pathname, location.href)) : null;
-    if (contextual && !url.searchParams.has('network')) return openNetworkDirectory(url);
-    if (contextual) {
-        const id = url.searchParams.get('network');
-        if (!requireEnabledNetwork(id)) return;
+    const sameOrigin = url.origin === location.origin;
+    const contextual = sameOrigin && /\/(schedule|alerts)\.html$/.test(url.pathname);
+    let id = url.searchParams.get('network');
+    if (contextual && networkManager) {
+        const entry = id ? requireEnabledNetwork(id) : contextualDetailNetwork(url.pathname.endsWith('/alerts.html'));
+        if (!entry) {
+            if (!id) toastBottomRight.info(contextMessage());
+            return;
+        }
+        id = entry.id;
         networkManager.pin('webview', id);
-    } else if (url.origin === location.origin && !url.searchParams.has('network')) {
-        url.searchParams.set('network', window.ACTIVE_NETWORK);
+    } else {
+        networkManager?.pin('webview', null);
     }
-    directoryUrl = null;
-    refreshAlertDemand();
-    document.getElementById('network-directory').hidden = true;
+    if (sameOrigin) url.searchParams.set('network', id || window.ACTIVE_NETWORK);
     iframe.hidden = false;
     popup.classList.remove('closepop');
     document.querySelector('.popup-content').style.position = 'relative';
@@ -2266,10 +2263,6 @@ function closeUpdatePopup() {
 
     iframe.removeAttribute('src');
     iframe.hidden = false;
-    document.getElementById('network-directory').hidden = true;
-    directoryUrl = null;
-    refreshAlertDemand();
-    document.getElementById('network-directory-back').hidden = true;
     networkManager?.pin('webview', null);
     if (!navWindow || navWindow.closed) {
         networkManager?.pin('navigation', null);
@@ -8922,7 +8915,6 @@ function tickTransportClock() {
     }
     if (vehiclePrediction) queuePredictionRender('horloge');
     else updateVehicleViewport();
-    if (directoryUrl?.pathname.endsWith('/alerts.html')) updateNetworkDirectory();
     if (openVehicleMarker) {
         updateVehiclePopupTimes(openVehicleMarker, now);
         updateVehicleAlert(openVehicleMarker, now);
@@ -8959,8 +8951,7 @@ function updateTripExpiry(now) {
     tripExpiry = Infinity;
     for (const entry of networkManager?.entries.values() || []) {
         const updates = Transit.liveUpdates(entry.trips, now);
-        for (const update of updates) tripExpiry = Math.min(tripExpiry, update.timestamp + 90);
-        if (updates.length && entry.trips.timestamp !== null) tripExpiry = Math.min(tripExpiry, entry.trips.timestamp + 90);
+        for (const update of updates) tripExpiry = Math.min(tripExpiry, update.timestamp + Transit.REALTIME_MAX_AGE);
     }
 }
 
@@ -9289,9 +9280,14 @@ function requestTransportRenderFrame() {
         const open = openVehicleMarker;
         const previousLine = open?.line;
         const wasDense = markerPool.active.size > 280;
-        const priority = open?._network ?? mapVisitNetwork;
-        const priorityIndex = ids.indexOf(priority);
-        if (priorityIndex > 0) ids.unshift(ids.splice(priorityIndex, 1)[0]);
+        if (ids.length > 1) {
+            const priorities = new Map(ids.map(id => {
+                const entry = networkManager.entries.get(id);
+                const distance = id === open?._network ? -1 : entry?.location ? distanceToNetwork(entry) : Infinity;
+                return [id, distance];
+            }));
+            ids.sort((a, b) => priorities.get(a) - priorities.get(b));
+        }
         const start = performance.now();
         let linesChanged = false, associationsChanged = false, rendered = false, refreshPopup = false;
         for (const network of ids) {
@@ -11391,7 +11387,6 @@ function updateNetworkContext(context) {
     const message = contextMessage();
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
-    updateNetworkDirectory();
     refreshAlertDemand();
     if (networkSettingsView) networkSettingsView();
     updateLinesDisplay();
@@ -11502,7 +11497,6 @@ function networkDataChanged(kind, entry) {
         return;
     }
     if (kind === 'serviceAlerts') {
-        updateNetworkDirectory();
         if (openVehicleMarker?._network === entry.id) updateVehicleAlert(openVehicleMarker);
         return;
     }
@@ -11537,7 +11531,6 @@ function networkDataChanged(kind, entry) {
     const message = contextMessage();
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
-    updateNetworkDirectory();
     MenuManager.container && MenuManager._updateContextMessage();
 }
 
@@ -11810,8 +11803,6 @@ function _applyAccentToModal(rootEl, accentHex) {
 }
 
 let networkSettingsView;
-let directoryUrl;
-let directoryRenderKey;
 const networkLabels = {
     vehiclesInService: 'Véhicules en service', myNetworks: 'Mes réseaux', noEnabled: 'Aucun réseau activé. Gérez vos réseaux pour les afficher.',
     zoomForNetworks: 'Zoomez pour consulter les véhicules et les horaires.', networksDisabled: 'Les réseaux de cette zone sont désactivés.',
@@ -11849,9 +11840,6 @@ function contextMessage(view = 'map') {
 function refreshAlertDemand() {
     if (!networkManager) return;
     const entries = new Set();
-    if (directoryUrl?.pathname.endsWith('/alerts.html')) {
-        for (const entry of networkManager.context.networks) if (entry.alerts) entries.add(entry.id);
-    }
     if (openVehicleMarker) entries.add(openVehicleMarker._network);
     networkManager.observeAlerts([...entries]);
 }
@@ -11875,126 +11863,27 @@ function updateVehicleAlert(marker, now = Date.now() / 1000) {
     label.hidden = !titles.length;
 }
 
-function openNetworkDirectory(url) {
-    directoryUrl = url;
-    directoryRenderKey = null;
-    document.getElementById('network-directory-back').hidden = true;
-    const popup = document.getElementById('update-popup');
-    const frame = document.getElementById('webview-frame');
-    frame.removeAttribute('src');
-    frame.hidden = true;
-    networkManager?.pin('webview', null);
-    document.getElementById('network-directory').hidden = false;
-    popup.classList.remove('closepop');
-    popup.classList.add('is-open');
-    updateNetworkDirectory();
-    refreshAlertDemand();
-}
+function contextualDetailNetwork(alerts = false) {
+    if (!networkManager) return;
+    const preferred = networkManager.entries.get(mapVisitNetwork || window.ACTIVE_NETWORK);
+    const nearby = networkManager.context.networks;
+    if (!nearby.length && preferred && networkManager.enabled(preferred)) return preferred;
 
-function updateNetworkDirectory() {
-    if (!directoryUrl) return;
-    const alerts = directoryUrl.pathname.endsWith('/alerts.html');
-    const entries = (networkManager?.context.networks || []).filter(entry => !alerts || entry.alerts);
-    const host = document.getElementById('network-directory');
-    const message = contextMessage('directory');
-    const summaries = new Map();
-    if (alerts) for (const entry of entries) summaries.set(entry.id,
-        Transit.activeServiceAlerts(entry.serviceAlerts, Date.now() / 1000).map(([id, alert]) =>
-            [networkKey(entry.id, id), Transit.localizedAlertText(alert.headerText, i18n.currentLang)]).filter(([, header]) => header));
-    const signature = JSON.stringify([alerts, message, entries.map(entry => [entry.id, entry.core?.revision,
-        !!entry.core, entry.errors.has('serviceAlerts'), summaries.get(entry.id)])]);
-    if (directoryRenderKey === signature) return;
-    directoryRenderKey = signature;
-    const query = host.querySelector('input')?.value || '';
-    const focus = host.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
-    host.replaceChildren();
-    const heading = document.createElement('h2');
-    heading.textContent = alerts ? 'Perturbations' : t('schedule');
-    host.append(heading);
-    if (message || !entries.length) {
-        const status = document.createElement('p');
-        status.setAttribute('role', 'status');
-        status.textContent = message || 'Aucun flux de perturbations dans cette zone.';
-        host.append(status);
+    let candidates = nearby.length ? nearby : [...networkManager.entries.values()].filter(networkManager.enabled);
+    if (alerts) {
+        const withAlerts = candidates.filter(entry => entry.alerts);
+        if (withAlerts.length) candidates = withAlerts;
     }
-    const search = document.createElement('input');
-    search.type = 'search';
-    search.placeholder = 'Rechercher un réseau ou une ligne';
-    search.setAttribute('aria-label', search.placeholder);
-    search.value = query;
-    const list = document.createElement('div');
-    if (!alerts && entries.length) host.append(search);
-    const rows = [];
-    for (const entry of entries) {
-        const section = document.createElement('section');
-        const title = document.createElement('h3');
-        title.textContent = entry.name;
-        const overview = document.createElement('button');
-        overview.type = 'button';
-        overview.className = 'ns-item';
-        overview.textContent = alerts ? 'Voir les perturbations' : 'Toutes les lignes et les favoris';
-        const open = route => {
-            const url = new URL(directoryUrl);
-            url.searchParams.set('network', entry.id);
-            if (route) url.searchParams.set('route', route);
-            directoryUrl = null;
-            showUpdatePopup(url.href);
-        };
-        overview.onclick = () => open();
-        section.append(title, overview);
-        list.append(section);
-        const lines = [];
-        if (alerts) {
-            const titles = summaries.get(entry.id);
-            const details = document.createElement('ul');
-            for (const [id, header] of titles) {
-                const item = document.createElement('li');
-                item.dataset.alert = id;
-                item.textContent = header;
-                details.append(item);
-            }
-            if (titles.length) section.append(details);
-            else {
-                const status = document.createElement('p');
-                status.textContent = entry.errors.has('serviceAlerts') ? networkText('networkUnavailable') :
-                    entry.serviceAlerts ? 'Aucune perturbation active.' : networkText('networkLoading');
-                section.append(status);
-            }
-        } else {
-            const sorted = Object.entries(entry.core?.routes || {}).sort(([id, a], [other, b]) =>
-                (a.s || a.l || id).localeCompare(b.s || b.l || other, undefined, { numeric: true }));
-            // The legacy timetable provides line, destination, stop and date filters for the whole network.
-            const lineList = document.createElement('div');
-            lineList.className = 'network-directory-lines';
-            section.append(lineList);
-            for (const [id, route] of sorted) {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'ns-item network-directory-line';
-                const number = document.createElement('span');
-                number.textContent = route.s || id;
-                const color = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#444444';
-                number.style.backgroundColor = color;
-                number.style.color = /^[a-f0-9]{6}$/i.test(route.t || '') ? '#' + route.t : getTextColor(color);
-                button.append(number, document.createTextNode(route.l || ''));
-                button.onclick = () => open(id);
-                lineList.append(button);
-                lines.push([button, normalizedSearch([route.s, route.l, id].join(' '))]);
-            }
+    if (candidates.includes(preferred)) return preferred;
+    let nearest, distance = Infinity;
+    for (const entry of candidates) {
+        const candidate = entry.location ? distanceToNetwork(entry) : Infinity;
+        if (!nearest || candidate < distance) {
+            nearest = entry;
+            distance = candidate;
         }
-        rows.push({ section, lines, name: normalizedSearch(entry.name + ' ' + entry.region) });
     }
-    search.oninput = () => {
-        const value = normalizedSearch(search.value);
-        for (const { section, lines, name } of rows) {
-            const matchesNetwork = name.includes(value);
-            for (const [line, label] of lines) line.hidden = !matchesNetwork && !label.includes(value);
-            section.hidden = !matchesNetwork && lines.every(([line]) => line.hidden);
-        }
-    };
-    host.append(list);
-    if (query) search.oninput();
-    if (focus) search.focus({ preventScroll: true });
+    return nearest;
 }
 
 async function closeNetworkSwitcher() {

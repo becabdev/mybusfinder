@@ -4081,40 +4081,6 @@ button.bs-departure-pill:focus-visible {
     .network-settings-switch-track::before { transition: none; }
 }
 
-#network-directory input[type="search"] {
-    box-sizing: border-box;
-    width: 100%;
-    padding: 10px 12px;
-    border: 1px solid #8894a3;
-    border-radius: 10px;
-    color: #172234;
-    background: #fff;
-    font: inherit;
-}
-
-#network-directory {
-    box-sizing: border-box;
-    height: 100%;
-    overflow: auto;
-    padding: 18px clamp(12px, 4vw, 36px);
-    background: #f3f5f8;
-    color: #172234;
-}
-#network-directory h3 { margin: 16px 0 6px; }
-#network-directory .ns-item { color: inherit; background: white; margin-bottom: 4px; text-align: start; }
-#network-directory .network-directory-line { justify-content: flex-start; }
-.network-directory-line span { min-width: 2em; text-align: center; padding: 3px 6px; border-radius: 6px; flex-shrink: 0; }
-#network-directory-back { min-height: 36px; color: #172234; background: #f3f5f8; margin: 0; }
-#network-directory-back:not([hidden]) + #network-directory + #webview-frame { height: calc(100% - 36px); }
-#network-directory[hidden], #webview-frame[hidden], #network-directory-back[hidden], #network-directory [hidden] { display: none !important; }
 .menu-network-heading { color: white; font-size: 1.12rem; margin: 10px 15px 6px; }
 .menu-network-status { color: white; margin: 8px 15px; }
 .vehicle-network-name { opacity: 0.78; font-size: 0.82em; }
-@media (prefers-color-scheme: dark) {
-    #network-directory, #network-directory-back {
-        background: #1a1a24;
-        color: #f1f1f5;
-    }
-    #network-directory .ns-item { background: #25252f; }
-}
-#network-directory-back:not([hidden]) { width: auto; margin-inline: auto; }
