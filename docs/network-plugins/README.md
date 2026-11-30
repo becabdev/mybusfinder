@@ -63,6 +63,18 @@ Avant activation sur BecabConnect, fusionnez le bloc `match /mbfPluginAccounts/{
 
 Le [Store communautaire](STORE.md) publie des copies distinctes des manifestes privés, conserve les versions et permet de les installer depuis BecabConnect. Le guide couvre les fonctions Firebase, les index, les règles et la mise en production.
 
+### Accès au Store depuis Nightly
+
+Le Store autorise par défaut `https://mybusfinder.fr`, `https://www.mybusfinder.fr` et `https://nightly.mybusfinder.fr`. Si `MBF_STORE_ORIGINS` est déjà défini dans `functions/plugin-store/.env` ou `functions/plugin-store/.env.<projet>`, ajoutez l’origine Nightly à la liste avant le déploiement. Pour les émulateurs, vérifiez aussi `functions/plugin-store/.env.local` s’il existe.
+
+Après la fusion et le déploiement des règles et index BecabConnect, déployez le codebase du Store.
+
+```sh
+firebase deploy --config firebase.store.json --project mybusfinder-becabdev --only functions:mbf-store
+```
+
+Le prévol HTTP `OPTIONS` envoyé depuis Nightly doit répondre `204` avec `Access-Control-Allow-Origin: https://nightly.mybusfinder.fr`. Si l’URL de la fonction renvoie `404`, vérifiez le projet, la région et le nom de la fonction déployée.
+
 ## Tests locaux
 
 Lancez les tests Node avec Node.js 24 ou ultérieur.

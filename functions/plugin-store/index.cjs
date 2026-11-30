@@ -11,11 +11,14 @@ const { verifyFeeds } = require('./feed-check.cjs');
 const { StoreError, shape } = require('./model.cjs');
 
 const region = 'europe-west1';
-const origins = defineString('MBF_STORE_ORIGINS', { default: 'https://mybusfinder.fr,https://www.mybusfinder.fr' });
+const origins = defineString('MBF_STORE_ORIGINS', {
+    default: ['https://mybusfinder.fr', 'https://www.mybusfinder.fr', 'https://nightly.mybusfinder.fr'].join(',')
+});
 initializeApp();
 const db = getFirestore();
 const documentId = () => FieldPath.documentId();
-const options = { region, maxInstances: 6, concurrency: 12, timeoutSeconds: 30, memory: '256MiB' };
+// The request handler applies the CORS policy in both Firebase and the emulator.
+const options = { region, cors: false, maxInstances: 6, concurrency: 12, timeoutSeconds: 30, memory: '256MiB' };
 const fields = {
     discover: [], search: ['q', 'country', 'region', 'mode', 'live', 'sort', 'rating', 'published', 'updated', 'cursor'],
     detail: ['id', 'personal'], history: ['id', 'cursor'], reviewList: ['id', 'cursor'],

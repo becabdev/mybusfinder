@@ -37,6 +37,32 @@ async function http(action, input = {}, token, expected = 200) {
     return data.result;
 }
 
+async function checkPreflight() {
+    const origins = ['https://mybusfinder.fr', 'https://www.mybusfinder.fr', 'https://nightly.mybusfinder.fr'];
+    const denied = 'https://other.mbf.test';
+    for (const endpoint of ['mbfPluginStore', 'mbfPluginStorePublish']) {
+        for (const origin of [...origins, denied]) {
+            const response = await fetch(functionsOrigin + '/' + endpoint, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: origin,
+                    'Access-Control-Request-Method': 'POST',
+                    'Access-Control-Request-Headers': 'authorization,content-type'
+                },
+                signal: AbortSignal.timeout(15000)
+            });
+            const allowed = origin !== denied;
+            assert.equal(response.status, allowed ? 204 : 403, endpoint + ' · ' + origin);
+            assert.equal(response.headers.get('access-control-allow-origin'), allowed ? origin : null);
+            if (allowed) {
+                assert.match(response.headers.get('access-control-allow-methods'), /\bPOST\b/);
+                assert.match(response.headers.get('access-control-allow-headers'), /\bAuthorization\b/i);
+                assert.match(response.headers.get('access-control-allow-headers'), /\bContent-Type\b/i);
+            }
+        }
+    }
+}
+
 async function person(tag, { admin = false, verified = true } = {}) {
     const email = tag + '-' + randomBytes(5).toString('hex') + '@mbf.test';
     const password = 'local-fixture-password';
@@ -112,6 +138,7 @@ async function waitFor(operation, predicate) {
 }
 
 async function run() {
+    await checkPreflight();
     const [author, installer, moderator, outsider, limited, manual] = await Promise.all([
         person('auteur'), person('installation'), person('moderateur', { admin: true }), person('autre', { verified: false }),
         person('limite'), person('association')
