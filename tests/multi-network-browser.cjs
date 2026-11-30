@@ -25,6 +25,7 @@ const replies = new Map();
 const requestLog = [];
 let configuration;
 let failNice = false;
+let palmbusStopSnapshot;
 
 function scheduleTime(epoch) {
     return new Date(epoch * 1000).toISOString().slice(11, 19);
@@ -71,12 +72,15 @@ function loadFixture() {
             feeds[kind] = 'https://example.org/' + id + '/' + kind;
             replies.set(base + '/proxy-cors/proxy_' + kind + '.php', () => {
                 if (failNice && id === 'lignesdazur' && kind === 'vehpos') return [503, {}];
-                const now = Math.floor(Date.now() / 1000);
+                const atStop = id === 'palmbus' && kind === 'vehpos' && palmbusStopSnapshot;
+                const now = atStop || Math.floor(Date.now() / 1000);
                 const entities = trips.map((trip, index) => {
                     const descriptor = { tripId: trip.trip_id, routeId: 'R', startDate: serviceDate, directionId: 0 };
                     return kind === 'vehpos' ? { id: 'E' + index, vehicle: {
                         trip: descriptor, vehicle: { id: 'V' + index, label: 'Bus ' + index }, timestamp: now - 2,
-                        position: { latitude: lat + index / 100000, longitude: lon + ((now - epoch) * 8 + index) / 100000, speed: 8, bearing: 90 }
+                        ...(atStop && index === 0 ? { currentStatus: 1, currentStopSequence: 2, stopId: 'B', occupancyStatus: 5 } : {}),
+                        position: { latitude: lat + index / 100000, longitude: lon + ((now - epoch) * 8 + index) / 100000,
+                            speed: atStop && index === 0 ? 0 : 8, bearing: 90 }
                     } } : { id: 'E' + index, tripUpdate: {
                         trip: descriptor, timestamp: now,
                         stopTimeUpdate: [{ stopId: 'B', stopSequence: 2, departure: { time: epoch + 400, delay: 60 } }]
@@ -115,7 +119,8 @@ const accountFixture = `
             } };
             if (name !== 'users') return { ...emptyCollection, doc: () => ({ collection: () => emptyCollection }) };
             return { doc: () => ({
-                get: async () => snapshots({}),
+                get: () => new URLSearchParams(location.search).has('slow-settings')
+                    ? new Promise(() => {}) : Promise.resolve(snapshots({})),
                 onSnapshot(listener) { listeners.add(listener); return () => listeners.delete(listener); },
                 set: async data => accountWrites.push(data),
                 update: async () => {}
@@ -226,7 +231,8 @@ async function run() {
             localStorage.setItem('premiereUtilisation', 'true');
             localStorage.setItem('isStandardView', 'true');
             localStorage.setItem('preferredLanguage', 'fr');
-            localStorage.setItem('improvedVehiclePositions', 'true');
+            if (new URLSearchParams(location.search).has('slow-settings')) localStorage.removeItem('improvedVehiclePositions');
+            else localStorage.setItem('improvedVehiclePositions', 'true');
             window.longTasks = [];
             new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => entry.duration)))
                 .observe({ type: 'longtask', buffered: true });
@@ -396,6 +402,25 @@ async function run() {
         assert.deepEqual(popupColors.featured, Array(4).fill(popupColors.automatic));
         assert.equal(popupColors.custom, 'rgb(255, 0, 0)');
 
+        palmbusStopSnapshot = await evaluate(`(() => {
+            const marker = markerPool.get(${key('palmbus', 'V0')});
+            marker.openPopup();
+            window.liveVehiclePopup = marker.getPopup();
+            return networkManager.entries.get('palmbus').positions.order;
+        })()`);
+        try {
+            await evaluate('networkManager.refresh()');
+            await expect(`(() => {
+                const marker = markerPool.get(${key('palmbus', 'V0')});
+                const popup = marker.getPopup();
+                return popup === liveVehiclePopup && popup.getElement().querySelector('.stops-header').textContent.includes(t('dooropen')) &&
+                    !popup.getElement().querySelector('.stops-section').textContent.includes('Palm Bus Alpha');
+            })()`);
+        } finally {
+            palmbusStopSnapshot = null;
+            await evaluate(`markerPool.get(${key('palmbus', 'V0')}).closePopup(); delete window.liveVehiclePopup`);
+        }
+
         await checkBottomSheetScroll(app);
         await evaluate("document.getElementById('bs-network-lines').click()");
         await expect("document.querySelectorAll('.menu-network-heading').length === 2");
@@ -500,6 +525,13 @@ async function run() {
         await account.expect("networkManager.enabled(networkManager.entries.get('palmbus')) && !networkManager.enabled(networkManager.entries.get('lignesdazur'))");
         assert.equal(account.exceptions.length, 0, JSON.stringify(account.exceptions));
         await account.close();
+
+        const slowAccount = await tab('', false, '&account-fixture&slow-settings');
+        await slowAccount.expect(`MBF_Auth.initialSettingsPending &&
+            markerPool.get(${key('palmbus', 'V0')})?.getElement() &&
+            vehiclePrediction.engine.get(${key('palmbus', 'V0')})`);
+        assert.equal(slowAccount.exceptions.length, 0, JSON.stringify(slowAccount.exceptions));
+        await slowAccount.close();
         console.log('Browser scenarios passed on desktop, mobile Chromium emulation and a mocked account.');
     } finally {
         clearTimeout(deadline);

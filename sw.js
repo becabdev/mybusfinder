@@ -43,7 +43,8 @@ self.addEventListener('fetch', event => {
       || /\/locales\/[a-z-]+\.json$/i.test(pathname);
     const staticGtfs = pathname.endsWith('/proxy_gtfs.php')
       && ['core', 'routes', 'stops', 'route', 'trip_index'].includes(searchParams.get('action'));
-    const useHttpCache = event.request.method === 'GET' && (staticFile || staticGtfs);
+    const staticGeometry = pathname.endsWith('/proxy_geojson.php');
+    const useHttpCache = event.request.method === 'GET' && (staticFile || staticGtfs || staticGeometry);
     event.respondWith(
       fetch(event.request, useHttpCache ? undefined : { cache: 'no-store' })
         .catch(() => {

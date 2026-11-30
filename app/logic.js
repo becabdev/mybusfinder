@@ -3414,6 +3414,7 @@ function vehicleIcon(color) {
     VehicleDivIcon ||= L.DivIcon.extend({
         createIcon(oldIcon) {
             const icon = L.DivIcon.prototype.createIcon.call(this, oldIcon);
+            icon.replaceChildren(this.options.template.content.cloneNode(true));
             const id = 'vehicle-arrow-' + L.stamp(icon);
             icon.querySelector('linearGradient').id = id;
             icon.querySelector('.marker-arrow-path').setAttribute('stroke', 'url(#' + id + ')');
@@ -3487,17 +3488,19 @@ function vehicleIcon(color) {
         </svg>
     `;
 
-    const icon = new VehicleDivIcon({
-        className: "my-custom-pin-enhanced",
-        iconAnchor: [0, 0],
-        popupAnchor: [0, -5],
-        html: `
+    const template = document.createElement('template');
+    template.innerHTML = `
             <div style="position: relative;" class="marker-container">
                 <span style="${markerHtmlStyles}" class="marker-icon enhanced-marker">
                     ${arrowSvg}
                 </span>
             </div>
-        `.replace(/>\s+</g, '><').trim()
+        `.replace(/>\s+</g, '><').trim();
+    const icon = new VehicleDivIcon({
+        className: "my-custom-pin-enhanced",
+        iconAnchor: [0, 0],
+        popupAnchor: [0, -5],
+        template
     });
     vehicleIconCache.set(color, icon);
     return icon;
@@ -3586,7 +3589,7 @@ const vehicleMarkerEvents = {
         queueMicrotask(() => {
             if (this.getPopup() === event.popup && !this.isPopupOpen()) {
                 this.unbindPopup();
-                this._popupAppearance = this._lastStopsHeader = this._lastNextStopsHTML = null;
+                this._popupAppearance = this._lastStopsHeader = this._lastNextStopsHTML = this._popupTimes = null;
             }
         });
     }
@@ -3705,14 +3708,15 @@ let selectedLines = [];
 
 
 function removeRouteGeometry(entry) {
+    if (entry.geometryFrame != null) cancelAnimationFrame(entry.geometryFrame);
+    entry.geometryFrame = entry.geometryPayload = null;
     if (!entry.geometry) return;
-    const layers = new Set(entry.geometry.layers);
-    geoJsonLines = geoJsonLines.filter(layer => !layers.has(layer));
-    for (const layer of layers) {
+    geoJsonLines = geoJsonLines.filter(layer => layer._mbfNetwork !== entry.id);
+    for (const layer of entry.geometry.layers) {
         map.removeLayer(layer);
         routeBoundsById.delete(layer.feature.properties.route_id);
     }
-    map.removeLayer(entry.geometry.renderer);
+    if (entry.geometry.renderer) map.removeLayer(entry.geometry.renderer);
     entry.geometry = null;
 }
 
@@ -3723,41 +3727,106 @@ function routeGeometryColor(feature) {
 function loadGeoJsonLines(entry) {
     if (entry.geometry || entry.geometryRequest || entry.plugin?.options.routeShapes === false ||
         !entry.source || !entry.live || Date.now() < (entry.geometryRetryAt || 0)) return;
+    if (entry.geometryPayload != null) {
+        queueRouteGeometry(entry);
+        return;
+    }
     const source = entry.source;
     entry.geometryRequest = source.geometry().then(({ data }) => {
         if (entry.source !== source || !entry.live) return;
-        const renderer = L.canvas();
-        const layers = [];
-        for (const feature of data.features || []) {
-            const type = feature.geometry?.type;
-            if (feature.properties?.route_id == null || (type !== 'LineString' && type !== 'MultiLineString')) continue;
-            const id = networkKey(entry.id, feature.properties.route_id);
-            const routeFeature = {
-                type: 'Feature', properties: { ...feature.properties, route_id: id }, geometry: { type }
-            };
-            const coordinates = L.GeoJSON.coordsToLatLngs(feature.geometry.coordinates, type === 'MultiLineString' ? 1 : 0);
-            const layer = L.polyline(coordinates, {
-                renderer, color: routeGeometryColor(routeFeature),
-                weight: 6, opacity: 0.7, lineJoin: 'round', lineCap: 'round',
-                className: 'bus-line', dashArray: String(feature.properties.route_type) === '3' ? '5, 5' : null
-            });
-            layer.feature = routeFeature;
-            layer._mbfNetwork = entry.id;
-            layers.push(layer);
-        }
-        entry.geometry = { renderer, layers };
-        for (const layer of layers) {
-            const id = layer.feature.properties.route_id;
-            if (!routeBoundsById.has(id)) routeBoundsById.set(id, L.latLngBounds());
-            routeBoundsById.get(id).extend(layer.getBounds());
-            geoJsonLines.push(layer);
-        }
-        updateLinesDisplay();
+        const awaitingVehicles = !entry.positions && !entry.errors.has('positions');
+        if (!awaitingVehicles && !entry.positions?.vehicles.size &&
+            !selectedLines.some(line => networkOf(line) === entry.id)) return;
+        entry.geometryPayload = data;
+        queueRouteGeometry(entry);
     }).catch(error => {
         if (error.name !== 'AbortError' && entry.source === source) entry.geometryRetryAt = Date.now() + 60000;
     }).finally(() => {
         if (entry.source === source) entry.geometryRequest = null;
     });
+}
+
+function queueRouteGeometry(entry) {
+    if (entry.geometryFrame != null || entry.geometryPayload == null ||
+        (!entry.markerIds?.size && !selectedLines.some(line => networkOf(line) === entry.id))) return;
+    // Give the vehicle markers a paint before parsing a potentially large route catalogue.
+    entry.geometryFrame = requestAnimationFrame(() => {
+        entry.geometryFrame = requestAnimationFrame(() => {
+            entry.geometryFrame = null;
+            if (!entry.live || !entry.source || entry.geometryPayload == null) return;
+            const payload = entry.geometryPayload;
+            entry.geometryPayload = null;
+            try {
+                const data = typeof payload === 'string' ? JSON.parse(payload) : payload;
+                const featuresByLine = new Map();
+                for (const feature of data.features || []) {
+                    const type = feature.geometry?.type;
+                    if (feature.properties?.route_id == null || (type !== 'LineString' && type !== 'MultiLineString') ||
+                        !Array.isArray(feature.geometry.coordinates)) continue;
+                    const id = networkKey(entry.id, feature.properties.route_id);
+                    const { coordinates } = feature.geometry;
+                    feature.geometry.coordinates = type === 'MultiLineString'
+                        ? coordinates.map(packLineCoordinates) : packLineCoordinates(coordinates);
+                    if (!featuresByLine.has(id)) featuresByLine.set(id, []);
+                    featuresByLine.get(id).push(feature);
+                }
+                entry.geometry = { renderer: null, featuresByLine, layers: [] };
+                updateLinesDisplay();
+            } catch (error) {
+                entry.geometryRetryAt = Date.now() + 60000;
+                console.warn('Tracés du réseau indisponibles', entry.id, error);
+            }
+        });
+    });
+}
+
+function packLineCoordinates(coordinates) {
+    // Two-dimensional GeoJSON points fit in pairs of doubles without rounding.
+    if (!Array.isArray(coordinates) || !coordinates.length || coordinates[0]?.length !== 2) return coordinates;
+    const points = new Float64Array(coordinates.length * 2);
+    for (let i = 0; i < coordinates.length; i++) {
+        const point = coordinates[i];
+        if (point?.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return coordinates;
+        points[2 * i] = point[0];
+        points[2 * i + 1] = point[1];
+    }
+    return points;
+}
+
+function routeLatLngs(coordinates) {
+    if (!(coordinates instanceof Float64Array)) return L.GeoJSON.coordsToLatLngs(coordinates, 0);
+    const points = new Array(coordinates.length / 2);
+    for (let i = 0; i < points.length; i++) points[i] = new L.LatLng(coordinates[2 * i + 1], coordinates[2 * i]);
+    return points;
+}
+
+function prepareRouteGeometry(entry, id) {
+    const geometry = entry?.geometry;
+    const features = geometry?.featuresByLine.get(id);
+    if (!features) return;
+    geometry.featuresByLine.delete(id);
+    geometry.renderer ??= L.canvas();
+    const bounds = L.latLngBounds();
+    for (const feature of features) {
+        const { type, coordinates } = feature.geometry;
+        const route = { type: 'Feature', properties: { ...feature.properties, route_id: id }, geometry: { type } };
+        try {
+            const positions = type === 'MultiLineString' ? coordinates.map(routeLatLngs) : routeLatLngs(coordinates);
+            const layer = L.polyline(positions, {
+                renderer: geometry.renderer, color: routeGeometryColor(route),
+                weight: 6, opacity: 0.7, lineJoin: 'round', lineCap: 'round',
+                className: 'bus-line', dashArray: String(feature.properties.route_type) === '3' ? '5, 5' : null
+            });
+            layer.feature = route;
+            layer._mbfNetwork = entry.id;
+            bounds.extend(layer.getBounds());
+            geometry.layers.push(layer);
+            geoJsonLines.push(layer);
+        } catch (error) {
+            console.warn('Tracé de ligne invalide', id, error);
+        }
+    }
+    if (bounds.isValid()) routeBoundsById.set(id, bounds);
 }
 
 const stopClustersById = new Map();
@@ -3945,13 +4014,13 @@ function unmountNetworkStatic(entry) {
 
 function filterByLine(lineId) {
     const entry = networkManager?.entries.get(networkOf(lineId));
-    if (entry) loadGeoJsonLines(entry);
     const lineIndex = selectedLines.indexOf(lineId);
 
     if (lineIndex !== -1) {
         selectedLines.splice(lineIndex, 1);
     } else {
         selectedLines.push(lineId);
+        if (entry) loadGeoJsonLines(entry);
     }
 
     updateLinesDisplay();
@@ -3997,15 +4066,14 @@ function updateLinesDisplay() {
     if (!map) return;
     const selected = new Set(selectedLines);
     const filteredNetworks = new Set(selectedLines.map(networkOf));
-    const inContext = marker => marker === openVehicleMarker || selected.has(marker.line) || visibleNetworkIds.has(marker._network);
     const buffered = map.getBounds().pad(0.25);
     const dense = map.getZoom() < 12 || markerPool.active.size > 280;
-    const activeLinesSet = new Set();
-    markerPool.active.forEach((marker) => {
-        if (inContext(marker) && marker.line) {
-            activeLinesSet.add(marker.line);
-        }
-    });
+    const activeLinesSet = new Set(selected);
+    if (openVehicleMarker?.line) activeLinesSet.add(openVehicleMarker.line);
+    for (const entry of networkManager?.context.networks || []) {
+        for (const id of entry.activeLineIds || []) activeLinesSet.add(id);
+    }
+    for (const id of activeLinesSet) prepareRouteGeometry(networkManager.entries.get(networkOf(id)), id);
     
     geoJsonLines.forEach(layer => {
         const routeId = layer.feature.properties.route_id;
@@ -8250,7 +8318,7 @@ function applyVehiclePredictionPreference() {
         const debug = new URLSearchParams(location.search);
         vehiclePrediction = {
             metrics: debug.has('debug') ? { ticks: 0, showPositions: debug.has('gps') || debug.has('positions'), traceId: debug.get('trace'), trace: [] } : null,
-            engine: VehiclePrediction.createEngine(), rendering: new Set()
+            engine: VehiclePrediction.createEngine(), renderToken: {}, rendering: new Set()
         };
     } else {
         clearVehiclePrediction();
@@ -8276,7 +8344,7 @@ function predictionGeometry(entry) {
     const revision = entry.core?.revision;
     if (entry.predictionGeometry?.revision !== revision || !entry.predictionGeometry) {
         entry.predictionGeometry?.request?.abort();
-        entry.predictionGeometry = { revision, shapes: new Map(), routes: new WeakMap(), points: 0, retryAt: 0 };
+        entry.predictionGeometry = { revision, shapes: new Map(), routes: new WeakMap(), renderToken: {}, generation: 0, points: 0, retryAt: 0 };
     }
     return entry.predictionGeometry;
 }
@@ -8319,6 +8387,7 @@ function loadPredictionShapes(entry, prediction, needed) {
             prediction.shapes.set(id, shape ? { shape, points: rows.length } : null);
             if (shape) prediction.points += rows.length;
         }
+        prediction.generation++;
         scheduleTransportRender(entry.id);
     }).catch(error => {
         if (controller.signal.aborted || entry.predictionGeometry !== prediction) return;
@@ -8687,22 +8756,45 @@ window.addEventListener('storage', event => {
     if (event.key === predictionPreference || event.key === null) applyVehiclePredictionPreference();
 });
 
-function updateVehiclePopupTimes(marker, now = Date.now() / 1000, contentRendered = false) {
+function updateVehiclePopupTimes(marker, now, content = null, changed = false) {
     const node = marker.getPopup()?._contentNode;
     if (!node || !marker.isPopupOpen()) return;
-    updateVehiclePopupPrediction(marker);
-    if (!contentRendered) {
-        const { header, stops } = buildVehiclePopupStops(marker, now);
-        const headerNode = node.querySelector('.stops-header');
-        const stopsNode = node.querySelector('.next-stops-content');
-        if (headerNode && marker._lastStopsHeader !== header) headerNode.innerHTML = header;
-        if (stopsNode && marker._lastNextStopsHTML !== stops) stopsNode.innerHTML = stops;
+    let times = marker._popupTimes;
+    if (content || changed || !times || now >= times.refreshAt || times.translations !== i18n.translations) {
+        const { header, stops, refreshAt } = content || buildVehiclePopupStops(marker, now);
+        const headerChanged = marker._lastStopsHeader !== header;
+        const stopsChanged = marker._lastNextStopsHTML !== stops;
+        if (!content && headerChanged) {
+            const headerNode = node.querySelector('.stops-header');
+            if (headerNode) {
+                headerNode.innerHTML = header;
+                if (node.querySelector('.vehicle-options-container [data-open="true"]')) {
+                    const badge = headerNode.querySelector('.parc-pill');
+                    if (badge) {
+                        badge.style.background = 'rgba(255,255,255,0.12)';
+                        badge.style.transform = 'scale(1.06)';
+                    }
+                }
+            }
+        }
+        if (!content && stopsChanged) {
+            const stopsNode = node.querySelector('.next-stops-content');
+            if (stopsNode) stopsNode.innerHTML = stops;
+        }
         marker._lastStopsHeader = header;
         marker._lastNextStopsHTML = stops;
+        if (!times || content || stopsChanged) {
+            times = marker._popupTimes = { labels: node.querySelectorAll('.time-display[data-departure-time]') };
+        }
+        times.refreshAt = refreshAt;
+        times.translations = i18n.translations;
     }
 
+    updateVehiclePopupPrediction(marker);
     const absolute = Math.floor(now / 4) % 2 === 1;
-    for (const display of node.querySelectorAll('.time-display[data-departure-time]')) {
+    if (absolute === times.absolute) return;
+    times.absolute = absolute;
+    for (const display of times.labels) {
         const label = absolute ? display.dataset.departureTime : display.dataset.timeLeft;
         if (display.textContent !== label) display.textContent = label;
     }
@@ -9073,30 +9165,56 @@ let renderAllNetworks = false;
 function scheduleTransportRender(id) {
     if (id) dirtyVehicleNetworks.add(id);
     else renderAllNetworks = true;
+    requestTransportRenderFrame();
+}
+
+function requestTransportRenderFrame() {
     if (transportRenderFrame != null || !map || document.hidden) return;
     transportRenderFrame = requestAnimationFrame(() => {
         transportRenderFrame = null;
         const ids = renderAllNetworks ? [...networkManager.entries.keys()] : [...dirtyVehicleNetworks];
         renderAllNetworks = false;
         dirtyVehicleNetworks.clear();
-        if (localStorage.getItem(predictionPreference) === null && window.MBF_Auth.initialSettingsPending) return;
-        let associationsChanged = false;
+        const open = openVehicleMarker;
+        const previousLine = open?.line;
+        const wasDense = markerPool.active.size > 280;
+        const priority = open?._network ?? mapVisitNetwork;
+        const priorityIndex = ids.indexOf(priority);
+        if (priorityIndex > 0) ids.unshift(ids.splice(priorityIndex, 1)[0]);
+        const start = performance.now();
+        let linesChanged = false, associationsChanged = false, rendered = false, refreshPopup = false;
         for (const network of ids) {
             const entry = networkManager.entries.get(network);
             if (!entry?.live || !entry.positions) continue;
+            if (rendered && performance.now() - start > 10) {
+                dirtyVehicleNetworks.add(network);
+                continue;
+            }
+            rendered = true;
+            refreshPopup ||= network === open?._network;
             try {
-                associationsChanged = renderVehiclePositions(entry) || associationsChanged;
-                if (entry.positions.vehicles.size) loadGeoJsonLines(entry);
+                const changed = renderVehiclePositions(entry);
+                associationsChanged ||= changed.associationsChanged;
+                linesChanged ||= changed.linesChanged;
+                queueRouteGeometry(entry);
             } catch (error) {
                 console.warn('Rendu des véhicules indisponible', network, error);
             }
         }
-        updateLinesDisplay();
+        if (linesChanged || wasDense !== (markerPool.active.size > 280)) updateLinesDisplay();
+        else updateVehicleViewport();
+        if (refreshPopup && open === openVehicleMarker) {
+            const now = Date.now() / 1000;
+            renderVehiclePopup(open, now);
+            updateVehicleAlert(open, now);
+            if (previousLine !== open.line) saveAndFilterSingleLine(open.line);
+        }
         queuePredictionRender();
         updateMenu();
         updateMinimalPopupsGlobal();
         openRequestedVehicle();
         if (associationsChanged) refreshVisiblePassages();
+        if (dirtyVehicleNetworks.size || renderAllNetworks) requestTransportRenderFrame();
     });
 }
 
@@ -9176,7 +9294,7 @@ function updatePositionExpiry(entry, now) {
 
 function expireVehicleMarkers() {
     const now = Date.now() / 1000;
-    let changed = false;
+    const expiredNetworks = new Set();
     for (const entry of networkManager?.entries.values() || []) {
         if (!entry.positions || !(now > entry.positionExpiry)) continue;
         updatePositionExpiry(entry, now);
@@ -9185,13 +9303,10 @@ function expireVehicleMarkers() {
         if (Transit.isFresh(marker._positionTimestamp, now)) continue;
         networkManager?.entries.get(marker._network)?.markerIds?.delete(id);
         markerPool.release(id);
-        changed = true;
+        expiredNetworks.add(marker._network);
     }
-    if (changed) {
-        updateLinesDisplay();
-        updateMenu();
-        refreshVisiblePassages();
-    }
+    for (const id of expiredNetworks) scheduleTransportRender(id);
+    if (expiredNetworks.size) refreshVisiblePassages();
 }
 
 function buildVehiclePopupStops(marker, now) {
@@ -9210,9 +9325,17 @@ function buildVehiclePopupStops(marker, now) {
     const scheduleRelationshipText = scheduleRelationshipMap[vehicle.trip?.scheduleRelationship ?? 0] || '';
     const filteredStops = upcomingVehicleStops(marker, now);
     const origin = marker._resolvedJourney.journey.stops[0];
+    const atOrigin = filteredStops[0]?.atStop && filteredStops[0]?.sequence === origin?.sequence;
     const wait = Transit.minutesUntil(origin?.departureTime, now);
-    const terminusWait = filteredStops[0]?.atStop && filteredStops[0]?.sequence === origin?.sequence &&
-        wait !== null && wait <= 30 ? wait <= 1 ? 'imminent' : wait + ' min' : null;
+    const terminusWait = atOrigin && wait !== null && wait <= 30 ? wait <= 1 ? 'imminent' : wait + ' min' : null;
+    // The presentation only changes at a countdown boundary or with new transport data.
+    function nextMinute(time, remaining) {
+        return remaining === 0 ? time + 0.001 : time - (remaining - 1) * 60;
+    }
+    let refreshAt = atOrigin && wait !== null ? nextMinute(origin.departureTime, wait) : Infinity;
+    for (const stop of filteredStops) {
+        if (stop.remaining !== null) refreshAt = Math.min(refreshAt, nextMinute(stop.time, stop.remaining));
+    }
 
     const firstStop = filteredStops.length > 0 ? filteredStops[0] : null;
     const delayMinutes = firstStop?.computedDelay != null
@@ -9461,7 +9584,7 @@ function buildVehiclePopupStops(marker, now) {
         </div>
     `;
 
-    return { header: stopsHeaderText, stops: nextStopsHTML };
+    return { header: stopsHeaderText, stops: nextStopsHTML, refreshAt };
 
 }
 
@@ -9551,22 +9674,14 @@ function renderVehiclePopup(marker, now, force = false) {
     const vehicleOptionsBadges = getVehicleOptionsBadges(model);
     const vehicleBrandHtml = getVehicleBrandHtml(model);
     const appearance = JSON.stringify([line, lineName[line], destination, backgroundColor, textColor, vehicleOptionsBadges, vehicleBrandHtml]);
-    const contentRendered = force || marker._popupAppearance !== appearance;
-    if (contentRendered) {
-        const { header, stops } = buildVehiclePopupStops(marker, now);
+    let content = null;
+    if (force || marker._popupAppearance !== appearance) {
+        content = buildVehiclePopupStops(marker, now);
         marker._popupAppearance = appearance;
-        marker._lastStopsHeader = header;
-        marker._lastNextStopsHTML = stops;
-        marker.getPopup().setContent(generatePopupContent(line, destination, stops, vehicleOptionsBadges,
-            vehicleBrandHtml, header, backgroundColor, textColor, id));
+        marker.getPopup().setContent(generatePopupContent(line, destination, content.stops, vehicleOptionsBadges,
+            vehicleBrandHtml, content.header, backgroundColor, textColor, id));
     }
-    updateVehiclePopupTimes(marker, now, contentRendered);
-}
-
-function sameVehicleSchedule(a, b) {
-    return a === b || (a && b && a.tripId === b.tripId && a.routeId === b.routeId &&
-        a.directionId === b.directionId && a.startDate === b.startDate && a.startTime === b.startTime &&
-        a.scheduleRelationship === b.scheduleRelationship);
+    updateVehiclePopupTimes(marker, now, content, true);
 }
 
 function upcomingVehicleStops(marker, now = marker._stopsAt) {
@@ -9580,8 +9695,9 @@ function renderVehiclePositions(entry) {
     const now = Date.now() / 1000;
     const updates = vehicleTripUpdates(entry.trips, now);
     void loadCurrentVehicleJourneys(entry, updates);
-    const core = entry.core || { stops: Object.create(null), timezone: Transit.timezone(null, entry.id) };
+    const core = entry.core || (entry.fallbackCore ||= { stops: Object.create(null), timezone: Transit.timezone(null, entry.id) });
     const activeVehicleIds = new Set();
+    const activeLineIds = new Set();
     const prediction = entry.plugin?.options.positionPrediction === false ? null : vehiclePrediction;
     const geometry = prediction ? predictionGeometry(entry) : null;
     const neededShapes = prediction ? new Set() : null;
@@ -9602,11 +9718,25 @@ function renderVehiclePositions(entry) {
         const vehicleIdentifier = position.vehicle?.id || null;
         const journey = prior && core === prior.core && cached?.data === prior.staticJourney && tripUpdates === prior.updates &&
             vehicleIdentifier === prior.vehicleId && (descriptor?.startDate || timestamp === prior.timestamp) &&
-            sameVehicleSchedule(descriptor, prior.descriptor)
+            Transit.sameTripDescriptor(descriptor, prior.descriptor)
             ? prior.journey
             : Transit.vehicleJourney(core, cached?.data, descriptor, updates, now, { vehicleId: vehicleIdentifier, positionTime: timestamp });
         if (journey.canceled) return;
         activeVehicleIds.add(id);
+        const routeId = journey.routeId || position.trip?.routeId || 'Inconnu';
+        const line = networkKey(entry.id, routeId);
+        activeLineIds.add(line);
+        lineName[line] ||= routeId;
+        const backgroundColor = lineColors[line] || entry.plugin?.network.routeColor || entry.plugin?.network.defaultColor || '#000000';
+        if (old && old._positionRecord === record && journey === prior?.journey && old._lineColor === backgroundColor &&
+            old._renderToken === prediction?.renderToken && old._renderGeometryToken === geometry?.renderToken && old._renderGeometryGeneration === geometry?.generation &&
+            !entry.errors.has('core') && !(entry.journeyRetryAt > now * 1000) && !(geometry?.retryAt > now * 1000)) {
+            old._stopsAt = now;
+            if (journey.shapeId) neededShapes?.add(journey.shapeId);
+            const state = prediction?.engine.get(id);
+            if (state?.context.shape && state.context.shapeId) neededShapes?.add(state.context.shapeId);
+            return;
+        }
         const vehicle = { ...position, vehicle: position.vehicle || {} };
         if (old && old._positionRecord?.identity !== record.identity) {
             markerPool.release(id);
@@ -9624,9 +9754,6 @@ function renderVehiclePositions(entry) {
                     displayed && { latitude: displayed.lat, longitude: displayed.lng });
             }
         }
-        const routeId = journey.routeId || vehicle.trip?.routeId || 'Inconnu';
-        const line = networkKey(entry.id, routeId);
-        lineName[line] ||= routeId;
         const directionId = vehicle.trip?.directionId ?? (journey.directionId === '' ? undefined : journey.directionId);
         if (vehicle.trip) vehicle.trip = { ...vehicle.trip, routeId: line, tripId: tripId && networkKey(entry.id, tripId),
             directionId: directionId == null ? undefined : Number(directionId) };
@@ -9644,8 +9771,6 @@ function renderVehiclePositions(entry) {
             vehicleAssociationsChanged = true;
         }
 
-        const backgroundColor = lineColors[line] || entry.plugin?.network.routeColor || entry.plugin?.network.defaultColor || '#000000';
-
         const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
         if (!old && initial) marker._initialPaint = true;
         if (initial && prediction.metrics) {
@@ -9654,7 +9779,6 @@ function renderVehiclePositions(entry) {
                 initialDistance: VehiclePrediction.distance(record, initial)
             };
         }
-        const lineChanged = marker.line !== line;
         const iconChanged = marker._lineColor !== backgroundColor;
         const moved = old && marker._positionRecord !== record;
         Object.assign(marker, {
@@ -9665,7 +9789,8 @@ function renderVehiclePositions(entry) {
             },
             _journeyInstance: instance, _journeyDate: date, _journeyStartTime: startTime,
             _minimumSequence: minimumSequence,
-            _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing
+            _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing,
+            _renderToken: prediction?.renderToken, _renderGeometryToken: geometry?.renderToken, _renderGeometryGeneration: geometry?.generation
         });
 
         if (initial && !old) recordVehiclePositionTrace(marker, 'création');
@@ -9678,10 +9803,6 @@ function renderVehiclePositions(entry) {
         if (!prediction && moved) {
             animateMarker(marker, [latitude, longitude]);
         }
-        if (marker.isPopupOpen()) {
-            renderVehiclePopup(marker, now);
-            if (lineChanged) saveAndFilterSingleLine(line);
-        }
     });
 
 
@@ -9692,8 +9813,11 @@ function renderVehiclePositions(entry) {
         }
     }
     entry.markerIds = activeVehicleIds;
+    const previousLines = entry.activeLineIds;
+    const linesChanged = previousLines?.size !== activeLineIds.size || [...activeLineIds].some(id => !previousLines.has(id));
+    entry.activeLineIds = activeLineIds;
     if (prediction) loadPredictionShapes(entry, geometry, neededShapes);
-    return vehicleAssociationsChanged;
+    return { associationsChanged: vehicleAssociationsChanged, linesChanged };
 }
 
 let isMenuVisible = true;
@@ -11177,6 +11301,13 @@ function requireEnabledNetwork(id) {
 
 function updateNetworkContext(context) {
     visibleNetworkIds = new Set(context.networks.map(entry => entry.id));
+    const geometryCandidates = context.networks.filter(entry => !entry.plugin && entry.source?.available('vehpos') &&
+        (!entry.positions || entry.positions.vehicles.size) && !entry.errors.has('positions') &&
+        !entry.geometry && !entry.geometryRequest && entry.geometryPayload == null);
+    geometryCandidates.sort((a, b) => (a.location ? distanceToNetwork(a) : Infinity) - (b.location ? distanceToNetwork(b) : Infinity));
+    if (geometryCandidates.length) queueMicrotask(() => {
+        for (const entry of geometryCandidates) if (visibleNetworkIds.has(entry.id)) loadGeoJsonLines(entry);
+    });
     for (const entry of networkManager.entries.values()) {
         if (!entry.live) continue;
         mountNetworkStatic(entry);
@@ -11265,7 +11396,7 @@ function networkDataChanged(kind, entry) {
         entry.predictionGeometry?.request?.abort();
         entry.predictionGeometry = null;
         for (const markerId of entry.markerIds || []) markerPool.release(markerId);
-        entry.markerIds = null;
+        entry.markerIds = entry.activeLineIds = null;
         entry.positionExpiry = null;
         entry.nextServiceUpdate = 0;
         vehicleMenuData = null;
@@ -11313,6 +11444,8 @@ function networkDataChanged(kind, entry) {
     } else if (kind === 'positions') {
         const time = Date.now();
         updatePositionExpiry(entry, time / 1000);
+        if (entry.positions.vehicles.size) loadGeoJsonLines(entry);
+        else if (!selectedLines.some(line => networkOf(line) === entry.id)) entry.geometryPayload = null;
         if (time >= (entry.nextServiceUpdate || 0)) {
             const ids = entry.nextServiceUpdate
                 ? [...entry.positions.vehicles.values()].map(({ vehicle }) => vehicle.vehicle?.id).filter(Boolean)
@@ -11373,7 +11506,6 @@ function main() {
     });
     updateMapNetworkContext();
     if (!document.hidden) transportClock ??= setInterval(tickTransportClock, 1000);
-    void window.SettingsSyncReady.then(() => { if (map) scheduleTransportRender(); });
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
 }
 
@@ -11667,7 +11799,8 @@ function updateVehicleAlert(marker, now = Date.now() / 1000) {
             (!target.stopId || stops.has(target.stopId)) &&
             (target.routeId || target.trip || target.stopId)));
     const titles = alerts.map(([, alert]) => Transit.localizedAlertText(alert.headerText, i18n.currentLang)).filter(Boolean);
-    label.textContent = titles.join(' · ');
+    const text = titles.join(' · ');
+    if (label.textContent !== text) label.textContent = text;
     label.hidden = !titles.length;
 }
 

@@ -218,7 +218,17 @@
 
     function acceptTripUpdates(previous, feed, now) {
         const order = snapshotTimestamp(feed.timestamp, feed.updates, now);
-        if (!validateSnapshot(order, previous?.order, now)) return previous;
+        if (!validateSnapshot(order, previous?.order, now)) {
+            const incoming = new Map(feed.updates.map(item => [item.key, item]));
+            let changed = false;
+            const updates = previous.updates.map(old => {
+                const next = incoming.get(old.key);
+                if (!(next?.timestamp > old.timestamp) || !isFresh(next.timestamp, now)) return old;
+                changed = true;
+                return next;
+            });
+            return changed ? { ...previous, updates } : previous;
+        }
         const prior = new Map((previous?.updates || []).map(item => [item.key, item]));
         return {
             ...feed, order,
@@ -227,6 +237,25 @@
                 return old && old.timestamp > update.timestamp && isFresh(old.timestamp, now) ? old : update;
             })
         };
+    }
+
+    function sameTripDescriptor(a, b) {
+        return a === b || (a && b && a.tripId === b.tripId && a.routeId === b.routeId &&
+            a.directionId === b.directionId && a.startDate === b.startDate && a.startTime === b.startTime &&
+            a.scheduleRelationship === b.scheduleRelationship);
+    }
+
+    function repeatedVehiclePosition(old, next) {
+        if (old.identity !== next.identity || old.timestamp !== next.timestamp || old.measuredAt !== next.measuredAt ||
+            old.latitude !== next.latitude || old.longitude !== next.longitude) return;
+        const a = old.vehicle, b = next.vehicle;
+        if (!sameTripDescriptor(a.trip, b.trip)) return;
+        const unchanged = a.currentStatus === b.currentStatus && a.currentStopSequence === b.currentStopSequence &&
+            a.stopId === b.stopId && a.occupancyStatus === b.occupancyStatus && a.occupancyPercentage === b.occupancyPercentage &&
+            a.congestionLevel === b.congestionLevel && a.vehicle?.label === b.vehicle?.label &&
+            a.vehicle?.licensePlate === b.vehicle?.licensePlate && a.vehicle?.wheelchairAccessible === b.vehicle?.wheelchairAccessible &&
+            a.position.speed === b.position.speed && a.position.bearing === b.position.bearing && a.position.odometer === b.position.odometer;
+        return unchanged ? old : { ...old, vehicle: b };
     }
 
     function acceptVehiclePositions(previous, message, now, timing = null) {
@@ -268,19 +297,26 @@
         }
         if (!validateSnapshot(latest, previous?.order, now)) {
             if (!previous) return previous;
-            // Some publishers reuse the header timestamp while individual GPS observations advance.
+            // Some publishers reuse the header timestamp while GPS or vehicle status advances.
             let advanced;
             for (const [id, position] of vehicles) {
                 const old = previous.vehicles.get(id);
-                if (!old || old.identity !== position.identity || !(position.measuredAt > old.timestamp)) continue;
+                if (!old || old.identity !== position.identity) continue;
+                const next = position.measuredAt > old.timestamp ? position : repeatedVehiclePosition(old, position);
+                if (!next || next === old) continue;
                 advanced ??= new Map(previous.vehicles);
-                advanced.set(id, position);
+                advanced.set(id, next);
             }
             return advanced ? { order: latest, vehicles: advanced } : previous;
         }
         for (const [id, position] of vehicles) {
             const old = previous?.vehicles.get(id);
-            if (old?.identity === position.identity && old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
+            if (old?.identity !== position.identity) continue;
+            if (old.timestamp > position.timestamp && isFresh(old.timestamp, now)) vehicles.set(id, old);
+            else {
+                const repeated = repeatedVehiclePosition(old, position);
+                if (repeated) vehicles.set(id, repeated);
+            }
         }
         return { order: latest, vehicles };
     }
@@ -852,12 +888,16 @@
     }
 
     let feedMessage;
-    async function decode(buffer) {
+    function feedMessageType() {
         if (!feedMessage) {
             feedMessage = protobuf.load('gtfs-realtime.proto').then(root => root.lookupType('transit_realtime.FeedMessage'));
             feedMessage.catch(() => { feedMessage = null; });
         }
-        const type = await feedMessage;
+        return feedMessage;
+    }
+
+    async function decode(buffer) {
+        const type = await feedMessageType();
         const message = type.decode(new Uint8Array(buffer));
         const data = type.toObject(message, { longs: String, arrays: true });
         if (!data.header?.gtfsRealtimeVersion) throw new Error('En-tête GTFS-RT manquant');
@@ -1055,6 +1095,7 @@
 
         function loadRealtime(type, withTiming, decoder, normalized = false) {
             if (controller.signal.aborted) return Promise.reject(abortError());
+            if (type === 'vehpos' && decoder === decode && typeof protobuf !== 'undefined') feedMessageType();
             if (adapter) return adapter.realtime(type, withTiming);
             const feed = feeds?.[type] || type;
             const proxy = feeds?.vehpos === feed ? 'vehpos' : type;
@@ -1104,7 +1145,9 @@
                 });
         }
         function geometry() {
-            return adapter ? adapter.query('geometry') : limitedRequest(base + 'proxy_geojson.php', { cache: 'default', signal: controller.signal });
+            return adapter ? adapter.query('geometry') : limitedRequest(base + 'proxy_geojson.php', {
+                cache: 'default', signal: controller.signal, background: true, priority: 'low', text: true
+            });
         }
         return { core, route, forStops, realtime, tripUpdates, batch, geometry, available, interval,
             signal: controller.signal, dispose: () => controller.abort() };
@@ -1113,7 +1156,7 @@
     const Transit = {
         REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
-        vehicleJourney, vehicleUpcomingStops, vehicleServesUpcomingStop, observedStopSequence,
+        vehicleJourney, vehicleUpcomingStops, vehicleServesUpcomingStop, observedStopSequence, sameTripDescriptor,
         request, limitedRequest, direction, minutesUntil, lastPassengerStop,
         acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
     };

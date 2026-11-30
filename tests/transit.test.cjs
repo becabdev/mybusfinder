@@ -295,6 +295,35 @@ test('un en-tête répété laisse passer les nouvelles mesures GPS sans appliqu
     assert.equal(Transit.acceptVehiclePositions(second, packet(vehicle('v1', now - 2)), now + 3), second);
 });
 
+test('un GPS répété actualise l’état de la popup et garde la mesure originale', () => {
+    const snapshot = (time, currentStatus, longitude = 2) => ({
+        header: { timestamp: time },
+        entity: [{ id: 'one', vehicle: {
+            timestamp: now - 2, currentStatus, currentStopSequence: 2, stopId: 'B',
+            trip: { tripId: 'run', routeId: 'R' }, position: { latitude: 43, longitude, speed: currentStatus === 1 ? 0 : 7 }
+        } }]
+    });
+    const initial = Transit.acceptVehiclePositions(null, snapshot(now, 2), now);
+    const stopped = Transit.acceptVehiclePositions(initial, snapshot(now, 1), now + 1);
+    const original = initial.vehicles.get('feed-entity:one');
+    const record = stopped.vehicles.get('feed-entity:one');
+    assert.equal(record.vehicle.currentStatus, 1);
+    assert.equal(record.receivedAt, original.receivedAt);
+    assert.equal(record.measuredAt, original.measuredAt);
+    assert.equal(Transit.acceptVehiclePositions(stopped, snapshot(now, 2, 4), now + 1), stopped);
+    const nextHeader = Transit.acceptVehiclePositions(stopped, snapshot(now + 2, 1), now + 2);
+    assert.equal(nextHeader.vehicles.get('feed-entity:one'), record);
+});
+
+test('un en-tête horaire répété conserve les autres courses et accepte un nouvel horaire daté', () => {
+    const original = { key: 'A', timestamp: now - 5, stops: [{ departure: { time: now + 200 } }] };
+    const other = { key: 'B', timestamp: now - 5, stops: [] };
+    const next = { ...original, timestamp: now + 1, stops: [{ departure: { time: now + 300 } }] };
+    const first = Transit.acceptTripUpdates(null, { timestamp: now, updates: [original, other] }, now);
+    assert.deepEqual(Transit.acceptTripUpdates(first, { timestamp: now, updates: [next] }, now + 1).updates, [next, other]);
+    assert.equal(Transit.acceptTripUpdates(first, { timestamp: now, updates: [original] }, now + 1), first);
+});
+
 test('les flux officiels et combinés conservent la réception et les en-têtes sans requête supplémentaire', async t => {
     const source = file => readFileSync(join(__dirname, '../app', file), 'utf8');
     const { parse } = require('../src/defer/protobuf.js');
