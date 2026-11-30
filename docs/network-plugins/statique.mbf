@@ -1,0 +1,15 @@
+{
+  "format": "MyBusFinderNetworkPlugin",
+  "formatVersion": 1,
+  "pluginVersion": "1.0.0",
+  "id": "org.example.citybus",
+  "metadata": {
+    "name": "CityBus (exemple fictif)"
+  },
+  "network": {},
+  "feeds": {
+    "gtfs": {
+      "url": "https://example.org/citybus/gtfs.zip"
+    }
+  }
+}

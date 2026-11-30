@@ -152,6 +152,7 @@
   <div id="bs-handle-row">
     <div id="bs-handle-title">
       <div id="bs-title-main" style="font-size:24px; font-weight:500;">My Bus Finder</div>
+      <div id="bs-network-name" hidden></div>
     </div>
     <div id="bs-handle-buttons" style="display:flex; gap:6px;">
       <button id="bs-settings-icon" class="bs-icon-btn" title="Paramètres" aria-label="Paramètres">
@@ -186,7 +187,7 @@
       <img src="src/bus.png" alt="" width="26" height="26">
       <span data-i18n="network">Réseau</span>
     </button>
-    <button type="button" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
+    <button type="button" id="bs-service-alerts" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
       <img src="src/newspaper.png" alt="" width="26" height="26">
       <span data-i18n="news">Actualités</span>
     </button>
@@ -374,7 +375,12 @@
 <script src="welcome.js"></script>
 <script src="../js/toastjs.js"></script>
 <script src="../build.js"></script>
+<script src="network-plugins.js"></script>
+<script src="network-plugin-gtfs.js"></script>
 <script src="transit.js"></script>
+<script src="network-plugin-source.js"></script>
+<script src="network-plugin-account.js"></script>
+<script src="network-studio.js"></script>
 <script src="vehicle-prediction.js"></script>
 <script src="logic.js"></script>
 </html>

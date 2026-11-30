@@ -1278,19 +1278,23 @@ body {
     </button>
 
     <script src="../src/defer/protobuf.js"></script>
+    <script src="network-plugins.js"></script>
     <script src="transit.js"></script>
+    <script src="network-plugin-account.js"></script>
     <script>
         let currentAlerts = [];
         let currentFilter = 'all';
         let alertRequest;
         const networkId = new URLSearchParams(location.search).get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
-        const alertSource = Transit.createSource(/^[a-z0-9-]+$/.test(networkId) ? networkId : 'palmbus');
+        const alertSource = PluginAccounts.embeddedSource(NetworkPlugins.networkId(networkId) ? networkId : 'palmbus');
         let hasAlertSnapshot = false;
         let alertSnapshot;
         let alertError;
         let alertBoundary = Infinity;
 
         document.addEventListener('DOMContentLoaded', () => {
+            if (!alertSource) return showError('Ouvrez les alertes du réseau personnalisé depuis My Bus Finder.');
+            if (!alertSource.available('servicealerts')) return showError('Aucun flux d’alertes configuré pour ce réseau.');
             void alertPoll.run();
             initEventListeners();
             initBackToTop();
@@ -1384,7 +1388,13 @@ body {
         function processAlert(entity, alert) {
             const headerText = getLocalizedText(alert.headerText);
             const descriptionText = getLocalizedText(alert.descriptionText);
-            const urlText = getLocalizedText(alert.url);
+            let urlText = getLocalizedText(alert.url);
+            if (urlText) {
+                try {
+                    const url = new URL(urlText);
+                    urlText = ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+                } catch { urlText = ''; }
+            }
             const link = /^https?:\/\//i.test(urlText) ? urlText : '';
             
             if (!headerText) {
@@ -1929,13 +1939,15 @@ body {
             });
         }
 
-        const alertPoll = Transit.createPoll(fetchServiceAlerts, 60000, 120000);
+        const alertInterval = alertSource?.interval('servicealerts', 60000) ?? 60000;
+        const alertPoll = Transit.createPoll(fetchServiceAlerts, alertInterval, Math.max(alertInterval, 120000));
         function updateAlertClock() {
             if (!document.hidden && Date.now() / 1000 >= alertBoundary) updateAlertSnapshot(Date.now() / 1000);
         }
         const alertClock = setInterval(updateAlertClock, 1000);
+        alertSource?.signal.addEventListener('abort', () => { alertPoll.stop(); clearInterval(alertClock); }, { once: true });
         function resumeAlerts() {
-            if (document.hidden) return;
+            if (document.hidden || !alertSource?.available('servicealerts') || alertSource.signal.aborted) return;
             updateAlertClock();
             void alertPoll.run();
         }
@@ -1944,7 +1956,7 @@ body {
         window.addEventListener('pageshow', event => { if (event.persisted) resumeAlerts(); });
         window.addEventListener('pagehide', event => {
             if (event.persisted) return;
-            alertSource.dispose();
+            alertSource?.dispose();
             alertPoll.stop();
             clearInterval(alertClock);
         });

@@ -1,0 +1,66 @@
+{
+  "format": "MyBusFinderNetworkPlugin",
+  "formatVersion": 1,
+  "pluginVersion": "1.3.0",
+  "id": "org.example.metropole",
+  "metadata": {
+    "name": "Métropole Transports (exemple fictif)",
+    "description": "Réseau fictif pour illustrer les options MBF.",
+    "author": "Équipe Métropole",
+    "license": "MIT",
+    "website": "https://example.org/transports",
+    "attribution": "Données fictives de Métropole Transports",
+    "dataLicense": "https://example.org/licences/gtfs"
+  },
+  "network": {
+    "shortName": "MT",
+    "city": "Toulouse",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#1D4ED8",
+    "defaultTextColor": "#FFFFFF",
+    "routeColor": "#234844",
+    "logo": "https://example.org/transports/logo.png",
+    "map": {
+      "latitude": 43.6047,
+      "longitude": 1.4442,
+      "zoom": 12
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://example.org/transports/gtfs.zip",
+      "refreshInterval": 7200,
+      "encoding": "utf-8"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "enabled": true,
+        "url": "https://example.org/transports/live.pb",
+        "refreshInterval": 30,
+        "entities": ["vehiclePositions", "tripUpdates"]
+      },
+      "serviceAlerts": {
+        "enabled": true,
+        "url": "https://example.org/transports/alerts.pb",
+        "refreshInterval": 60
+      },
+      "vehiclePositions": {
+        "enabled": false,
+        "url": "https://example.org/transports/vehicles.pb"
+      }
+    }
+  },
+  "compatibility": {
+    "minimumPluginFormatVersion": 1
+  },
+  "options": {
+    "routeShapes": true,
+    "positionPrediction": true,
+    "preferGtfsColors": true,
+    "tripIdPrefix": "Operator:",
+    "stopIdPrefix": "Operator:"
+  }
+}

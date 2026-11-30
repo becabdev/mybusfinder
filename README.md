@@ -21,3 +21,7 @@ MyBusFinder offre une solution intuitive pour suivre les bus en temps réel, con
 ## 📄 Licence
 
 Ce projet est sous licence MIT. Voir le fichier [LICENSE](LICENSE) pour plus de détails.
+
+## Network Studio
+
+[Format MBF, exemples et intégration BecabConnect](docs/network-plugins/README.md)

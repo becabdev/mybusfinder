@@ -915,7 +915,9 @@ body::before {
 
 <div class="toast-container" id="toast-container"></div>
 
+<script src="network-plugins.js"></script>
 <script src="transit.js"></script>
+<script src="network-plugin-account.js"></script>
 <script>
 
         const i18n = {
@@ -1001,8 +1003,9 @@ body::before {
 
 const query = new URLSearchParams(location.search);
 const chosenNetwork = query.get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
-const __ACTIVE_NETWORK = /^[a-z0-9-]+$/.test(chosenNetwork) ? chosenNetwork : 'palmbus';
-const source = Transit.createSource(__ACTIVE_NETWORK);
+const __ACTIVE_NETWORK = NetworkPlugins.networkId(chosenNetwork) ? chosenNetwork : 'palmbus';
+const customNetwork = NetworkPlugins.customId(__ACTIVE_NETWORK);
+const source = PluginAccounts.embeddedSource(__ACTIVE_NETWORK);
 const state = {
     routes: Object.create(null), stops: Object.create(null), routeData: new Map(),
     currentRoute: null, currentStop: null, currentDestination: null, currentDirection: null,
@@ -1052,11 +1055,15 @@ function showToast(msg, icon = '✓', dur = 2500) {
 function getFavKey() { return `favoriteSchedules_${__ACTIVE_NETWORK}`; }
 function getFavoriteSchedules() {
     try {
-        const values = JSON.parse(localStorage.getItem(getFavKey()) || '[]');
+        const raw = customNetwork ? PluginAccounts.host()?.preference(__ACTIVE_NETWORK, 'favoriteSchedules') : localStorage.getItem(getFavKey());
+        const values = JSON.parse(raw || '[]');
         return Array.isArray(values) ? values.filter(item => item?.routeId && item?.stopId) : [];
     } catch { return []; }
 }
-function saveFavoriteSchedules(items) { localStorage.setItem(getFavKey(), JSON.stringify(items)); }
+async function saveFavoriteSchedules(items) {
+    if (customNetwork) await PluginAccounts.host().savePreference(__ACTIVE_NETWORK, 'favoriteSchedules', JSON.stringify(items));
+    else localStorage.setItem(getFavKey(), JSON.stringify(items));
+}
 function getFavId(r, s, d, direction) { return JSON.stringify([r, s, d, direction ?? null]); }
 function isSelectedFavorite(item) {
     return getFavId(item.routeId, item.stopId, item.destinationId, item.directionId) ===
@@ -1076,7 +1083,7 @@ function updateFavoriteButtonState() {
     const icon = btn.querySelector('i');
     if (icon) icon.className = isCurrentFavorite() ? 'fas fa-star' : 'far fa-star';
 }
-function toggleFavoriteSchedule() {
+async function toggleFavoriteSchedule() {
     if (!state.currentRoute || !state.currentStop || !state.currentDestination) return;
     const favs = getFavoriteSchedules();
     const idx = favs.findIndex(isSelectedFavorite);
@@ -1098,10 +1105,15 @@ function toggleFavoriteSchedule() {
         });
         showToast('Ajouté aux favoris', '⭐');
     }
-    saveFavoriteSchedules(favs);
+    try { await saveFavoriteSchedules(favs); }
+    catch {
+        showToast('Impossible de synchroniser ce favori', '⚠️');
+        updateFavoriteButtonState();
+        return;
+    }
     updateFavoriteButtonState();
     renderFavoritesList();
-    if (window.parent && window.parent !== window)
+    if (!customNetwork && window.parent && window.parent !== window)
         window.parent.postMessage({ action: 'favoriteChanged', favorites: favs, network: __ACTIVE_NETWORK }, location.origin);
 }
 
@@ -1191,6 +1203,11 @@ function addTouchFeedback(el, cb) {
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
+    if (!source) {
+        document.getElementById('loading').textContent = 'Ouvrez les horaires du réseau personnalisé depuis My Bus Finder.';
+        return;
+    }
+    if (!source.available('tripupdate')) document.querySelector('.tab[data-tab="realtime"]').style.display = 'none';
     addTouchFeedback(document.getElementById('favorite-schedule-btn'), toggleFavoriteSchedule);
     addTouchFeedback(document.getElementById('back-btn'), goBack);
     document.getElementById('map-expand-btn')?.addEventListener('click', toggleMapExpand);
@@ -1210,14 +1227,17 @@ async function init() {
     initScrollEffects();
     void i18n.init().then(() => i18n.applyTranslations());
     await loadInitialView();
+    if (source.signal.aborted) return;
     window.addEventListener('popstate', event => {
         if (!state.core) return;
         viewDepth = event.state?.scheduleDepth || 0;
         void restoreView(readLocation(), 'replace').then(() => restoreScroll(state.view));
     });
-    const poll = Transit.createPoll(refreshScheduleView, 30000, 60000);
+    const interval = source.interval('tripupdate', 30000);
+    const poll = Transit.createPoll(refreshScheduleView, interval, Math.max(interval, 60000));
     void poll.run();
     const clock = setInterval(updateScheduleClock, 1000);
+    source.signal.addEventListener('abort', () => { poll.stop(); clearInterval(clock); }, { once: true });
     window.addEventListener('pagehide', event => {
         if (event.persisted) return;
         source.dispose();
@@ -1895,7 +1915,7 @@ async function refreshScheduleView() {
         console.warn('Actualisation du GTFS indisponible', error);
     }
     if (selection !== state.selection) return;
-    if (!feedRequest && Date.now() - lastFeedAttempt >= 15000) {
+    if (source.available('tripupdate') && !feedRequest && Date.now() - lastFeedAttempt >= source.interval('tripupdate', 15000)) {
         lastFeedAttempt = Date.now();
         feedRequest = source.realtime().then(message => {
             const now = Date.now() / 1000;

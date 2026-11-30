@@ -37,6 +37,7 @@
         ];
 
         function isSyncedKey(key) {
+            if (key.includes('_mbf:')) return false;
             if (SYNCED_KEYS.has(key)) return true;
             return SYNCED_PREFIXES.some(prefix => key.startsWith(prefix));
         }
@@ -173,6 +174,7 @@
             try {
                 Object.entries(settings).forEach(([sanitized, value]) => {
                     const key = unsanitizeKey(sanitized);
+                    if (key.includes('_mbf:')) return;
                     if (value === undefined || value === null) return;
                     const current = localStorage.getItem(key);
                     const stringValue = String(value);
@@ -294,15 +296,76 @@
             try {
                 const params = new URLSearchParams(window.location.search);
                 const requested = params.get('network');
-                if (requested && /^[a-z0-9-]+$/.test(requested)) {
+                if (NetworkPlugins.networkId(requested)) {
                     localStorage.setItem('activeNetwork', requested);
                 }
             } catch (_) {  }
         })();
 
         const storedNetwork = localStorage.getItem('activeNetwork') || 'palmbus';
-        window.ACTIVE_NETWORK = /^[a-z0-9-]+$/.test(storedNetwork) ? storedNetwork : 'palmbus';
-        window.NETWORK_BASE  = `networks/${window.ACTIVE_NETWORK}`;
+        window.ACTIVE_NETWORK = NetworkPlugins.networkId(storedNetwork) ? storedNetwork : 'palmbus';
+        let runningPlugin;
+        let requestedPlugin = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? window.ACTIVE_NETWORK : null;
+        let pluginMapWrite;
+        let pluginMapPosition;
+        const pluginPreference = (key, id = window.ACTIVE_NETWORK) => window.PluginAccount.preference(id, key);
+        function readNetworkPreference(key, id = window.ACTIVE_NETWORK) {
+            return NetworkPlugins.customId(id) ? pluginPreference(key, id) : localStorage.getItem(key + '_' + id);
+        }
+        function writeNetworkPreference(key, value, id = window.ACTIVE_NETWORK) {
+            if (!NetworkPlugins.customId(id)) {
+                localStorage.setItem(key + '_' + id, value);
+                return;
+            }
+            return window.PluginAccount.savePreference(id, key, value).catch(error => {
+                if (id !== window.ACTIVE_NETWORK) return;
+                if (key !== 'mapPosition') {
+                    loadFavoriteLines();
+                    updateMenu();
+                    _refreshBottomSheetFavorites(true);
+                    toastBottomRight?.error?.(error.message);
+                }
+            });
+        }
+        window.PluginAccount = PluginAccounts.create((state, previous) => {
+            const id = window.ACTIVE_NETWORK;
+            const record = window.PluginAccount.find(id);
+            window.dispatchEvent(new CustomEvent('mbf-plugins-changed', { detail: { state, previous } }));
+            if (NetworkPlugins.customId(id) && runningPlugin) {
+                if (!record?.enabled) {
+                    transitSource?.dispose();
+                    _stopAllTimers();
+                    void softSwitchNetwork(__networksIndexCache?.default || 'palmbus');
+                } else if (JSON.stringify(record.plugin) !== JSON.stringify(runningPlugin)) {
+                    void softSwitchNetwork(id, true, true);
+                } else if (JSON.stringify(record.preferences) !== JSON.stringify(previous.entries.find(entry => entry.instance === record.instance)?.preferences)) {
+                    loadFavoriteLines();
+                    updateMenu();
+                    _refreshBottomSheetFavorites(true);
+                }
+            }
+            if (!startingNetwork && requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+                const id = requestedPlugin;
+                requestedPlugin = null;
+                void softSwitchNetwork(id);
+            }
+        });
+        window.PluginAccount.activeSource = id => {
+            if (id === window.ACTIVE_NETWORK && runningPlugin && window.PluginAccount.find(id)?.enabled) {
+                const source = currentTransitSource();
+                if (!source.signal.aborted) return source;
+            }
+            return null;
+        };
+        let pluginAuthReady;
+        const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
+        window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
+            window.PluginAccount.connect(uid, uid ? firebase.firestore() : null,
+                () => firebase.firestore.FieldValue.serverTimestamp());
+            pluginAuthReady();
+        });
+        window.firebaseReady.then(ready => { if (!ready) pluginAuthReady(); });
+        window.NETWORK_BASE = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? '' : 'networks/' + window.ACTIVE_NETWORK;
 
         window.netPath = function netPath(rel) {
             if (!rel) return rel;
@@ -987,6 +1050,10 @@
             FluentSettingsMenu.createSection("myacc", myacc);
             FluentSettingsMenu.createSection("general", general);
             FluentSettingsMenu.createSection("about", about);
+            FluentSettingsMenu.addSubmenu("general", "customNetworks", {
+                icon: "🚌", label: "Mes réseaux personnalisés", description: "Network Studio et fichiers .mbf",
+                onclick: () => NetworkStudio.open()
+            });
 
             window.addEventListener('mbf-auth-state-changed', (e) => {
                 if (typeof FluentSettingsMenu === 'undefined') return;
@@ -1329,6 +1396,16 @@ let settingsRequest = null;
 const CACHE_DURATION = 5 * 60 * 1000;
 
 function getSetvar() {
+    if (runningPlugin) {
+        const { network, metadata } = runningPlugin;
+        const position = network.map;
+        window.boutiqueAvailable = false;
+        globalSettings = {
+            colorbkg: network.defaultColor, nomdureseau: metadata.name, boutique: '',
+            view: position ? '[' + position.latitude + ', ' + position.longitude + '], ' + position.zoom : ''
+        };
+        return Promise.resolve(globalSettings);
+    }
     if (settingsCache?.until > Date.now()) return Promise.resolve(settingsCache.data);
     if (settingsRequest) return settingsRequest;
     const epoch = networkEpoch;
@@ -1374,7 +1451,9 @@ const vehicleTypes = {
 let map;
 
 async function changeColorBkg(selectedTheme = null) {
+    const epoch = networkEpoch;
     const data = await getSetvar();
+    if (epoch !== networkEpoch) return;
     const defaultColor = data && data.colorbkg ? data.colorbkg : "#005A9E";
 
     const themes = {
@@ -1460,10 +1539,10 @@ async function initMap() {
     }
     
     // Position scoped per network so each network keeps its own zoom/center.
-    const storageKey = `mapPosition_${window.ACTIVE_NETWORK}`;
+    const networkId = window.ACTIVE_NETWORK;
     let savedPosition;
     try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        const saved = JSON.parse(readNetworkPreference('mapPosition', networkId) || 'null');
         if (saved?.center?.length === 2 && saved.center.every(Number.isFinite) &&
             Math.abs(saved.center[0]) <= 90 && Math.abs(saved.center[1]) <= 180 && Number.isFinite(saved.zoom)) savedPosition = saved;
     } catch (error) {
@@ -1476,21 +1555,29 @@ async function initMap() {
             zoomSnap: 0,
             zoomDelta: 0.25,
             zoomAnimation: true,
-            minZoom: 6,
+            minZoom: runningPlugin && !data.view && !savedPosition ? 2 : 6,
             maxZoom: 19
         }).setView(
-            savedPosition && savedPosition.center ? savedPosition.center : defaultCoords,
-            savedPosition && savedPosition.zoom ? savedPosition.zoom : defaultZoom
+            savedPosition?.center ?? (runningPlugin && !data.view ? [0, 0] : defaultCoords),
+            savedPosition?.zoom ?? (runningPlugin && !data.view ? 2 : defaultZoom)
         );
     } 
 
-    mapInstance.on("moveend", () => {
-        const center = mapInstance.getCenter();
-        const zoom = mapInstance.getZoom();
-        localStorage.setItem(storageKey, JSON.stringify({
-            center: [center.lat, center.lng],
-            zoom: zoom
-        }));
+    const activeMap = window.mapInstance;
+    activeMap.on('moveend', () => {
+        const center = activeMap.getCenter();
+        const zoom = activeMap.getZoom();
+        if (!NetworkPlugins.customId(networkId)) {
+            writeNetworkPreference('mapPosition', JSON.stringify({ center: [center.lat, center.lng], zoom }), networkId);
+        } else if (zoom >= 6 && window.PluginAccount.find(networkId)?.enabled) {
+            const position = JSON.stringify({ center: [center.lat, center.wrap().lng], zoom });
+            clearTimeout(pluginMapWrite);
+            pluginMapPosition = position;
+            pluginMapWrite = setTimeout(() => {
+                pluginMapPosition = null;
+                void writeNetworkPreference('mapPosition', position, networkId);
+            }, 1400);
+        }
     });
 
     
@@ -1863,7 +1950,7 @@ let transitCore;
 let staticJourneys = new Map();
 
 function currentTransitSource() {
-    if (!transitSource) transitSource = Transit.createSource(window.ACTIVE_NETWORK);
+    if (!transitSource) transitSource = Transit.createSource(window.ACTIVE_NETWORK, runningPlugin);
     return transitSource;
 }
 
@@ -1950,7 +2037,8 @@ let globalStopSpinner = null;
 let HorairesCharges = false;
 
 function showUpdatePopupPourHoraires() {
-    window.open('schedule.html?lang=' + (window.i18n ? window.i18n.currentLang : 'fr'), '_blank');
+    const query = new URLSearchParams({ lang: window.i18n?.currentLang || 'fr', network: window.ACTIVE_NETWORK });
+    window.open('schedule.html?' + query, '_blank');
 }
 
 function showUpdatePopupLocalBus(link) {
@@ -3071,7 +3159,7 @@ async function initializeGTFS() {
         
         console.log(`GTFS chargé en ${loadTime}s`);
         
-        if (window.location.search.includes('debug')) void getServerCacheInfo();
+        if (!runningPlugin && window.location.search.includes('debug')) void getServerCacheInfo();
         
         return data;
         
@@ -3132,6 +3220,7 @@ async function checkGTFSUpdate() {
 
 
 async function clearGTFSCache() {
+    if (runningPlugin) { void softSwitchNetwork(window.ACTIVE_NETWORK, true, true); return; }
     try {
         const db = await initDB();
         return new Promise((resolve, reject) => {
@@ -3619,8 +3708,8 @@ async function loadGeoJsonLines() {
     const epoch = networkEpoch;
     const activeMap = map;
     try {
-        const response = await fetch(netPath('proxy-cors/proxy_geojson.php'));
-        const geoJsonData = await response.json();
+        if (runningPlugin?.options.routeShapes === false) return;
+        const { data: geoJsonData } = await currentTransitSource().geometry();
         if (epoch !== networkEpoch || activeMap !== map) return;
 
         
@@ -3645,7 +3734,9 @@ async function loadGeoJsonLines() {
         });
         updateLinesDisplay();
     } catch (error) {
-        console.error('Erreur lors du chargement des lignes GeoJSON', error);
+        if (epoch === networkEpoch && error.name !== 'AbortError') {
+            console.error('Erreur lors du chargement des lignes GeoJSON', error);
+        }
     }
 }
 
@@ -3941,6 +4032,7 @@ function closePopup() {
 
 
 async function loadVehicleModels() {
+    if (runningPlugin) return;
     const epoch = networkEpoch;
     const network = window.ACTIVE_NETWORK;
     const signal = currentTransitSource().signal;
@@ -6934,7 +7026,7 @@ const MenuManager = {
             const width = topLines[0][1] > 0 ? Math.round((count / topLines[0][1]) * 100) : 0;
             return `
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-                    <div style="background:${color};color:${getTextColor(color)};padding:3px 10px;border-radius:8px;font-weight:600;font-size:13px;min-width:38px;text-align:center;">${name}</div>
+                    <div style="background:${color};color:${getTextColor(color)};padding:3px 10px;border-radius:8px;font-weight:600;font-size:13px;min-width:38px;text-align:center;">${escapeTransitHtml(name)}</div>
                     <div style="flex:1;background:rgba(255,255,255,0.1);border-radius:6px;height:8px;overflow:hidden;">
                         <div style="width:${width}%;height:100%;background:${color};border-radius:6px;transition:width 0.8s ease;"></div>
                     </div>
@@ -6984,7 +7076,7 @@ const MenuManager = {
                 ${Object.entries(bucketLabels).map(([key, label]) => `
                 <div style="flex:1;text-align:center;">
                     <div style="width:8px;height:8px;border-radius:50%;background:${bucketColors[key]};margin:0 auto 3px;"></div>
-                    <div style="font-size:8.5px;color:rgba(255,255,255,0.45);line-height:1.3;white-space:pre-line;">${label}</div>
+                    <div style="font-size:8.5px;color:rgba(255,255,255,0.45);line-height:1.3;white-space:pre-line;">${escapeTransitHtml(label)}</div>
                 </div>`).join('')}
             </div>
         ` : '';
@@ -7208,7 +7300,7 @@ const MenuManager = {
             <div style="margin-top:10px;padding:8px 10px;background:rgba(255,69,58,0.1);border-radius:10px;border:1px solid rgba(255,69,58,0.2);display:flex;align-items:center;justify-content:space-between;">
                 <span style="font-size:12px;opacity:.6;">${t('maxdelay')}</span>
                 <div style="display:flex;align-items:center;gap:8px;">
-                    <span class="stats-line-badge" style="background:${maxDelayLineColor};color:${getTextColor(maxDelayLineColor)};">${maxDelayLineName}</span>
+                    <span class="stats-line-badge" style="background:${maxDelayLineColor};color:${getTextColor(maxDelayLineColor)};">${escapeTransitHtml(maxDelayLineName)}</span>
                     <span style="color:#ff453a;font-weight:700;font-size:13px;">+${Math.round(s.maxDelay)} min</span>
                 </div>
             </div>` : ''}
@@ -7233,7 +7325,7 @@ const MenuManager = {
                 const width = topLines[0][1] > 0 ? Math.round((count / topLines[0][1]) * 100) : 0;
                 return `
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:9px;">
-                    <span class="stats-line-badge" style="background:${color};color:${getTextColor(color)};min-width:32px;text-align:center;">${name}</span>
+                    <span class="stats-line-badge" style="background:${color};color:${getTextColor(color)};min-width:32px;text-align:center;">${escapeTransitHtml(name)}</span>
                     <div style="flex:1;">
                         <div class="stats-progress-track">
                             <div class="stats-progress-fill" style="width:${width}%;background:${color};"></div>
@@ -7245,13 +7337,13 @@ const MenuManager = {
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                 <div class="stats-pill">
                     +
-                    <span class="stats-line-badge" style="background:${busiestLineColor};color:${getTextColor(busiestLineColor)};">${busiestLineName}</span>
+                    <span class="stats-line-badge" style="background:${busiestLineColor};color:${getTextColor(busiestLineColor)};">${escapeTransitHtml(busiestLineName)}</span>
                     <span>${s.busiestCount} bus</span>
                 </div>
                 ${s.quietestLine ? `
                 <div class="stats-pill">
                     -
-                    <span class="stats-line-badge" style="background:${quietestLineColor};color:${getTextColor(quietestLineColor)};">${quietestLineName}</span>
+                    <span class="stats-line-badge" style="background:${quietestLineColor};color:${getTextColor(quietestLineColor)};">${escapeTransitHtml(quietestLineName)}</span>
                     <span>${s.quietestCount} bus</span>
                 </div>` : ''}
             </div>
@@ -7389,20 +7481,16 @@ function updateMenu() {
 
 
 const favoriteLines = new Set();
-function favoriteLinesKey() {
-    return 'favoriteLines_' + window.ACTIVE_NETWORK;
-}
 function loadFavoriteLines() {
     favoriteLines.clear();
-    const key = favoriteLinesKey();
     try {
         const legacy = window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteLines') : null;
-        const saved = localStorage.getItem(key);
+        const saved = readNetworkPreference('favoriteLines');
         const values = JSON.parse(saved ?? legacy ?? '[]');
         if (Array.isArray(values)) {
             for (const id of values) if (typeof id === 'string') favoriteLines.add(id);
         }
-        if (saved === null && legacy !== null) localStorage.setItem(key, JSON.stringify([...favoriteLines]));
+        if (saved === null && legacy !== null) writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
     } catch (error) {
         console.warn('Favoris de lignes illisibles', error);
     }
@@ -7488,11 +7576,10 @@ function prepareSectionsForAnimation(sections) {
 }
 
 async function animateFavoriteTransition(button, lineSection, line, isFavorite) {
-    if (isAnimating) return;
-    isAnimating = true;
-    
+    const epoch = networkEpoch;
     const menu = document.getElementById('menu');
-    if (!menu || !lineSection) return;
+    if (isAnimating || !menu || !lineSection) return;
+    isAnimating = true;
     
     try {
         menu.style.pointerEvents = 'none';
@@ -7512,7 +7599,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         if (targetIndex === -1 || currentIndex === -1 || targetIndex === currentIndex) {
             await animateRemoveFavorite(button, lineSection, sections, positions, currentIndex, targetIndex);
             try {
-                localStorage.setItem(favoriteLinesKey(), JSON.stringify([...favoriteLines]));
+                if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
             } catch (error) {
                 console.error('Error saving favorite', error);
             }
@@ -7528,7 +7615,7 @@ async function animateFavoriteTransition(button, lineSection, line, isFavorite) 
         }
         
         try {
-            localStorage.setItem(favoriteLinesKey(), JSON.stringify([...favoriteLines]));
+            if (epoch === networkEpoch) void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
         } catch (error) {
             console.error('Error saving favorite', error);
         }
@@ -7673,7 +7760,7 @@ function updateFavoriteState(button, line, isFavorite) {
     }
     
     try {
-        localStorage.setItem(favoriteLinesKey(), JSON.stringify([...favoriteLines]));
+        void writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
     } catch (error) {
         console.error('Error saving favorite', error);
     }
@@ -7957,12 +8044,15 @@ const predictionPreference = 'improvedVehiclePositions';
 let vehiclePrediction;
 
 function isVehiclePredictionEnabled() {
-    return (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
+    return runningPlugin?.options.positionPrediction !== false &&
+        (!runningPlugin || currentTransitSource().available('vehpos')) &&
+        (localStorage.getItem(predictionPreference) ?? 'true') === 'true';
 }
 
 function applyVehiclePredictionPreference() {
     const enabled = isVehiclePredictionEnabled();
-    FluentSettingsMenu.setToggleValue(predictionPreference, enabled);
+    const unavailable = !!runningPlugin && (runningPlugin.options.positionPrediction === false || !currentTransitSource().available('vehpos'));
+    FluentSettingsMenu.setToggleValue(predictionPreference, enabled, unavailable);
     if (!map || enabled === Boolean(vehiclePrediction)) return;
     if (enabled) {
         const debug = new URLSearchParams(location.search);
@@ -8022,12 +8112,9 @@ function loadPredictionShapes(prediction, needed) {
     if (!ids.length) return;
     const controller = new AbortController();
     const revision = prediction.revision;
-    const body = new URLSearchParams();
-    for (const id of ids) body.append('shape_id[]', id);
     prediction.request = controller;
     const epoch = networkEpoch;
-    Transit.request(netPath('proxy-cors/proxy_gtfs.php?action=prediction_shapes'),
-        { method: 'POST', body, signal: controller.signal }, 8000).then(result => {
+    currentTransitSource().batch('prediction_shapes', 'shape_id', ids, controller.signal).then(result => {
         if (vehiclePrediction !== prediction || epoch !== networkEpoch || controller.signal.aborted) return;
         if (result.revision !== revision) {
             prediction.retryAt = Date.now() + 30000;
@@ -8560,7 +8647,7 @@ function createOrUpdateMinimalTooltip(markerId, shouldShow) {
                     white-space: nowrap;
                     backdrop-filter: blur(12px);
                     -webkit-backdrop-filter: blur(12px);
-                ">${lineName[marker.line] || marker.line}</div>
+                ">${escapeTransitHtml(lineName[marker.line] || marker.line)}</div>
                 <div style="
                     background: rgba(0,0,0,0.45);
                     border-radius: 20px;
@@ -8693,6 +8780,7 @@ window.vehicleServiceEnd = window.vehicleServiceEnd || {};
 window.vehicleLastRoute = window.vehicleLastRoute || {};
 
 async function trackVehicleService(ids) {
+    if (runningPlugin) return;
     if (!ids || ids.length === 0) return;
     const epoch = networkEpoch;
     try {
@@ -8714,6 +8802,7 @@ async function trackVehicleService(ids) {
 }
 
 async function fetchAllOutOfServiceVehicles() {
+    if (runningPlugin) return;
     const epoch = networkEpoch;
     try {
         const res = await fetch(netPath('proxy-cors/track_vehicule.php'), {
@@ -8826,10 +8915,7 @@ async function loadCurrentVehicleJourneys() {
     }
     const batch = [...ids].slice(0, 250);
     if (!batch.length) return;
-    const body = new URLSearchParams();
-    for (const id of batch) body.append('trip_id[]', id);
-    journeyRequest = Transit.request(netPath('proxy-cors/proxy_gtfs.php?action=stop_times_by_trips'),
-        { method: 'POST', body, signal: source.signal }, 8000).then(result => {
+    journeyRequest = source.batch('stop_times_by_trips', 'trip_id', batch).then(result => {
         if (epoch !== networkEpoch || (revision && revision !== transitCore?.revision)) return;
         if (result.revision && revision && result.revision !== revision) {
             staticJourneys.clear();
@@ -9286,8 +9372,9 @@ function renderVehiclePositions() {
         }
         const filteredStops = Transit.vehicleUpcomingStops(journey.stops, vehicle, now, minimumSequence);
 
-        const backgroundColor = lineColors[line] || '#000000';
-        const textColor = TextColorUtils.getOptimal(backgroundColor);
+        const backgroundColor = lineColors[line] || runningPlugin?.network.routeColor || runningPlugin?.network.defaultColor || '#000000';
+        const configuredText = runningPlugin && transitCore?.routes[line]?.t;
+        const textColor = configuredText ? '#' + configuredText : TextColorUtils.getOptimal(backgroundColor);
 
         const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
         if (initial && prediction.metrics) {
@@ -9299,7 +9386,7 @@ function renderVehiclePositions() {
         const lineChanged = marker.line !== line;
         const iconChanged = marker._lineColor !== backgroundColor;
         const appearance = JSON.stringify([
-            line, lineName[line], lastStopName, backgroundColor, vehicleOptionsBadges, vehicleBrandHtml
+            line, lineName[line], lastStopName, backgroundColor, textColor, vehicleOptionsBadges, vehicleBrandHtml
         ]);
         if (marker._popupAppearance !== appearance) {
             marker._popupAppearance = appearance;
@@ -9361,7 +9448,7 @@ function renderVehiclePositions() {
         if (awaitingJourneys) void loadCurrentVehicleJourneys();
         loadPredictionShapes(prediction, neededShapes);
     }
-    if (!activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
+    if (!runningPlugin && !activeVehicleIds.size && positionSnapshot.vehicles.size === 0 && !window.noVehiclesPopupShown) {
         window.noVehiclesPopupShown = true;
         showFluentPopup({
             title: 'My Bus Finder',
@@ -9567,7 +9654,7 @@ function createNearbyVehiclesControl() {
 
                 vehicleItem.innerHTML = `
                     <div style="flex-grow: 1; z-index: 1; position: relative;">
-                        <strong>Ligne ${lineName[line] || 'Inconnue'}</strong>
+                        <strong>Ligne ${escapeTransitHtml(lineName[line] || 'Inconnue')}</strong>
                         <div style="font-size: 0.8em; opacity: 0.7;">
                             à ${distance} km
                         </div>
@@ -9581,7 +9668,7 @@ function createNearbyVehiclesControl() {
                         position: relative;
                         border: 1px solid white;
                     ">
-                        ${vehicleId}
+                        ${escapeTransitHtml(vehicleId)}
                     </div>
                 `;
 
@@ -9705,7 +9792,8 @@ let menuScroller = null;
 
         }
 
-        document.getElementById('bs-network-lines').onclick = showMenu;
+        document.getElementById('bs-network-lines').onclick = runningPlugin && !currentTransitSource().available('vehpos')
+            ? () => showUpdatePopup('schedule.html') : showMenu;
 
         const vehiclesMenu = document.getElementById('menu');
         vehiclesMenu.onanimationend = event => {
@@ -10149,13 +10237,13 @@ const FluentSettingsMenu = (function() {
   }
   
 
-  function setToggleValue(id, value) {
+  function setToggleValue(id, value, disabled = false) {
     for (const section of Object.values(sections)) {
       const item = section.items.find(item => item.id === id && item.type === 'toggle');
-      if (item) item.value = value;
+      if (item) { item.value = value; item.disabled = disabled; }
     }
     const input = menuElement?.container.querySelector(`[data-item-id="${id}"] input[type="checkbox"]`);
-    if (input) input.checked = value;
+    if (input) { input.checked = value; input.disabled = disabled; }
   }
 
   function addSelect(sectionId, id, options) {
@@ -10350,6 +10438,7 @@ function addSubmenu(sectionId, id, options) {
         const toggleInput = document.createElement('input');
         toggleInput.type = 'checkbox';
         toggleInput.checked = item.value;
+        toggleInput.disabled = !!item.disabled;
         toggleInput.addEventListener('change', (e) => {
           item.value = e.target.checked;
           if (item.onChange) item.onChange(item.value);
@@ -10761,6 +10850,21 @@ async function refreshStaticTransport() {
             await initializeGTFS();
             if (epoch !== networkEpoch) return false;
             gtfsInitialized = true;
+            if (runningPlugin) {
+                void loadGeoJsonLines();
+                if (!runningPlugin.network.map && !pluginPreference('mapPosition') && map.getZoom() < 6) {
+                    let south = 90, west = 180, north = -90, east = -180;
+                    for (const stop of Object.values(core.stops)) {
+                        if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) continue;
+                        south = Math.min(south, stop.lat);
+                        west = Math.min(west, stop.lon);
+                        north = Math.max(north, stop.lat);
+                        east = Math.max(east, stop.lon);
+                    }
+                    if (north >= south) map.fitBounds([[south, west], [north, east]], { padding: [24, 24], maxZoom: 13 });
+                    if (north >= south && map.getZoom() >= 6) map.setMinZoom(6);
+                }
+            }
             scheduleTransportRender();
             refreshVisiblePassages();
             void loadCurrentVehicleJourneys();
@@ -10769,7 +10873,11 @@ async function refreshStaticTransport() {
         return true;
     } catch (error) {
         if (epoch === networkEpoch) {
+            const staticTransportFailedBefore = staticTransportFailed;
             staticTransportFailed = true;
+            if (runningPlugin && !transitCore && !staticTransportFailedBefore) {
+                toastBottomRight?.error?.('GTFS indisponible · ' + error.message);
+            }
             console.warn('GTFS statique indisponible', error);
             scheduleTransportRender();
         }
@@ -10797,11 +10905,17 @@ function refreshVisiblePassages() {
 
 function startFetchUpdates() {
     applyVehiclePredictionPreference();
-    transportPolls = [
-        Transit.createPoll(fetchTripUpdates, 4000, 30000),
-        Transit.createPoll(fetchVehiclePositions, 4000, 30000),
-        Transit.createPoll(refreshStaticTransport, 30000, 60000)
-    ];
+    const source = currentTransitSource();
+    for (const poll of transportPolls) poll.stop();
+    clearInterval(transportClock);
+    transportPolls = [];
+    for (const [type, task] of [['tripupdate', fetchTripUpdates], ['vehpos', fetchVehiclePositions]]) {
+        if (!source.available(type)) continue;
+        const interval = source.interval(type, 4000);
+        transportPolls.push(Transit.createPoll(runningPlugin ? () => !document.hidden && task() : task,
+            interval, runningPlugin ? Math.max(interval, 60000) : 30000));
+    }
+    transportPolls.push(Transit.createPoll(refreshStaticTransport, 30000, 60000));
     for (const poll of transportPolls) void poll.run();
     transportClock = setInterval(tickTransportClock, 1000);
 }
@@ -10941,6 +11055,7 @@ async function _performLogout() {
 window.logoutUser = logoutUser;
 
 function main() {
+    if (runningPlugin && transportPolls.length) { renewVisibleTransportData(); return; }
     requestedVehicleId = getVehicleFromUrl();
     initWorker();
     mapEventHandlers.attach(window.mapInstance);
@@ -10949,12 +11064,18 @@ function main() {
     hideLoadingScreen();
     void initializeApp();
     void fetchAllOutOfServiceVehicles();
-    void loadGeoJsonLines();
+    if (!runningPlugin) void loadGeoJsonLines();
+    const alerts = document.getElementById('bs-service-alerts');
+    if (alerts) alerts.hidden = !currentTransitSource().available('servicealerts');
+    const report = document.getElementById('bs-report-section');
+    if (report) report.hidden = !!runningPlugin;
+    const attribution = runningPlugin?.metadata.attribution;
+    if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
     const epoch = networkEpoch;
     void window.SettingsSyncReady.then(() => {
         if (epoch !== networkEpoch) return;
         scheduleTransportRender();
-        if (window.firebase) startReportsListener();
+        if (window.firebase && !runningPlugin) startReportsListener();
     });
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
     startFetchUpdates();
@@ -11023,14 +11144,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             console.warn('Sélecteur de réseaux indisponible', error);
             return null;
         });
-        if (index && !index.groups.some(group => group.networks.some(network => network.id === window.ACTIVE_NETWORK))) {
-            window.ACTIVE_NETWORK = index.default;
-            window.NETWORK_BASE = 'networks/' + index.default;
-            localStorage.setItem('activeNetwork', index.default);
+        if (requestedPlugin) {
+            await Promise.race([firstPluginAuth, new Promise(resolve => setTimeout(resolve, 3000))]);
+            await window.PluginAccount.ready;
+            const record = window.PluginAccount.find(requestedPlugin);
+            if (record?.enabled) {
+                runningPlugin = record.plugin;
+                requestedPlugin = null;
+                _updateNetworkChromeForSwitch(window.ACTIVE_NETWORK);
+                loadFavoriteLines();
+            }
+        }
+        if (!runningPlugin && (NetworkPlugins.customId(window.ACTIVE_NETWORK) ||
+            (index && !index.groups.some(group => group.networks.some(network => network.id === window.ACTIVE_NETWORK))))) {
+            const fallback = index?.default || 'palmbus';
+            window.ACTIVE_NETWORK = fallback;
+            window.NETWORK_BASE = 'networks/' + fallback;
+            localStorage.setItem('activeNetwork', fallback);
             const url = new URL(location.href);
-            url.searchParams.set('network', index.default);
-            history.replaceState({ ...history.state, network: index.default }, '', url);
-            _updateNetworkChromeForSwitch(index.default);
+            url.searchParams.set('network', fallback);
+            history.replaceState({ ...history.state, network: fallback }, '', url);
+            _updateNetworkChromeForSwitch(fallback);
             loadFavoriteLines();
         }
         if (queuedNetworkSwitch && queuedNetworkSwitch.newId !== window.ACTIVE_NETWORK) return;
@@ -11062,7 +11196,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         soundsUX('MBF_NotificationError');
     } finally {
         startingNetwork = false;
-        switchToQueuedNetwork();
+        if (requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+            const id = requestedPlugin;
+            requestedPlugin = null;
+            void softSwitchNetwork(id);
+        } else {
+            switchToQueuedNetwork();
+        }
     }
 });
 
@@ -11083,6 +11223,7 @@ async function loadNetworksIndex() {
 }
 
 function selectNetwork(networkId) {
+    requestedPlugin = null;
     if (!networkId || (networkId === window.ACTIVE_NETWORK && !__isSwitchingNetwork && !startingNetwork)) {
         closeNetworkSwitcher();
         return;
@@ -11229,6 +11370,12 @@ function _runManagerCleanup() {
 }
 
 function _emptyMenuAndOverlays() {
+    const search = document.getElementById('bs-search-input');
+    if (search) search.value = '';
+    const results = document.getElementById('bs-search-results');
+    if (results) { results.replaceChildren(); results.style.display = 'none'; }
+    const clear = document.getElementById('bs-search-clear');
+    if (clear) clear.style.display = 'none';
     const menuEl = document.getElementById('menu');
     if (menuEl) {
         menuEl.innerHTML = '';
@@ -11246,6 +11393,7 @@ function _emptyMenuAndOverlays() {
 
     // Reset MenuManager so it rebuilds on next showMenu()
     if (typeof MenuManager !== 'undefined') {
+        MenuManager.allBuses = [];
         if (MenuManager.sections && MenuManager.sections.clear) {
             _safe(() => MenuManager.sections.clear());
         }
@@ -11257,19 +11405,24 @@ function _emptyMenuAndOverlays() {
 function _updateNetworkChromeForSwitch(newId) {
     // Update favicon / apple-touch-icon to new network's logo
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
-    if (apple) apple.href = `networks/${newId}/src/logo.png`;
+    const logo = NetworkPlugins.customId(newId) ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png';
+    if (apple) apple.href = logo;
     const favicon = document.querySelector('link[rel="icon"]');
-    if (favicon) favicon.href = `networks/${newId}/src/logo.png`;
+    if (favicon) favicon.href = logo;
 
     // Refresh the loading-screen logo (used by hideLoadingScreen on next main())
     const logoscr = document.getElementById('logoscr');
-    if (logoscr) logoscr.src = `networks/${newId}/src/whitelogo.png`;
+    if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
 }
 
 async function softSwitchNetwork(newId, fromHistory = false, force = false) {
-    if (!/^[a-z0-9-]+$/.test(newId || '')) return;
+    if (!NetworkPlugins.networkId(newId)) return;
+    const custom = NetworkPlugins.customId(newId);
+    const record = custom ? window.PluginAccount.find(newId) : null;
+    if (custom && !record?.enabled) return;
+    if (!custom && __networksIndexCache && !__networksIndexCache.groups.some(group => group.networks.some(net => net.id === newId))) return;
     if (startingNetwork || __isSwitchingNetwork) {
-        queuedNetworkSwitch = { newId, fromHistory };
+        queuedNetworkSwitch = { newId, fromHistory, force };
         return;
     }
     if (newId === window.ACTIVE_NETWORK && !force) return;
@@ -11282,7 +11435,13 @@ async function softSwitchNetwork(newId, fromHistory = false, force = false) {
         transitSource?.dispose();
         const popup = document.getElementById('update-popup');
         if (popup?.classList.contains('is-open')) closeUpdatePopup();
-        if (window.mapInstance) {
+        if (runningPlugin) {
+            clearTimeout(pluginMapWrite);
+            if (pluginMapPosition && window.PluginAccount.find(window.ACTIVE_NETWORK)?.enabled) {
+                void writeNetworkPreference('mapPosition', pluginMapPosition);
+            }
+            pluginMapPosition = null;
+        } else if (window.mapInstance) {
             try {
                 const c = window.mapInstance.getCenter();
                 const z = window.mapInstance.getZoom();
@@ -11311,8 +11470,9 @@ async function softSwitchNetwork(newId, fromHistory = false, force = false) {
         _resetNetworkScopedState();
         _emptyMenuAndOverlays();
 
+        runningPlugin = record?.plugin;
         window.ACTIVE_NETWORK = newId;
-        window.NETWORK_BASE  = `networks/${newId}`;
+        window.NETWORK_BASE = custom ? '' : 'networks/' + newId;
         localStorage.setItem('activeNetwork', newId);
         loadFavoriteLines();
         if (!fromHistory) {
@@ -11325,6 +11485,12 @@ async function softSwitchNetwork(newId, fromHistory = false, force = false) {
         _updateNetworkChromeForSwitch(newId);
         await changeColorBkg();
         map = await initMap();
+        if (custom && !window.PluginAccount.find(newId)?.enabled) {
+            if (!queuedNetworkSwitch || NetworkPlugins.customId(queuedNetworkSwitch.newId)) {
+                queuedNetworkSwitch = { newId: __networksIndexCache?.default || 'palmbus' };
+            }
+            return;
+        }
         main();
         _refreshBottomSheetGreeting();
         _refreshBottomSheetFavorites(true);
@@ -11349,13 +11515,23 @@ function switchToQueuedNetwork() {
     if (!queuedNetworkSwitch) return;
     const next = queuedNetworkSwitch;
     queuedNetworkSwitch = null;
-    void softSwitchNetwork(next.newId, next.fromHistory);
+    void softSwitchNetwork(next.newId, next.fromHistory, next.force);
 }
 window.softSwitchNetwork = softSwitchNetwork;
 history.replaceState({ ...history.state, network: window.ACTIVE_NETWORK }, '', location.href);
 window.addEventListener('popstate', event => {
     const network = event.state?.network || new URLSearchParams(location.search).get('network');
-    if (network) void softSwitchNetwork(network, true);
+    if (!network) return;
+    if (NetworkPlugins.customId(network) && !window.PluginAccount.find(network)?.enabled) {
+        const fallback = __networksIndexCache?.default || 'palmbus';
+        const url = new URL(location.href);
+        url.searchParams.set('network', fallback);
+        url.searchParams.delete('vehicle');
+        history.replaceState({ network: fallback }, '', url);
+        void softSwitchNetwork(fallback, true);
+    } else {
+        void softSwitchNetwork(network, true);
+    }
 });
 
 function _hexToRgb(hex) {
@@ -11447,7 +11623,15 @@ async function openNetworkSwitcher() {
     const body = document.createElement('div');
     body.className = 'ns-body';
 
-    const groups = Array.isArray(index.groups) ? index.groups : [];
+    const customNetworks = window.PluginAccount.state.entries.filter(record => record.enabled).map(({ plugin }) => ({
+        id: NetworkPlugins.runtimeId(plugin.id), name: plugin.metadata.name,
+        region: [plugin.network.city, plugin.network.region, plugin.network.country].filter(Boolean).join(' · '),
+        plugin
+    }));
+    const groups = [
+        { label: 'Réseaux officiels', networks: [] }, ...index.groups,
+        { label: 'Mes réseaux personnalisés', networks: customNetworks }
+    ];
     let stagger = 0;
     const STEP = 35; 
 
@@ -11468,15 +11652,16 @@ async function openNetworkSwitcher() {
             item.innerHTML = `
                 <div class="ns-item-text">
                     <div class="ns-item-name">
-                        ${net.name}${net.nightly ? ' <span class="ns-nightly">nightly</span>' : ''}
+                        ${escapeTransitHtml(net.name)}${net.nightly ? ' <span class="ns-nightly">nightly</span>' : ''}
                     </div>
-                    <div class="ns-item-region">${net.region || ''}</div>
+                    <div class="ns-item-region">${escapeTransitHtml(net.region)}</div>
                 </div>
                 ${isActive
                     ? `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M5 12L10 17L20 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
                     : `<svg class="ns-item-arrow" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`}
             `;
 
+            if (net.plugin) item.prepend(NetworkStudio.badge(net.plugin));
             item.addEventListener('click', () => {
                 if (isActive) { closeNetworkSwitcher(); return; }
                 safeVibrate?.(15);
@@ -11487,6 +11672,12 @@ async function openNetworkSwitcher() {
         });
     });
 
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'ns-item ripple-container';
+    manage.textContent = 'Gérer mes réseaux personnalisés';
+    manage.onclick = () => { closeNetworkSwitcher(); NetworkStudio.open(); };
+    body.appendChild(manage);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'ns-close-btn ripple-container';
     closeBtn.setAttribute('aria-label', 'Fermer');
@@ -11957,6 +12148,11 @@ function _wireBottomSheetButtons() {
             results.push(...stopResults.slice(0, 5));
         }
 
+        if (runningPlugin && transitCore) {
+            const lines = Object.entries(transitCore.routes).filter(([id, route]) =>
+                [id, route.s, route.l].some(value => value?.toLowerCase().includes(q))).slice(0, 5);
+            lines.forEach(([id, route]) => results.push({ id, route, type: 'line' }));
+        }
         if (!results.length) {
             bsSearchResults.innerHTML = `
                 <div style="color:rgba(255,255,255,0.5);text-align:center;
@@ -11971,12 +12167,39 @@ function _wireBottomSheetButtons() {
         const busItems   = results.filter(r => r.type === 'bus');
 
         const byLine = new Map();
+        const lineItems = results.filter(result => result.type === 'line');
         busItems.forEach(item => {
             if (!byLine.has(item.line)) byLine.set(item.line, []);
             byLine.get(item.line).push(item);
         });
 
         bsSearchResults.innerHTML = '';
+        for (const { id, route } of lineItems) {
+            const row = document.createElement('div');
+            row.className = 'mbf-search-line';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'bs-result-item ns-item';
+            button.textContent = [route.s || id, route.l].filter(Boolean).join(' · ');
+            button.onclick = () => showUpdatePopup('schedule.html?' + new URLSearchParams({ route: id }));
+            const favorite = document.createElement('button');
+            favorite.type = 'button';
+            favorite.className = 'bs-result-item ns-item';
+            const paint = () => {
+                const selected = favoriteLines.has(id);
+                favorite.textContent = selected ? '🌟' : '☆';
+                favorite.setAttribute('aria-label', selected ? 'Retirer la ligne des favoris' : 'Ajouter la ligne aux favoris');
+            };
+            paint();
+            favorite.onclick = () => {
+                if (!favoriteLines.delete(id)) favoriteLines.add(id);
+                const saved = writeNetworkPreference('favoriteLines', JSON.stringify([...favoriteLines]));
+                paint();
+                void saved?.then(paint);
+            };
+            row.append(button, favorite);
+            bsSearchResults.append(row);
+        }
         bsSearchResults.style.display = 'block';
 
         if (stopItems.length) {
@@ -12009,7 +12232,7 @@ function _wireBottomSheetButtons() {
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:14px; font-weight:600; color:white;
                                     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${cluster.name}
+                            ${escapeTransitHtml(cluster.name)}
                         </div>
                         <div style="font-size:11px; color:rgba(255,255,255,0.45); margin-top:1px;">
                             ${cluster.stopIds.length} quai${cluster.stopIds.length > 1 ? 's' : ''}
@@ -12062,7 +12285,7 @@ function _wireBottomSheetButtons() {
                 lineEl.innerHTML = `
                     <div style="font-size:11px; opacity:0.55; color:white;
                                 margin-bottom:4px; padding:0 4px;">
-                        ${t('breadcrumb_lines')} ${lname}
+                        ${t('breadcrumb_lines')} ${escapeTransitHtml(lname)}
                     </div>`;
 
                 items.slice(0, 3).forEach(item => {
@@ -12079,13 +12302,13 @@ function _wireBottomSheetButtons() {
                         <span style="background:${color}; color:${textC};
                                     padding:2px 8px; border-radius:6px;
                                     font-size:12px; font-weight:600; white-space:nowrap;">
-                            ${lname}
+                            ${escapeTransitHtml(lname)}
                         </span>
                         <span style="font-size:12px; font-weight:600; color:white;
-                                    min-width:36px;">${label}</span>
+                                    min-width:36px;">${escapeTransitHtml(label)}</span>
                         <span style="font-size:12px; color:rgba(255,255,255,0.7);
                                     flex:1; overflow:hidden; text-overflow:ellipsis;
-                                    white-space:nowrap;">➜ ${item.destination}</span>`;
+                                    white-space:nowrap;">➜ ${escapeTransitHtml(item.destination)}</span>`;
 
                     vEl.addEventListener('click', () => {
                         const marker = markerPool?.active?.get(item.parkNumber);
@@ -12141,13 +12364,12 @@ function _wireBottomSheetButtons() {
 function _refreshBottomSheetGreeting() {
     const sub = document.getElementById('bs-network-name');
     if (!sub) return;
-    const id = window.ACTIVE_NETWORK || 'palmbus';
-    sub.textContent = `${id} · My Bus Finder`;
+    sub.hidden = !runningPlugin;
+    sub.textContent = runningPlugin?.metadata.name || '';
 }
 
 function getFavoriteSchedules() {
-    const key = `favoriteSchedules_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    const raw = localStorage.getItem(key) ??
+    const raw = readNetworkPreference('favoriteSchedules') ??
         (window.ACTIVE_NETWORK === 'palmbus' ? localStorage.getItem('favoriteSchedules') : null);
     try {
         const values = JSON.parse(raw || '[]');
@@ -12435,11 +12657,11 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                             <circle cx="12" cy="10" r="3"/>
                             <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
                         </svg>
-                        <span>${fav.stopName}</span>
+                        <span>${escapeTransitHtml(fav.stopName)}</span>
                     </div>
                 </div>
                 <div class="bs-fav-card-body">
-                    <div class="bs-fav-times" id="bs-stopfav-times-${fav.stopIds[0]}">
+                    <div class="bs-fav-times" id="bs-stopfav-times-${escapeTransitHtml(fav.stopIds[0])}">
                         ${_bsSkeletonTimesRow()}
                     </div>
                 </div>`;
@@ -12540,7 +12762,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                                     18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                         </svg>
                         <span style="font-size:16px; font-weight:700; color:${textColor};">
-                            ${t('line')} ${lineLbl}
+                            ${t('line')} ${escapeTransitHtml(lineLbl)}
                         </span>
                     </div>
                     <div style="display:flex; align-items:center; gap:5px; opacity:0.8;">
@@ -12626,7 +12848,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                         </svg>
                         <span style="font-size:12px; color:rgba(255,255,255,0.7);
                                     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${entry.dest}
+                            ${escapeTransitHtml(entry.dest)}
                         </span>`;
                     destSection.appendChild(destHeader);
 
@@ -12661,7 +12883,7 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                                 17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
                                 18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
                     </svg>
-                    <span>${t('line')} ${lineName_}</span>
+                    <span>${t('line')} ${escapeTransitHtml(lineName_)}</span>
                 </div>
                 <p class="bs-fav-dest" style="color:${textColor};">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
@@ -12716,16 +12938,14 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
 }
 
 function _getStopFavorites() {
-    const key = `favoriteStops_${window.ACTIVE_NETWORK || 'palmbus'}`;
     try {
-        const values = JSON.parse(localStorage.getItem(key) || '[]');
+        const values = JSON.parse(readNetworkPreference('favoriteStops') || '[]');
         return Array.isArray(values) ? values.filter(item => Array.isArray(item?.stopIds) && item.stopIds.length) : [];
     } catch { return []; }
 }
 
 function _saveStopFavorites(favs) {
-    const key = `favoriteStops_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    localStorage.setItem(key, JSON.stringify(favs));
+    void writeNetworkPreference('favoriteStops', JSON.stringify(favs));
 }
 
 function _isStopFavorite(stopIdArr) {
@@ -13051,8 +13271,7 @@ function _toggleLineFavoriteFromStop(routeId, stopIdArr, stopName, btn, textColo
 
     }
 
-    const key = `favoriteSchedules_${window.ACTIVE_NETWORK || 'palmbus'}`;
-    localStorage.setItem(key, JSON.stringify(favs));
+    void writeNetworkPreference('favoriteSchedules', JSON.stringify(favs));
     safeVibrate?.([30], true);
     _refreshBottomSheetFavorites(true);
 }
@@ -13332,7 +13551,7 @@ document.addEventListener('DOMContentLoaded', () => {
 window.addEventListener('message', (event) => {
     if (event.origin === location.origin && event.source === document.getElementById('webview-frame')?.contentWindow &&
         event.data?.action === 'favoriteChanged' && event.data.network === window.ACTIVE_NETWORK &&
-        Array.isArray(event.data.favorites)) {
+        !runningPlugin && Array.isArray(event.data.favorites)) {
         localStorage.setItem('favoriteSchedules_' + window.ACTIVE_NETWORK, JSON.stringify(event.data.favorites));
         _refreshBottomSheetFavorites();
     }
@@ -13828,6 +14047,7 @@ function stopReportsListener() {
 
 function startReportsListener(attempt = 0) {
     stopReportsListener();
+    if (runningPlugin) return;
 
     const db = _reportsDb();
     if (!db || !window.mapInstance) {
@@ -13965,6 +14185,7 @@ async function deleteReport(reportId) {
 window.deleteReport = deleteReport;
 
 async function submitReport({ type, note, position, imageB64 = null }) {
+    if (runningPlugin) return false;
     const uid = window.MBF_Auth?.currentUid;
     if (!uid) { _requireLoginForReport(); return { ok: false }; }
 
@@ -14077,6 +14298,7 @@ function closeReportModal() {
 }
 
 function openReportModal(presetType = null) {
+    if (runningPlugin) return;
     if (document.getElementById('rpt-overlay')) return;
 
     if (!window.MBF_Auth?.isLoggedIn) {

@@ -271,7 +271,7 @@
         function run() {
             if (stopped || running) return running;
             clearTimeout(timer);
-            running = Promise.resolve().then(task).then(ok => {
+            running = Promise.resolve().then(() => stopped ? undefined : task()).then(ok => {
                 delay = ok === false ? Math.min(maxInterval, Math.ceil(delay * 1.5)) : interval;
             }).catch(error => {
                 delay = Math.min(maxInterval, Math.ceil(delay * 1.5));
@@ -700,16 +700,27 @@
         return data;
     }
 
-    function createSource(network) {
+    function createSource(network, plugin) {
         const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
         const cache = new Map();
         const controller = new AbortController();
+        const adapter = plugin && scope.PluginTransit.create(plugin, controller.signal);
+        const available = type => !plugin || !!scope.NetworkPlugins.feedFor(plugin, type);
+        const interval = (type, official) => plugin ? (scope.NetworkPlugins.feedFor(plugin, type)?.refreshInterval ?? 60) * 1000 : official;
         let revision = null;
         let generation = 0;
         const pending = [];
         let requests = 0;
 
         function json(query, options) {
+            if (adapter) {
+                const params = new URLSearchParams(query);
+                const input = options?.body ? JSON.parse(options.body) : {};
+                return adapter.query(params.get('action'), {
+                    route: params.get('route_id') || input.route_id, stops: input.stop_id,
+                    services: input.service_id, trips: input.trip_id
+                });
+            }
             return new Promise((resolve, reject) => {
                 pending.push(() => request(base + 'proxy_gtfs.php?' + query, { ...options, signal: controller.signal }, 45000).then(resolve, reject));
                 drain();
@@ -820,14 +831,28 @@
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
         function realtime(type = 'tripupdate', withTiming = false) {
+            if (adapter) return adapter.realtime(type, withTiming);
             return request(base + 'proxy_' + type + '.php', { binary: true, withTiming, signal: controller.signal }, 10000)
                 .then(async result => withTiming ? { message: await decode(result.buffer), timing: result.timing } : decode(result));
         }
-        return { core, route, forStops, realtime, signal: controller.signal, dispose: () => controller.abort() };
+        function batch(action, parameter, ids, signal) {
+            if (adapter) {
+                if (signal?.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
+                return adapter.query(action, { ids });
+            }
+            const body = new URLSearchParams();
+            for (const id of ids) body.append(parameter + '[]', id);
+            return request(base + 'proxy_gtfs.php?action=' + action, { method: 'POST', body, signal: signal || controller.signal }, 8000);
+        }
+        function geometry() {
+            return adapter ? adapter.query('geometry') : request(base + 'proxy_geojson.php', { signal: controller.signal });
+        }
+        return { core, route, forStops, realtime, batch, geometry, available, interval,
+            signal: controller.signal, dispose: () => controller.abort() };
     }
 
     const Transit = {
-        timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
+        REALTIME_MAX_AGE, timeSeconds, finiteNumber, timestamp, timezone, dateKey, shiftDate, serviceStart, formatTime, activeServices,
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode,
         vehicleJourney, vehicleUpcomingStops, request, direction, minutesUntil, lastPassengerStop,
         acceptTripUpdates, acceptVehiclePositions, validateSnapshot, createPoll
