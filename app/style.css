@@ -2951,6 +2951,13 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     #bottom-sheet {
         max-height: 78%;
     }
+
+    #bottom-sheet.bs-expanded:not(.bs-fullscreen) {
+        width: 97%;
+        max-width: 560px;
+        bottom: 9px;
+        border-radius: 54px;
+    }
 }
 
 @media (prefers-color-scheme: dark) {
