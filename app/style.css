@@ -2270,41 +2270,50 @@
 }
 
 /* =====================================================
-   Network switcher modal — matches the app's design
-   language (League Spartan, signature bouncy ease,
-   8px backdrop blur, ripple feedback, network-tinted
-   active state).
+   Network switcher and Network Studio
    ===================================================== */
+.ns-modal-overlay, .mbf-studio::backdrop {
+    color-scheme: light dark;
+    background-color: rgba(255, 255, 255, 0.5);
+    background-color: light-dark(rgba(255, 255, 255, 0.5), rgba(0, 0, 0, 0.55));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    opacity: 0;
+    transition: opacity 0.32s ease-out;
+}
 .ns-modal-overlay {
     position: fixed; inset: 0;
     z-index: 10005;
     display: flex; align-items: center; justify-content: center;
-    background-color: rgba(255, 255, 255, 0.5);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    opacity: 0;
     pointer-events: none;
-    transition: opacity 0.32s ease-out;
     font-family: "League Spartan", sans-serif;
     padding: 20px;
 }
-.ns-modal-overlay.visible {
+.ns-modal-overlay.visible, .mbf-studio.is-visible::backdrop {
     opacity: 1;
+}
+.ns-modal-overlay.visible {
     pointer-events: auto;
 }
 
 .ns-modal {
+    color-scheme: light dark;
+    --ns-surface: light-dark(#fff, #1a1a24);
+    --ns-card: light-dark(#f6f7f9, #25252f);
+    --ns-card-hover: light-dark(#eef1f5, #2c2c38);
+    --ns-action-glow: linear-gradient(135deg, #007AFF 0%, #0051D5 100%);
     width: 100%;
     max-width: 540px;
     max-height: 86vh;
-    background: #ffffff;
+    background: var(--ns-surface);
     border-radius: 26px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.22),
-                0 4px 14px rgba(0, 0, 0, 0.08);
+    color: light-dark(#222, #f1f1f5);
+    box-shadow: 0 20px 60px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.6)),
+                0 4px 14px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.4));
     overflow: hidden;
-    display: flex;
     flex-direction: column;
     position: relative;
+    font-family: "League Spartan", sans-serif;
     transform: scale(0.82) translateY(28px);
     filter: blur(14px);
     opacity: 0;
@@ -2313,12 +2322,15 @@
                 opacity 0.35s ease-out;
     will-change: transform, filter, opacity;
 }
-.ns-modal-overlay.visible .ns-modal {
+.ns-modal-overlay .ns-modal, .mbf-studio[open] {
+    display: flex;
+}
+.ns-modal-overlay.visible .ns-modal, .mbf-studio.is-visible {
     transform: scale(1) translateY(0);
     filter: blur(0);
     opacity: 1;
 }
-.ns-modal-overlay.closing .ns-modal {
+.ns-modal-overlay.closing .ns-modal, .mbf-studio.is-closing {
     transform: scale(0.85) translateY(20px);
     filter: blur(8px);
     opacity: 0;
@@ -2328,7 +2340,7 @@
 .ns-header {
     padding: 22px 26px 16px;
     text-align: left;
-    color: #fff;
+    color: var(--ns-header-color, #fff);
     background: linear-gradient(135deg,
                 var(--ns-accent, #00509b) 0%,
                 var(--ns-accent-dark, #003566) 100%);
@@ -2368,9 +2380,9 @@
 .ns-body::-webkit-scrollbar { width: 8px; }
 .ns-body::-webkit-scrollbar-track { background: transparent; }
 .ns-body::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.18);
+    background: light-dark(rgba(0, 0, 0, 0.18), rgba(255, 255, 255, 0.18));
     border-radius: 10px;
-    border: 2px solid #fff;
+    border: 2px solid var(--ns-surface);
 }
 
 .ns-group-label {
@@ -2391,7 +2403,7 @@
     text-align: left;
     padding: 12px 14px;
     margin: 6px 0;
-    background: #f6f7f9;
+    background: var(--ns-card);
     border: 1px solid transparent;
     border-radius: 16px;
     cursor: pointer;
@@ -2412,7 +2424,7 @@
 }
 
 .ns-item:hover {
-    background: #eef1f5;
+    background: var(--ns-card-hover);
     transform: translateY(-1px);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
 }
@@ -2489,7 +2501,7 @@
     right: 18px;
     width: 56px;
     height: 56px;
-    background: linear-gradient(135deg, #007AFF 0%, #0051D5 100%);
+    background: var(--ns-action-glow);
     box-shadow: 0 12px 32px rgba(0, 122, 255, 0.4),
                 0 4px 12px rgba(0, 0, 0, 0.15),
                 inset 0 1px 0 rgba(255, 255, 255, 0.3);
@@ -2527,11 +2539,14 @@
 }
 
 #bottom-sheet {
+    --bs-navigation-background: rgba(255, 255, 255, 0.82);
+    --bs-navigation-foreground: #171717;
+    --bs-navigation-icon-filter: brightness(0);
+
     position: fixed;
     left: 50%;
     bottom: 0;
     width: 100%;
-    max-width: 560px;
     z-index: 9999;
     display: flex;
     flex-direction: column;
@@ -2558,8 +2573,21 @@
     overflow: hidden;
     font-family: "League Spartan", sans-serif;
 }
+@media (prefers-color-scheme: dark) {
+    #bottom-sheet {
+        --bs-navigation-background: rgba(0, 0, 0, 0.72);
+        --bs-navigation-foreground: #fff;
+        --bs-navigation-icon-filter: brightness(0) invert(1);
+    }
+}
+
 #bottom-sheet.bs-collapsed {
-    background: var(--bs-bg, #00000080);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 0;
+    background: var(--bs-navigation-background);
+    color: var(--bs-navigation-foreground);
+    backdrop-filter: blur(28px) grayscale(1);
+    -webkit-backdrop-filter: blur(28px) grayscale(1);
 }
 #bottom-sheet.bs-collapsed :is(#bs-handle-row, #bs-content),
 #bottom-sheet[data-stop-view="true"] :is(#bs-navigation, #bs-report-section) {
@@ -2580,6 +2608,7 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     flex-direction: column;
     cursor: grab;
     touch-action: none;
+    -webkit-tap-highlight-color: transparent;
     -webkit-user-select: none;
     user-select: none;
 }
@@ -2591,16 +2620,28 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     padding: 4px clamp(16px, 6vw, 43px) 8px;
 }
 .bs-handle-bar {
+    width: 44px;
+    height: 14px;
+    margin: 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: inherit;
+    display: grid;
+    place-items: end center;
+}
+.bs-handle-bar::before {
+    content: "";
     width: 36px;
     height: 4px;
-    background: rgba(255, 255, 255, 0.3);
     border-radius: 2px;
-    margin: 10px auto 0;
-    display: block;
+    background: currentColor;
+    opacity: 0.35;
 }
-.bs-handle-zone:hover .bs-handle-bar { background: rgba(255, 255, 255, 0.7); }
-.bs-handle-zone:active .bs-handle-bar {
-    background: rgba(255, 255, 255, 0.9);
+.bs-handle-zone:hover .bs-handle-bar::before { opacity: 0.7; }
+.bs-handle-zone:active .bs-handle-bar::before {
+    opacity: 0.9;
     transform: scaleX(1.15);
 }
 
@@ -2907,29 +2948,13 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
 /* ---------- Responsive ---------- */
 @media (max-width: 720px) {
     #bottom-sheet {
-        width: 97%;
-        border-radius: 54px;
-        bottom: 9px;
         max-height: 78%;
-    }
-    #bottom-sheet.bs-collapsed {
-        border-radius: 28px;
     }
 }
 
 @media (prefers-color-scheme: dark) {
-    .ns-modal {
-        background: #1a1a24;
-        color: #f1f1f5;
-        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6),
-                    0 4px 14px rgba(0, 0, 0, 0.4);
-    }
     .ns-group-label { color: #8a8a93; }
-    .ns-item {
-        background: #25252f;
-        color: #f1f1f5;
-    }
-    .ns-item:hover { background: #2c2c38; }
+    .ns-item { color: #f1f1f5; }
     .ns-item.active {
         background: linear-gradient(135deg,
                     var(--ns-accent-soft, rgba(0,80,155,0.20)) 0%,
@@ -2938,13 +2963,6 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     }
     .ns-item-region { opacity: 0.55; }
     .ns-item-logo { background: #ffffff14; }
-    .ns-body::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.18);
-        border-color: #1a1a24;
-    }
-    .ns-modal-overlay {
-        background-color: rgba(0, 0, 0, 0.55);
-    }
 }
 
 .bs-icon-btn {
@@ -3008,53 +3026,48 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
 #bs-navigation {
     flex-shrink: 0;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 6px;
-    margin: 6px clamp(16px, 6vw, 37px) 10px;
-    border-radius: 14px;
-    background: var(--bs-nav-bg, transparent);
+    margin: 6px 0 10px;
+    padding-left: max(6px, env(safe-area-inset-left, 0px));
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+    color: var(--bs-navigation-foreground);
     touch-action: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
-#bs-navigation .bs-tile {
-    gap: 4px;
-    justify-content: center;
-    padding: 6px 2px;
-    min-width: 0;
-    color: var(--bs-nav-color, #fff);
-    overflow-wrap: anywhere;
+#bottom-sheet.bs-expanded #bs-navigation {
+    background: var(--bs-navigation-background);
+    backdrop-filter: blur(12px) grayscale(1);
+    -webkit-backdrop-filter: blur(12px) grayscale(1);
 }
 
 #bs-navigation img {
-    filter: var(--bs-nav-icon-filter, none);
+    filter: var(--bs-navigation-icon-filter);
 }
 
 .bs-tile {
-    background: rgba(255,255,255,0.12);
-    border: none;
-    border-radius: 14px;
-    padding: 14px 8px;
-    color: white;
-    cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    font-family: 'League Spartan', sans-serif;
-    transition: background 0.2s, transform 0.15s;
-    width: 100%;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px 2px;
+    background: transparent;
+    border: none;
+    border-radius: 14px;
+    color: inherit;
+    cursor: pointer;
+    font: 13px 'League Spartan', sans-serif;
+    overflow-wrap: anywhere;
+    transition: transform 0.15s;
 }
 
-.bs-tile span {
-    font-size: 13px;
-    opacity: 0.9;
-}
+.bs-tile:active { transform: scale(0.96); }
+:is(.bs-tile, .bs-handle-bar):focus-visible { outline: 2px solid currentColor; }
 
-.bs-tile:active {
-    background: rgba(255,255,255,0.22);
-    transform: scale(0.96);
-}
-.bs-tile i { font-size: 22px; }
 #bs-search-input::placeholder { color: rgba(255,255,255,0.55); }
 
 #bs-favorites-list {
@@ -3699,47 +3712,50 @@ button.bs-departure-pill:focus-visible {
 
 /* Network Studio */
 .mbf-studio {
-    color-scheme: light dark;
-    --mbf-surface: #fbfbfd;
-    --mbf-card: #fff;
-    --mbf-text: #172237;
-    --mbf-border: #dbe0e8;
-    --mbf-accent: #1760a8;
-    width: min(840px, calc(100% - 32px));
-    max-height: min(860px, calc(100% - 32px));
-    max-width: none;
+    --mbf-border: light-dark(#dce1e8, #464655);
+    --mbf-muted: light-dark(#555b66, #bcbcc8);
+    --mbf-focus: light-dark(#0051d5, #82b9ff);
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: calc(100% - 32px);
+    max-height: min(86vh, calc(100% - 32px));
+    max-height: min(86dvh, calc(100% - 32px));
     margin: auto;
     padding: 0;
-    border: 1px solid var(--mbf-border);
-    border-radius: 24px;
-    background: var(--mbf-surface);
-    color: var(--mbf-text);
-    box-shadow: 0 18px 72px #0005;
-    font: 15px/1.45 system-ui, sans-serif;
-    overflow: hidden;
+    border: 0;
+    font-size: 15px;
+    line-height: 1.35;
 }
-.mbf-studio[open] { display: flex; flex-direction: column; }
-.mbf-studio::backdrop { background: #10192b99; }
+.mbf-studio[data-theme="dark"], .mbf-studio[data-theme="dark"]::backdrop { color-scheme: dark; }
+.mbf-studio.is-closing::backdrop { transition: opacity 0.28s ease-in; }
+.mbf-studio-editor { max-width: 840px; }
 .mbf-studio-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex: none;
     gap: 12px;
-    padding: 14px 20px;
-    border-bottom: 1px solid var(--mbf-border);
+    overflow: hidden;
 }
-.mbf-studio h2 { margin: 0; font-size: clamp(18px, 4vw, 23px); }
-.mbf-studio h3 { margin: 0; font-size: 16px; }
-.mbf-studio-body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+.mbf-studio-header h2 { margin: 0; overflow-wrap: anywhere; }
+.mbf-studio h3 { margin: 0; font-size: 17px; }
+.mbf-studio-body {
+    overscroll-behavior: contain;
+    padding: 14px 20px 20px;
+}
 .mbf-studio p { margin: 8px 0; overflow-wrap: anywhere; }
+.mbf-meta { color: var(--mbf-muted); }
 .mbf-panel {
     margin-block: 12px;
     padding: 14px;
-    border: 1px solid var(--mbf-border);
+    border: 1px solid transparent;
     border-radius: 16px;
-    background: var(--mbf-card);
+    background: var(--ns-card);
     min-width: 0;
 }
+.mbf-empty { color: var(--mbf-muted); }
+.mbf-empty p { margin: 0; }
 .mbf-panel summary { cursor: pointer; font-weight: 650; }
 .mbf-panel ul { margin: 8px 0; padding-inline-start: 22px; overflow-wrap: anywhere; }
 .mbf-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 10px; }
@@ -3749,32 +3765,56 @@ button.bs-departure-pill:focus-visible {
 .mbf-studio input:not([type="checkbox"], [type="file"]), .mbf-studio textarea {
     width: 100%;
     box-sizing: border-box;
-    background: var(--mbf-surface);
-    color: var(--mbf-text);
+    background: var(--ns-surface);
+    color: inherit;
     border: 1px solid var(--mbf-border);
-    border-radius: 8px;
-    padding: 8px;
-    min-height: 40px;
+    border-radius: 10px;
+    padding: 8px 12px;
+    min-height: 42px;
     font: inherit;
     font-size: 16px;
 }
 .mbf-studio textarea { min-height: 58px; resize: vertical; }
 .mbf-studio input[type="color"] { padding: 4px; }
-.mbf-studio input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--mbf-accent); }
+.mbf-studio input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--mbf-focus); }
 .mbf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
-.mbf-studio button {
+.mbf-action {
+    position: relative;
     min-height: 42px;
     border: 1px solid var(--mbf-border);
-    border-radius: 10px;
+    border-radius: 14px;
     padding: 6px 12px;
-    background: var(--mbf-surface);
-    color: var(--mbf-text);
+    background: var(--ns-surface);
+    color: inherit;
     font: inherit;
-    cursor: pointer;
+    font-weight: 600;
+    transition: transform 0.25s cubic-bezier(0.25, 1.5, 0.5, 1),
+                background-color 0.25s ease, box-shadow 0.25s ease;
 }
-.mbf-studio button.mbf-primary { background: var(--mbf-accent); color: #fff; border-color: transparent; }
-.mbf-studio button:disabled { opacity: .6; cursor: default; }
-.mbf-studio button:focus-visible { outline: 2px solid var(--mbf-accent); outline-offset: 2px; }
+.mbf-action:hover:enabled {
+    background-color: var(--ns-card-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+}
+.mbf-action:active:enabled { transform: scale(0.96); }
+.mbf-action.mbf-primary {
+    background: var(--ns-action-glow);
+    border-color: transparent;
+    color: #fff;
+}
+.mbf-action.mbf-primary:hover:enabled { box-shadow: 0 4px 14px rgba(0, 81, 213, 0.3); }
+.mbf-action:disabled { opacity: 0.6; cursor: default; }
+.mbf-studio :is(button, input, textarea, summary):focus-visible {
+    outline: 2px solid var(--mbf-focus);
+    outline-offset: 2px;
+}
+.mbf-studio-header .mbf-action {
+    flex: none;
+    background: rgba(255, 255, 255, 0.17);
+    border-color: rgba(255, 255, 255, 0.3);
+}
+.mbf-studio-header .mbf-action:hover:enabled { background: rgba(255, 255, 255, 0.28); }
+.mbf-studio-header .mbf-action:focus-visible { outline-color: currentColor; }
 .mbf-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
 .mbf-preview { margin-top: 10px; }
 .mbf-badge {
@@ -3785,38 +3825,26 @@ button.bs-departure-pill:focus-visible {
     height: 34px;
     border-radius: 9px;
     overflow: hidden;
-    font: 650 13px system-ui, sans-serif;
+    font: 650 13px "League Spartan", sans-serif;
 }
 .mbf-badge img { width: 100%; height: 100%; object-fit: contain; }
 .mbf-map-picker { height: min(35vh, 260px); border-radius: 12px; }
-.mbf-status[data-error="true"], .mbf-studio .mbf-invalid { color: #ab2133; }
-.mbf-warnings { color: #765400; }
+.mbf-status[data-error="true"], .mbf-studio .mbf-invalid { color: light-dark(#ab2133, #ffadb7); }
+.mbf-warnings { color: light-dark(#765400, #ffce71); }
 #bs-service-alerts[hidden], #bs-report-section[hidden] { display: none !important; }
-@media (prefers-color-scheme: dark) {
-    .mbf-studio {
-        --mbf-surface: #202127;
-        --mbf-card: #292b32;
-        --mbf-text: #f0f2f7;
-        --mbf-border: #4a4d59;
-        --mbf-accent: #245eaa;
-    }
-    .mbf-status[data-error="true"], .mbf-studio .mbf-invalid { color: #ffadb7; }
-    .mbf-warnings { color: #ffce71; }
-}
-.mbf-studio[data-theme="dark"] {
-    --mbf-surface: #202127;
-    --mbf-card: #292b32;
-    --mbf-text: #f0f2f7;
-    --mbf-border: #4a4d59;
-    --mbf-accent: #245eaa;
-    color-scheme: dark;
-}
-.mbf-studio[data-theme="dark"] :is(.mbf-invalid, .mbf-status[data-error="true"]) { color: #ffadb7; }
-.mbf-studio[data-theme="dark"] .mbf-warnings { color: #ffce71; }
 @media (max-width: 550px) {
-    .mbf-studio { width: calc(100% - 16px); max-height: calc(100% - 16px); border-radius: 18px; }
-    .mbf-studio-header, .mbf-studio-body { padding: 12px; }
+    .mbf-studio { width: calc(100% - 16px); max-height: calc(100% - 16px); }
+    .mbf-studio-header, .mbf-studio-body { padding: 14px; }
+    .mbf-studio-header h2 { font-size: 20px; }
     .mbf-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .mbf-studio,
+    .mbf-studio::backdrop,
+    .mbf-studio.is-closing::backdrop,
+    .mbf-studio.is-closing,
+    .mbf-action { transition: none; }
+    .mbf-action .ripple { display: none; }
 }
 
 .mbf-search-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }

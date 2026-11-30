@@ -1475,9 +1475,6 @@ async function changeColorBkg(selectedTheme = null) {
     localStorage.setItem("colorbkg", baseColor);
 
     document.documentElement.style.backgroundColor = colorWithAlpha;
-
-    document.documentElement.style.setProperty('--bs-bg', `${baseColor}c4`);
-
     window.colorbkg = baseColor;
 }
 
@@ -3534,14 +3531,6 @@ function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._disp
     }
 }
 
-function updateBottomSheetNavigationColor(color) {
-    const navigation = document.getElementById('bs-navigation');
-    const textColor = color ? TextColorUtils.getOptimal(color) : '';
-    navigation.style.setProperty('--bs-nav-bg', color ? color + '9c' : '');
-    navigation.style.setProperty('--bs-nav-color', textColor);
-    navigation.style.setProperty('--bs-nav-icon-filter', textColor === '#1a1a1a' ? 'invert(1)' : '');
-}
-
 function bindVehiclePopup(marker) {
     marker.bindPopup(L.popup());
     marker.on({
@@ -3561,7 +3550,6 @@ function bindVehiclePopup(marker) {
             queuePredictionRender();
             event.popup._contentNode?.parentElement?.classList.remove('hide');
             event.popup._contentNode?.parentElement?.classList.add('show');
-            updateBottomSheetNavigationColor(marker._lineColor);
             saveAndFilterSingleLine(marker.line);
         },
         popupclose(event) {
@@ -3569,7 +3557,6 @@ function bindVehiclePopup(marker) {
                 if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
                 openVehicleMarker = null;
                 restoreFilterState();
-                updateBottomSheetNavigationColor();
             }
             safeVibrate([50]);
             soundsUX('MBF_VehicleClose');
@@ -9425,7 +9412,6 @@ function renderVehiclePositions() {
             if (!marker._popupGenerated) {
                 marker.getPopup().setContent(marker._renderPopup());
                 marker._popupGenerated = true;
-                updateBottomSheetNavigationColor(backgroundColor);
             }
             updateVehiclePopupTimes(marker, now);
             if (lineChanged) saveAndFilterSingleLine(line);
@@ -11718,7 +11704,7 @@ const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, menuToggleEl;
+    let sheetEl, contentEl, handleZoneEl, handleBarEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -11815,7 +11801,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
-        menuToggleEl.setAttribute('aria-expanded', 'true');
+        handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         soundsUX('MBF_Popup');
         safeVibrate?.([20]);
@@ -11827,7 +11813,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
-        menuToggleEl.setAttribute('aria-expanded', 'false');
+        handleBarEl.setAttribute('aria-expanded', 'false');
         sheetEl.style.transform = '';
         sheetEl.style.height = '';
         if (sheetEl.dataset.stopView === 'true') _restoreBottomSheetTitle({ refresh: false });
@@ -11841,7 +11827,7 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
-        menuToggleEl.setAttribute('aria-expanded', 'true');
+        handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         if (contentEl) contentEl.style.overflowY = 'auto';
         soundsUX('MBF_Popup');
@@ -11863,6 +11849,11 @@ const BottomSheet = (() => {
     }
 
     function toggle() { isExpanded ? collapse() : expand(); }
+
+    function activateHandle() {
+        if (isFullscreen) exitFullscreen();
+        else toggle();
+    }
 
     function _isInteractiveTarget(target) {
         return !!target.closest(
@@ -11918,7 +11909,7 @@ const BottomSheet = (() => {
     }
 
     function _onHandlePointerDown(e) {
-        if (e.target.closest('button')) return;
+        if (e.target !== handleBarEl && e.target.closest('button')) return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
 
         dragMode = 'handle';
@@ -11954,8 +11945,7 @@ const BottomSheet = (() => {
 
         if (dx < 5 && dy < 5) {
             sheetEl.style.transform = '';
-            if (isFullscreen) exitFullscreen();
-            else toggle();
+            activateHandle();
         } else {
             _resolveDragEnd(e.clientY - dragStartY);
         }
@@ -12031,12 +12021,15 @@ const BottomSheet = (() => {
         sheetEl      = document.getElementById('bottom-sheet');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
-        menuToggleEl = document.getElementById('bs-menu-toggle');
+        handleBarEl  = handleZoneEl?.querySelector('.bs-handle-bar');
 
-        if (!sheetEl || !handleZoneEl) return;
+        if (!sheetEl || !handleBarEl) return;
 
         _injectFullscreenStyles();
-        menuToggleEl.addEventListener('click', toggle);
+        handleBarEl.addEventListener('click', event => {
+            // Pointer activation is handled on pointerup.
+            if (event.detail === 0) activateHandle();
+        });
 
         handleZoneEl.addEventListener('pointerdown', _onHandlePointerDown);
         handleZoneEl.addEventListener('pointermove', _onHandlePointerMove);

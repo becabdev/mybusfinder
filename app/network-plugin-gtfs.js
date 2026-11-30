@@ -92,23 +92,23 @@
             if (quoted) {
                 if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
                 else if (ch === '"') { quoted = false; closed = true; }
-                else if (ch === undefined) throw new Error(name + '.txt — champ entre guillemets incomplet');
+                else if (ch === undefined) throw new Error(name + '.txt - champ entre guillemets incomplet');
                 else field += ch;
             } else if (ch === ',' || ch === '\n' || ch === '\r' || ch === undefined) {
                 row.push(field);
                 field = '';
                 closed = false;
-                if (row.length > 128) throw new Error(name + '.txt — trop de colonnes');
+                if (row.length > 128) throw new Error(name + '.txt - trop de colonnes');
                 if (ch === ',') continue;
                 if (ch === '\r' && text[i + 1] === '\n') i++;
                 if (row.some(Boolean)) {
                     if (!header) {
                         header = row.map(value => value.trim());
                         if (new Set(header).size !== header.length || required.some(key => !header.includes(key))) {
-                            throw new Error(name + '.txt — colonnes obligatoires manquantes ou répétées');
+                            throw new Error(name + '.txt - colonnes obligatoires manquantes ou répétées');
                         }
                     } else {
-                        if (++count > 450000 || row.length !== header.length) throw new Error(name + '.txt — taille ou ligne CSV invalide');
+                        if (++count > 450000 || row.length !== header.length) throw new Error(name + '.txt - taille ou ligne CSV invalide');
                         const result = dictionary();
                         for (let j = 0; j < header.length; j++) result[header[j]] = row[j];
                         yield result;
@@ -116,9 +116,9 @@
                 }
                 row = [];
             } else if (ch === '"' && !field && !closed) quoted = true;
-            else if (closed || ch === '"') throw new Error(name + '.txt — syntaxe CSV invalide');
+            else if (closed || ch === '"') throw new Error(name + '.txt - syntaxe CSV invalide');
             else field += ch;
-            if (field.length > 8192) throw new Error(name + '.txt — champ CSV trop volumineux');
+            if (field.length > 8192) throw new Error(name + '.txt - champ CSV trop volumineux');
         }
         if (!header) throw new Error(name + '.txt est vide');
     }
@@ -130,9 +130,9 @@
             folders.get(entry.folder).set(entry.name, entry);
         }
         const matching = [...folders.values()].filter(tables => REQUIRED.every(name => tables.has(name)));
-        if (matching.length !== 1) throw new Error('GTFS — un seul dossier contenant agency, routes, stops, trips et stop_times est attendu');
+        if (matching.length !== 1) throw new Error('GTFS - un seul dossier contenant agency, routes, stops, trips et stop_times est attendu');
         const files = matching[0];
-        if (!files.has('calendar') && !files.has('calendar_dates')) throw new Error('GTFS — calendar.txt ou calendar_dates.txt est requis');
+        if (!files.has('calendar') && !files.has('calendar_dates')) throw new Error('GTFS - calendar.txt ou calendar_dates.txt est requis');
         const decoder = new TextDecoder(plugin.feeds.gtfs.encoding, { fatal: true });
         async function rows(name, columns, collect) {
             if (!files.has(name)) return;
@@ -156,7 +156,7 @@
             index.get(key).add(value);
         }
         await rows('agency', 'agency_name agency_url agency_timezone', row => {
-            if (agencies.length >= 200) throw new Error('GTFS — trop d’agences');
+            if (agencies.length >= 200) throw new Error('GTFS - trop d’agences');
             let zone = row.agency_timezone;
             try { zone = new Intl.DateTimeFormat('fr', { timeZone: zone }).resolvedOptions().timeZone; }
             catch { zone = ''; }
@@ -164,7 +164,7 @@
             agencies.push({ name: cleanText(row.agency_name), url: cleanText(row.agency_url), timezone: zone });
         });
         const timezone = plugin.network.timezone || (zones.size === 1 ? [...zones][0] : null);
-        if (!agencies.length || !timezone) throw new Error('GTFS — renseignez un fuseau horaire unique pour le réseau');
+        if (!agencies.length || !timezone) throw new Error('GTFS - renseignez un fuseau horaire unique pour le réseau');
         if (zones.size !== 1 || agencies.some(agency => !agency.timezone)) warnings.push('Les agences ne déclarent pas toutes le même fuseau horaire valide.');
         await rows('routes', 'route_id route_type', row => {
             const id = safeId(row.route_id);
@@ -199,7 +199,7 @@
             const id = safeId(row.trip_id);
             const service = safeId(row.service_id);
             if (!id || !service || !routes[row.route_id] || journeys.has(id) || journeys.size >= 100000) {
-                if (journeys.size >= 100000) throw new Error('GTFS — plus de 100 000 courses');
+                if (journeys.size >= 100000) throw new Error('GTFS - plus de 100 000 courses');
                 skipped++;
                 return;
             }
@@ -236,7 +236,7 @@
             if (!journey || start === null || end === null || end <= start || !index(row.headway_secs) || +row.headway_secs < 1) { skipped++; return; }
             frequencyDepartures += Math.ceil((end - start) / +row.headway_secs);
             if (journey.frequencies.length >= 96 || frequencyDepartures > 200000) {
-                throw new Error('GTFS — trop de départs générés par les fréquences');
+                throw new Error('GTFS - trop de départs générés par les fréquences');
             }
             maxFrequencyTime = Math.max(maxFrequencyTime, end);
             journey.frequencies.push(fields(row, 'start_time end_time headway_secs exact_times'));
@@ -258,7 +258,7 @@
             add(byRoute, journey.trip.route_id, id);
             for (const stop of journey.stops) add(byStop, stop.stop_id, id);
         }
-        if (!journeys.size || !firstDate) throw new Error('GTFS — aucune course et période de service exploitables');
+        if (!journeys.size || !firstDate) throw new Error('GTFS - aucune course et période de service exploitables');
         if (!coordinateCount) warnings.push('Aucun arrêt géolocalisé.');
         if (skipped) warnings.push(skipped + ' enregistrement(s) incomplet(s), dupliqué(s) ou non exploitable(s) ignoré(s).');
         if (lastDate < deps.dateKey(Date.now() / 1000, timezone)) warnings.push('La période de service GTFS est terminée.');

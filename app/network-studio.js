@@ -20,8 +20,9 @@
     }
 
     function action(label, handler, primary = false) {
-        const button = node('button', label, primary ? 'mbf-primary' : '');
+        const button = node('button', label, 'mbf-action ripple-container');
         button.type = 'button';
+        button.classList.toggle('mbf-primary', primary);
         button.addEventListener('click', handler);
         return button;
     }
@@ -46,6 +47,8 @@
         map = mapPin = null;
         form = summary = preview = preliminary = null;
         body.replaceChildren();
+        if (title.textContent !== view) body.scrollTop = 0;
+        dialog.classList.toggle('mbf-studio-editor', view === STUDIO_TITLE);
         title.textContent = view;
         status = node('p', '', 'mbf-status');
         status.setAttribute('role', 'status');
@@ -122,10 +125,10 @@
         edit = null;
         const account = scope.PluginAccount;
         const state = account.state;
-        body.append(node('p', syncMessage(state)));
+        body.append(node('p', syncMessage(state), 'mbf-meta'));
         const primary = row(body, action('Créer un réseau', () => studio(), true), filePicker(body));
-        if (state.status === 'guest') primary.append(action('Se connecter', () => {
-            dialog.close();
+        if (state.status === 'guest') primary.append(action('Se connecter', async () => {
+            await close();
             scope.MyBusFinderWelcome?.open();
         }));
         const draft = getDraft();
@@ -139,7 +142,11 @@
             }));
             body.append(card);
         }
-        if (!state.entries.length) body.append(node('p', 'Aucun réseau personnalisé installé.'));
+        if (!state.entries.length) {
+            const empty = node('div', null, 'mbf-panel mbf-empty');
+            empty.append(node('p', 'Aucun réseau personnalisé installé.'));
+            body.append(empty);
+        }
         for (const record of state.entries) {
             const plugin = record.plugin;
             const card = node('article', null, 'mbf-panel');
@@ -149,9 +156,9 @@
                 'v' + plugin.pluginVersion, plugin.metadata.author ? 'Auteur déclaré ' + plugin.metadata.author : 'Auteur inconnu',
                 record.enabled ? 'Activé' : 'Désactivé', state.status === 'synced' ? 'Synchronisé' : 'Compte BecabConnect',
                 record.updatedAt ? new Date(record.updatedAt).toLocaleString('fr-FR') : null
-            ].filter(Boolean).join(' · ')));
+            ].filter(Boolean).join(' · '), 'mbf-meta'));
             const info = diagnostics.get(plugin.id);
-            card.append(node('p', info?.key === JSON.stringify(plugin) ? health(info) : 'Sources à vérifier.'));
+            card.append(node('p', info?.key === JSON.stringify(plugin) ? health(info) : 'Sources à vérifier.', 'mbf-meta'));
             const online = state.status === 'synced';
             const toggle = action(record.enabled ? 'Désactiver' : 'Activer', () => perform(() => account.change(record, !record.enabled)));
             const remove = action('Désinstaller', () => {
@@ -176,31 +183,78 @@
         if (message) setStatus(message);
     }
 
+    async function close() {
+        const current = dialog;
+        if (!current?.open || current.classList.contains('is-closing')) return;
+        current.classList.replace('is-visible', 'is-closing');
+        body.inert = true;
+        const transition = current.getAnimations?.().find(animation => animation.transitionProperty === 'transform');
+        await transition?.finished.catch(() => {});
+        if (current.open) current.close();
+        dispose(current);
+    }
+
+    function dispose(current) {
+        if (current !== dialog) return;
+        reset('');
+        current.remove();
+        dialog = null;
+    }
+
     function open() {
         if (dialog?.open) return;
-        dialog = node('dialog', null, 'mbf-studio');
-        if (localStorage.getItem('theme') === 'dark') dialog.dataset.theme = 'dark';
+        if (dialog) dispose(dialog);
+        const current = node('dialog', null, 'ns-modal mbf-studio');
+        dialog = current;
+        const dark = localStorage.getItem('theme') === 'dark';
+        if (dark) current.dataset.theme = 'dark';
+        const accent = dark ? '#252525' : scope.colorbkg;
+        scope._applyAccentToModal(current, accent);
+        const rgb = scope._hexToRgb(accent);
+        if (rgb) {
+            const [r, g, b] = [rgb.r, rgb.g, rgb.b].map(value => {
+                const channel = value / 255;
+                return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+            });
+            if (0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18) {
+                current.style.setProperty('--ns-header-color', '#000');
+                current.style.setProperty('--ns-accent-dark', scope._shadeHex(accent, 18));
+            }
+        }
         title = node('h2', MANAGER_TITLE);
         title.id = 'mbf-studio-title';
-        dialog.setAttribute('aria-labelledby', title.id);
-        const header = node('header', null, 'mbf-studio-header');
-        header.append(title, action('Fermer', () => dialog.close()));
-        body = node('div', null, 'mbf-studio-body');
-        dialog.append(header, body);
-        document.body.append(dialog);
-        dialog.addEventListener('close', () => { reset(''); dialog.remove(); dialog = null; });
-        dialog.addEventListener('dragover', event => {
+        current.setAttribute('aria-labelledby', title.id);
+        const header = node('header', null, 'ns-header mbf-studio-header');
+        header.append(title, action('Fermer', close));
+        body = node('div', null, 'ns-body mbf-studio-body');
+        current.append(header, body);
+        document.body.append(current);
+        current.addEventListener('close', () => dispose(current));
+        current.addEventListener('cancel', event => {
+            event.preventDefault();
+            void close();
+        });
+        let pressedBackdrop = false;
+        current.addEventListener('pointerdown', event => { pressedBackdrop = event.target === current; });
+        current.addEventListener('click', event => {
+            if (pressedBackdrop && event.target === current) void close();
+        });
+        current.addEventListener('dragover', event => {
             if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
         });
-        dialog.addEventListener('drop', event => {
+        current.addEventListener('drop', event => {
             if (!event.dataTransfer?.files.length) return;
             event.preventDefault();
+            if (current.classList.contains('is-closing')) return;
             if (form && !confirm('Remplacer le contenu du formulaire par ce fichier ?')) return;
             if (event.dataTransfer.files.length === 1) void importFile(event.dataTransfer.files[0]);
             else setStatus('Importez un seul fichier .mbf à la fois.', true);
         });
         manager();
-        dialog.showModal();
+        current.showModal();
+        // Resolve the closed styles after entering the top layer to start the shared transition.
+        current.getBoundingClientRect();
+        current.classList.add('is-visible');
     }
 
     async function importFile(file) {
@@ -211,7 +265,7 @@
         try {
             const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
             const plugin = MBF.parse(text);
-            if (dialog !== openDialog || owner !== scope.PluginAccount.uid) return;
+            if (!openDialog?.open || openDialog.classList.contains('is-closing') || owner !== scope.PluginAccount.uid) return;
             const current = scope.PluginAccount.find(MBF.runtimeId(plugin.id));
             studio(plugin, current, null, true);
         } catch (error) { if (dialog === openDialog) actionError(error); }

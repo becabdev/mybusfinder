@@ -14,7 +14,7 @@
         if (message.header.incrementality === 1 || message.header.incrementality === 'DIFFERENTIAL') {
             throw new Error('Les instantanés GTFS-RT différentiels ne sont pas pris en charge');
         }
-        if (message.entity.length > 12000) throw new Error('Flux GTFS-RT — trop d’entités');
+        if (message.entity.length > 12000) throw new Error('Flux GTFS-RT - trop d’entités');
         const trim = (value, name, prefix) => {
             if (value?.[name] != null) value[name] = toPluginId(value[name], prefix);
         };
@@ -31,7 +31,7 @@
                 trim(value.vehicle, 'id', options.vehicleIdPrefix);
                 if (value.vehicle) value.vehicle.label = cleanText(value.vehicle.label);
                 trim(value, 'stopId', options.stopIdPrefix);
-                if (value.stopTimeUpdate?.length > 1000) throw new Error('GTFS-RT — trop d’arrêts pour une course');
+                if (value.stopTimeUpdate?.length > 1000) throw new Error('GTFS-RT - trop d’arrêts pour une course');
                 for (const stop of value.stopTimeUpdate || []) {
                     trim(stop, 'stopId', options.stopIdPrefix);
                     trim(stop.stopTimeProperties, 'assignedStopId', options.stopIdPrefix);
@@ -122,7 +122,7 @@
                 warnings.push(...staticFeed.warnings);
             } catch (error) {
                 if (signal.aborted) throw error;
-                staticError = 'GTFS statique — ' + error.message;
+                staticError = 'GTFS statique - ' + error.message;
             }
             for (const [name, feed] of Object.entries(plugin.feeds.gtfsRealtime)) {
                 if (!feed.enabled) continue;
@@ -158,19 +158,19 @@
                     const expected = feed.entities || [name];
                     const ageLimit = expected.every(key => key === 'serviceAlerts') ? 600 : Transit.REALTIME_MAX_AGE;
                     const fresh = Transit.isFresh(latest, Date.now() / 1000, ageLimit);
-                    if (feed.refreshInterval > ageLimit) warnings.push(name + ' — actualisation plus lente que le délai de fraîcheur.');
+                    if (feed.refreshInterval > ageLimit) warnings.push(name + ' - actualisation plus lente que le délai de fraîcheur.');
                     const unexpected = message.entity.length && !expected.some(key => counts[key]);
-                    if (!fresh) warnings.push(name + ' — horodatage absent ou données anciennes.');
-                    if (unexpected) warnings.push(name + ' — aucune entité du type attendu.');
+                    if (!fresh) warnings.push(name + ' - horodatage absent ou données anciennes.');
+                    if (unexpected) warnings.push(name + ' - aucune entité du type attendu.');
                     for (const [kind, values] of Object.entries(ids)) {
                         if (matches && values.length && matches[kind] / values.length < 0.5) {
-                            warnings.push(name + ' — peu d’identifiants ' + { trip: 'de course', route: 'de ligne', stop: 'd’arrêt' }[kind] + ' concordent avec le GTFS statique.');
+                            warnings.push(name + ' - peu d’identifiants ' + { trip: 'de course', route: 'de ligne', stop: 'd’arrêt' }[kind] + ' concordent avec le GTFS statique.');
                         }
                     }
                     realtime.push({ name, status, counts, timestamp: latest, fresh, matches, sizes: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, v.length])), unexpected });
                 } catch (error) {
                     if (signal.aborted) throw error;
-                    warnings.push(name + ' — ' + error.message);
+                    warnings.push(name + ' - ' + error.message);
                     realtime.push({ name, error: error.message });
                 }
             }
@@ -183,12 +183,12 @@
         const { bytes } = await publicFetch(url, { signal, limit: 256 * 1024, timeout: 8000, cache: 'default' });
         const header = bytes.subarray(0, 8);
         if (bytes.length < 33 || ![137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => header[i] === b)) {
-            throw new Error('Logo — image PNG attendue');
+            throw new Error('Logo - image PNG attendue');
         }
         const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         const width = view.getUint32(16), height = view.getUint32(20);
         if (view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
-            !width || !height || width > 512 || height > 512) throw new Error('Logo — dimensions maximales de 512 × 512 pixels');
+            !width || !height || width > 512 || height > 512) throw new Error('Logo - dimensions maximales de 512 × 512 pixels');
         const blob = new Blob([bytes], { type: 'image/png' });
         const bitmap = await createImageBitmap(blob, { resizeWidth: 80, resizeHeight: 80, resizeQuality: 'medium' });
         const canvas = document.createElement('canvas');

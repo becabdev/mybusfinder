@@ -448,7 +448,7 @@
       ]
     },
     {
-      "label": "Nightly — peut contenir des bugs",
+      "label": "Nightly - peut contenir des bugs",
       "networks": [
         {
           "id": "trsi-beta",

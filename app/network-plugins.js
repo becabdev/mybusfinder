@@ -14,7 +14,7 @@
     const has = (value, key) => Object.hasOwn(value, key);
 
     function fail(field, message) {
-        throw new Error(field + ' — ' + message);
+        throw new Error(field + ' - ' + message);
     }
 
     function object(value, keys, field) {

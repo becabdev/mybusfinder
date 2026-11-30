@@ -148,7 +148,7 @@
 
 <div id="bottom-sheet" class="bs-collapsed">
 <div id="bs-handle-zone" class="bs-handle-zone">
-  <div class="bs-handle-bar"></div>
+  <button type="button" class="bs-handle-bar" aria-label="Panneau inférieur" aria-controls="bs-content" aria-expanded="false"></button>
   <div id="bs-handle-row">
     <div id="bs-handle-title">
       <div id="bs-title-main" style="font-size:24px; font-weight:500;">My Bus Finder</div>
@@ -175,10 +175,6 @@
 </div>
 
   <div id="bs-navigation">
-    <button type="button" id="bs-menu-toggle" class="bs-tile" aria-controls="bs-content" aria-expanded="false">
-      <img src="src/menu.png" alt="" width="26" height="26">
-      <span data-i18n="menu">Menu</span>
-    </button>
     <button type="button" class="bs-tile" onclick="showUpdatePopup('schedule.html')">
       <img src="src/horloge.png" alt="" width="26" height="26">
       <span data-i18n="schedule">Horaires</span>
