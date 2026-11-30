@@ -341,7 +341,7 @@
             registerMapNetworks();
             loadFavoriteLines();
             _refreshBottomSheetFavorites();
-            if (requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+            if (requestedPlugin && PluginAccounts.usable(window.PluginAccount.find(requestedPlugin))) {
                 const id = requestedPlugin;
                 requestedPlugin = null;
                 void softSwitchNetwork(id);
@@ -352,7 +352,7 @@
         const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
         window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
             window.PluginAccount.connect(uid, uid ? firebase.firestore() : null,
-                () => firebase.firestore.FieldValue.serverTimestamp());
+                () => firebase.firestore.FieldValue.serverTimestamp(), () => firebase.firestore.FieldPath.documentId());
             pluginAuthReady();
         });
         window.firebaseReady.then(ready => { if (!ready) pluginAuthReady(); });
@@ -11362,6 +11362,10 @@ function updateMapNetworkContext() {
 function requireEnabledNetwork(id) {
     const entry = networkManager?.entries.get(id);
     if (entry && networkManager.enabled(entry)) return entry;
+    if (entry?.record?.storeStatus === 'blocked') {
+        toastBottomRight?.error?.('Ce plugin est suspendu pour des raisons de sécurité.');
+        return null;
+    }
     toastBottomRight?.error?.(entry ? 'Ce réseau est désactivé dans Mes réseaux.' : 'Ce réseau est indisponible.');
     return null;
 }
@@ -11633,7 +11637,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             await Promise.race([firstPluginAuth, new Promise(resolve => setTimeout(resolve, 3000))]);
             await window.PluginAccount.ready;
             const record = window.PluginAccount.find(requestedPlugin);
-            if (record?.enabled) {
+            if (PluginAccounts.usable(record)) {
                 runningPlugin = record.plugin;
                 requestedPlugin = null;
                 _updateNetworkChromeForSwitch(window.ACTIVE_NETWORK);
@@ -11679,7 +11683,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         soundsUX('MBF_NotificationError');
     } finally {
         startingNetwork = false;
-        if (requestedPlugin && window.PluginAccount.find(requestedPlugin)?.enabled) {
+        if (requestedPlugin && PluginAccounts.usable(window.PluginAccount.find(requestedPlugin))) {
             const id = requestedPlugin;
             requestedPlugin = null;
             void softSwitchNetwork(id);
@@ -12056,7 +12060,8 @@ function openNetworkSwitcher() {
                 const match = text.includes(query);
                 row.hidden = !match;
                 toggle.checked = networkManager.enabled(entry);
-                toggle.disabled = !!entry.record && (!canManagePlugins || changingPlugins.has(entry.id));
+                toggle.disabled = !!entry.record && (!canManagePlugins || changingPlugins.has(entry.id) ||
+                    (entry.record.store && entry.record.storeStatus !== 'available'));
                 center.disabled = !toggle.checked;
                 groupMatches ||= match;
             }

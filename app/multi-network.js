@@ -144,7 +144,9 @@
         let context = { networks: [], area: [], wide: false, enabled: 0 };
 
         function enabled(entry) {
-            return entry.record ? (entry.override ?? entry.record.enabled) : official[entry.id] !== false;
+            if (!entry.record) return official[entry.id] !== false;
+            if (entry.record.store && entry.record.storeStatus !== 'available') return false;
+            return entry.override ?? entry.record.enabled;
         }
 
         function saveCoverage(entry, cells) {

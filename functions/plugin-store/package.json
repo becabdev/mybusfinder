@@ -1,0 +1,11 @@
+{
+  "name": "mybusfinder-plugin-store",
+  "private": true,
+  "main": "index.cjs",
+  "engines": { "node": "22" },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "firebase-functions": "7.4.0",
+    "protobufjs": "^7.5.0"
+  }
+}

@@ -10,6 +10,7 @@
     };
     const diagnostics = new Map();
     let dialog, body, title, form, summary, status, map, edit, job, preview, mapPin, preliminary;
+    let storeView, storeCleanup;
     let busy = false;
 
     function node(tag, content, className) {
@@ -41,6 +42,9 @@
     }
 
     function reset(view) {
+        storeCleanup?.();
+        storeCleanup = storeView = null;
+        dialog.classList.remove('mbf-store');
         job?.abort();
         job = null;
         map?.remove();
@@ -126,7 +130,8 @@
         const account = scope.PluginAccount;
         const state = account.state;
         body.append(node('p', syncMessage(state), 'mbf-meta'));
-        const primary = row(body, action('Créer un réseau', () => studio(), true), filePicker(body));
+        const primary = row(body, action('Créer un réseau', () => studio(), true), filePicker(body),
+            action('Ouvrir le Store', () => showStore()));
         if (state.status === 'guest') primary.append(action('Se connecter', async () => {
             await close();
             scope.MyBusFinderWelcome?.open();
@@ -154,7 +159,11 @@
             ident.append(badge(plugin), node('h3', plugin.metadata.name));
             card.append(ident, node('p', [
                 'v' + plugin.pluginVersion, plugin.metadata.author ? 'Auteur déclaré ' + plugin.metadata.author : 'Auteur inconnu',
-                record.enabled ? 'Activé' : 'Désactivé', state.status === 'synced' ? 'Synchronisé' : 'Compte BecabConnect',
+                record.store ? 'Store communautaire' : null,
+                record.storeStatus === 'blocked' ? 'Suspendu pour des raisons de sécurité' :
+                    record.store && record.storeStatus !== 'available' ? 'Vérification de sécurité indisponible' :
+                        record.enabled ? 'Activé' : 'Désactivé',
+                state.status === 'synced' ? 'Synchronisé' : 'Compte BecabConnect',
                 record.updatedAt ? new Date(record.updatedAt).toLocaleString('fr-FR') : null
             ].filter(Boolean).join(' · '), 'mbf-meta'));
             const info = diagnostics.get(plugin.id);
@@ -167,8 +176,12 @@
                 }
             });
             toggle.disabled = remove.disabled = !online || busy;
-            row(card, action('Ouvrir dans le Studio', () => studio(plugin, record)), toggle,
+            if (record.store && record.storeStatus !== 'available' && !record.enabled) toggle.disabled = true;
+            const buttons = row(card, record.store
+                ? action('Fiche Store', () => showStore({ id: record.store.id }))
+                : action('Ouvrir dans le Studio', () => studio(plugin, record)), toggle,
                 action('Exporter', () => download(plugin)), remove);
+            if (!record.store && account.uid) buttons.append(action('Publier sur le Store', () => showStore({ plugin })));
             body.append(card);
         }
         for (const problem of state.problems) {
@@ -183,11 +196,34 @@
         if (message) setStatus(message);
     }
 
+    async function showStore(start = {}) {
+        reset('My Bus Finder Store');
+        edit = null;
+        dialog.classList.add('mbf-store');
+        const view = {};
+        storeView = view;
+        body.append(node('p', 'Chargement du Store…', 'mbf-status'));
+        try {
+            const module = await import('./plugin-store.js?v=1');
+            if (storeView !== view || !dialog?.open || dialog.classList.contains('is-closing')) return;
+            storeCleanup = module.mount(body, {
+                start, back: manager, account: scope.PluginAccount, node, action, row,
+                signIn: async () => { await close(); scope.MyBusFinderWelcome?.open(); }
+            });
+        } catch {
+            if (storeView !== view) return;
+            body.replaceChildren(node('p', 'Le Store est momentanément indisponible.', 'mbf-status'));
+            row(body, action('Réessayer', () => showStore(start)), action('Retour aux réseaux', () => manager()));
+        }
+    }
+
     async function close() {
         const current = dialog;
         if (!current?.open || current.classList.contains('is-closing')) return;
         current.classList.replace('is-visible', 'is-closing');
         body.inert = true;
+        storeCleanup?.();
+        storeCleanup = null;
         const transition = current.getAnimations?.().find(animation => animation.transitionProperty === 'transform');
         await transition?.finished.catch(() => {});
         if (current.open) current.close();
@@ -201,8 +237,11 @@
         dialog = null;
     }
 
-    function open() {
-        if (dialog?.open) return;
+    function open(start) {
+        if (dialog?.open) {
+            if (start?.id) void showStore(start);
+            return;
+        }
         if (dialog) dispose(dialog);
         const current = node('dialog', null, 'ns-modal mbf-studio');
         dialog = current;
@@ -245,7 +284,7 @@
         current.addEventListener('drop', event => {
             if (!event.dataTransfer?.files.length) return;
             event.preventDefault();
-            if (current.classList.contains('is-closing')) return;
+            if (current.classList.contains('is-closing') || storeView) return;
             if (form && !confirm('Remplacer le contenu du formulaire par ce fichier ?')) return;
             if (event.dataTransfer.files.length === 1) void importFile(event.dataTransfer.files[0]);
             else setStatus('Importez un seul fichier .mbf à la fois.', true);
@@ -255,6 +294,7 @@
         // Resolve the closed styles after entering the top layer to start the shared transition.
         current.getBoundingClientRect();
         current.classList.add('is-visible');
+        if (start?.id) void showStore(start);
     }
 
     async function importFile(file) {
@@ -439,7 +479,7 @@
         const review = panel(body, 'Aperçu et validation');
         summary = node('div');
         review.append(summary);
-        row(review, action('Vérifier les sources', verify, true), action('Télécharger le fichier .mbf', () => {
+        const controls = row(review, action('Vérifier les sources', verify, true), action('Télécharger le fichier .mbf', () => {
             try { download(manifest()); setStatus('Le fichier .mbf a été généré.'); } catch (error) { actionError(error); }
         }), action('Enregistrer un brouillon', () => {
             try {
@@ -447,6 +487,9 @@
                 setStatus('Brouillon enregistré sur cet appareil.');
             } catch (error) { actionError(error); }
         }), action(edit ? 'Installer la modification' : 'Installer sur mon compte', confirmInstall));
+        if (scope.PluginAccount.uid && !edit?.store) controls.append(action('Publier sur le Store', () => {
+            try { void showStore({ plugin: manifest() }); } catch (error) { actionError(error); }
+        }));
         body.append(status);
         form.addEventListener('input', refreshSummary);
         refreshSummary();
@@ -682,10 +725,14 @@
 
     scope.addEventListener('mbf-auth-state-changed', () => {
         diagnostics.clear();
-        if (dialog?.open) manager();
+        if (dialog?.open && !storeView) manager();
     });
     scope.addEventListener('mbf-plugins-changed', () => {
-        if (dialog?.open && !form) manager();
+        if (dialog?.open && !form && !storeView) manager();
+    });
+    document.addEventListener('DOMContentLoaded', () => {
+        const id = new URLSearchParams(location.search).get('store');
+        if (id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) open({ id });
     });
     scope.NetworkStudio = { open, badge };
 })(globalThis);

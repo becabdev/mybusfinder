@@ -61,7 +61,7 @@ Une seule écoute par compte synchronise la liste. Une installation lit les 20 e
 
 Avant activation sur BecabConnect, fusionnez le bloc `match /mbfPluginAccounts/{uid}/networks/{slot}` de l’[exemple de règles](firestore.rules) dans le ruleset réel. Vérifiez l’absence de règles générales qui accorderaient un droit plus large sur le même chemin, puis testez les règles combinées sur un projet de préproduction. Le fichier fourni seul est adapté à l’émulateur des plugins. Il ne contient pas les droits des collections existantes. Si BecabConnect implémente la suppression d’un compte, incluez la suppression récursive de `mbfPluginAccounts/{uid}` dans ce flux, y compris les sous-collections.
 
-Un catalogue public, des signatures, des mises à jour automatiques ou des liens d’installation exigeraient un protocole de confiance et de publication indépendant des installations privées v1.
+Le [Store communautaire](STORE.md) publie des copies distinctes des manifestes privés, conserve les versions et permet de les installer depuis BecabConnect. Le guide couvre les fonctions Firebase, les index, les règles et la mise en production.
 
 ## Tests locaux
 
