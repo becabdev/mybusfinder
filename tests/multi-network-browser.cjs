@@ -243,6 +243,65 @@ async function run() {
         }
         return { send, evaluate, expect, exceptions, close: () => call('Target.closeTarget', { targetId }) };
     }
+    async function checkBottomSheetScroll(tab) {
+        const { evaluate, expect } = tab;
+        await evaluate(`(() => {
+            localStorage.setItem('favoriteSchedules_palmbus', JSON.stringify(Array.from({ length: 6 }, (_, i) => ({
+                routeId: 'R', stopId: 'B', destinationId: i === 0 ? 'C' : '',
+                destinationName: 'Terminus', directionId: '0', stopName: 'Favori ' + (i + 1)
+            }))));
+            BottomSheet.enterFullscreen();
+        })()`);
+        await expect("document.querySelectorAll('#bs-favorites-list .bs-departure-toggle:not([hidden])').length === 6");
+        const before = await evaluate(`(() => {
+            const content = document.getElementById('bs-content');
+            const first = document.querySelector('#bs-favorites-list > :first-child');
+            const toggle = first.querySelector('.bs-departure-toggle');
+            toggle.click();
+            toggle.focus({ preventScroll: true });
+            content.scrollTop = 160;
+
+            const source = networkManager.entries.get('palmbus').source;
+            const original = source.forStops;
+            const state = window.sheetScrollTest = { first, toggle, original, source, pending: 0 };
+            const hold = new Promise(resolve => { state.resume = resolve; });
+            source.forStops = (...args) => {
+                state.pending++;
+                return hold.then(() => original(...args));
+            };
+            refreshVisiblePassages();
+            return content.scrollTop;
+        })()`);
+        assert(before >= 80, 'The fixture must allow meaningful scrolling');
+        await expect('sheetScrollTest.pending >= 6');
+        assert.equal(await evaluate("document.getElementById('bs-content').scrollTop"), before);
+        assert(await evaluate('sheetScrollTest.toggle.isConnected && document.activeElement === sheetScrollTest.toggle'));
+
+        const later = await evaluate(`(() => {
+            const content = document.getElementById('bs-content');
+            content.scrollTop += 50;
+            const state = sheetScrollTest;
+            state.source.forStops = state.original;
+            state.resume();
+            return content.scrollTop;
+        })()`);
+        assert(later > before);
+        await expect('!sheetScrollTest.toggle.isConnected');
+        assert.equal(await evaluate("document.getElementById('bs-content').scrollTop"), later);
+        assert(await evaluate(`(() => {
+            const first = document.querySelector('#bs-favorites-list > :first-child');
+            const toggle = first.querySelector('.bs-departure-toggle');
+            return first === sheetScrollTest.first && document.activeElement === toggle &&
+                toggle.getAttribute('aria-expanded') === 'true';
+        })()`));
+        await evaluate(`(() => {
+            localStorage.removeItem('favoriteSchedules_palmbus');
+            expandedDepartureGroups.clear();
+            delete window.sheetScrollTest;
+            _refreshBottomSheetFavorites();
+            BottomSheet.collapse();
+        })()`);
+    }
     async function metrics(browserTab, offset) {
         const { metrics: data } = await browserTab.send('Performance.getMetrics');
         const values = Object.fromEntries(data.map(item => [item.name, item.value]));
@@ -316,6 +375,7 @@ async function run() {
         assert.deepEqual(popupColors.featured, Array(4).fill(popupColors.automatic));
         assert.equal(popupColors.custom, 'rgb(255, 0, 0)');
 
+        await checkBottomSheetScroll(app);
         await evaluate("document.getElementById('bs-network-lines').click()");
         await expect("document.querySelectorAll('.menu-network-heading').length === 2");
         await evaluate("closeMenu(); showUpdatePopup('alerts.html')");
@@ -395,6 +455,7 @@ async function run() {
         await mobile.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await mobile.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await mobile.expect("!document.querySelector('.network-settings')");
+        await checkBottomSheetScroll(mobile);
         assert.equal(mobile.exceptions.length, 0, JSON.stringify(mobile.exceptions));
         await mobile.close();
 

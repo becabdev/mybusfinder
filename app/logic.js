@@ -12561,6 +12561,20 @@ function _animateBsHeight(targetHeight, durationMs = 380) {
     requestAnimationFrame(frame);
 }
 
+function _replaceBottomSheetContent(container, ...children) {
+    const scroll = container.closest('#bs-content');
+    const top = scroll?.scrollTop;
+    const active = document.activeElement;
+    const groupKey = container.contains(active) ? active.dataset?.departureGroup : null;
+    container.replaceChildren(...children);
+    if (groupKey && !active.isConnected) {
+        const replacement = [...container.querySelectorAll('.bs-departure-toggle')].find(button =>
+            button.dataset.departureGroup === groupKey && !button.hidden);
+        replacement?.focus({ preventScroll: true });
+    }
+    if (scroll && scroll.scrollTop !== top) scroll.scrollTop = top;
+}
+
 function _withBsHeightAnimation(fn, threshold = 12) {
     const sheet   = document.getElementById('bottom-sheet');
     const content = document.getElementById('bs-content');
@@ -12673,8 +12687,7 @@ async function _renderNearestStopWidget() {
     const hintEl  = document.getElementById('bs-nearest-stop-hint');
     if (!content) return;
 
-    content.innerHTML = '';
-
+    const cards = document.createDocumentFragment();
     state.nearbyStops.forEach((item, idx) => {
         const distText = item.distance < 1000
             ? `${Math.round(item.distance)} m`
@@ -12693,11 +12706,11 @@ async function _renderNearestStopWidget() {
         const cardsContainer = document.createElement('div');
         wrapper.appendChild(cardsContainer);
 
-        content.appendChild(wrapper);
-
+        cards.appendChild(wrapper);
         _renderStopPassages(cardsContainer, item.cluster.stopIds, item.cluster.name, item.passages, true, 'nearest');
     });
 
+    _replaceBottomSheetContent(content, cards);
     content.dataset.loaded = 'true';
 
     requestAnimationFrame(() => {
@@ -12767,10 +12780,16 @@ function _showNearestStopSkeleton() {
     }
 }
 
+let favoritesRefresh;
+
 function _refreshBottomSheetFavorites(withAnimation = false) {
     if (!networkManager || document.getElementById('bs-vehicle-options-panel')) return;
     if (document.getElementById('bottom-sheet')?.dataset.stopView === 'true') return;
-    const doRefresh = () => {
+    if (withAnimation) _withBsHeightAnimation(_renderBottomSheetFavorites);
+    else _renderBottomSheetFavorites();
+}
+
+function _renderBottomSheetFavorites() {
     const section = document.getElementById('bs-favorites-section');
     const list    = document.getElementById('bs-favorites-list');
     if (!section || !list) return;
@@ -12778,77 +12797,88 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
     const favorites = getFavoriteSchedules();
     const stopFavs  = _getStopFavorites();
 
-    if (!favorites.length && !stopFavs.length) {
-        section.style.display = 'block';
-        list.innerHTML = ``;
-        return;
+    const refresh = favoritesRefresh = {};
+    const displayedCards = [...list.children];
+    const previous = new Map(displayedCards.map(card => [card.dataset.favorite, card]));
+    const cards = [];
+
+    // Keep displayed departures and their expanded groups while fresh data is requested.
+    function favoriteCard(details, create) {
+        const key = JSON.stringify(details);
+        const card = previous.get(key) || create();
+        previous.delete(key);
+        card.dataset.favorite = key;
+        cards.push(card);
+        return card;
+    }
+
+    function refreshTimes(container, request, render) {
+        void request.then(passages => {
+            if (favoritesRefresh === refresh && container.isConnected) render(passages);
+        }).catch(error => {
+            if (favoritesRefresh !== refresh || !container.isConnected) return;
+            console.warn('Horaires du favori indisponibles', error);
+            _replaceBottomSheetContent(container, 'Horaires indisponibles');
+        });
     }
 
     section.style.display = 'block';
-    list.innerHTML = '';
-
     if (stopFavs.length) {
         stopFavs.forEach(fav => {
-            const cluster = findStopCluster(fav.stopIds);
-
-            const card = document.createElement('div');
-            card.className = 'bs-fav-card ripple-container';
-            card.innerHTML = `
-                <div class="bs-fav-card-header" style="background: rgba(255,255,255,0.12);">
-                    <div class="bs-fav-beam bs-fav-beam1"></div>
-                    <div class="bs-fav-beam bs-fav-beam2"></div>
-                    <div class="bs-fav-line-badge" style="color:white;">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                             stroke="currentColor" stroke-width="2"
-                             stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="12" cy="10" r="3"/>
-                            <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
-                        </svg>
-                        <span>${escapeTransitHtml(fav.stopName)} · ${escapeTransitHtml(networkName(fav.network))}</span>
+            const card = favoriteCard(['stop', fav.stopIds, fav.stopName, networkName(fav.network)], () => {
+                const card = document.createElement('div');
+                card.className = 'bs-fav-card ripple-container';
+                card.innerHTML = `
+                    <div class="bs-fav-card-header" style="background: rgba(255,255,255,0.12);">
+                        <div class="bs-fav-beam bs-fav-beam1"></div>
+                        <div class="bs-fav-beam bs-fav-beam2"></div>
+                        <div class="bs-fav-line-badge" style="color:white;">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="2"
+                                 stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="10" r="3"/>
+                                <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
+                            </svg>
+                            <span>${escapeTransitHtml(fav.stopName)} · ${escapeTransitHtml(networkName(fav.network))}</span>
+                        </div>
                     </div>
-                </div>
-                <div class="bs-fav-card-body">
-                    <div class="bs-fav-times" id="bs-stopfav-times-${escapeTransitHtml(fav.stopIds[0])}">
-                        ${_bsSkeletonTimesRow()}
-                    </div>
-                </div>`;
+                    <div class="bs-fav-card-body">
+                        <div class="bs-fav-times" id="bs-stopfav-times-${escapeTransitHtml(fav.stopIds[0])}">
+                            ${_bsSkeletonTimesRow()}
+                        </div>
+                    </div>`;
 
-            card.addEventListener('click', () => {
-                safeVibrate?.([30], true);
-                soundsUX?.('MBF_Popup');
-                if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
-                openStopInBottomSheet(fav.stopIds, fav.stopName, true);
+                card.addEventListener('click', () => {
+                    safeVibrate?.([30], true);
+                    soundsUX?.('MBF_Popup');
+                    const cluster = findStopCluster(fav.stopIds);
+                    if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
+                    openStopInBottomSheet(fav.stopIds, fav.stopName, true);
+                });
+                return card;
             });
 
-            list.appendChild(card);
-
-            _computeStopPassages(fav.stopIds).then(passages => {
-                const timesEl = card.querySelector('.bs-fav-times');
-                if (!timesEl || !card.isConnected) return;
-
+            const timesEl = card.querySelector('.bs-fav-times');
+            refreshTimes(timesEl, _computeStopPassages(fav.stopIds), passages => {
                 const groups = Object.values(passages).filter(group => rawId(group.routeId) !== 'Inconnu');
-                timesEl.replaceChildren();
                 if (!groups.length) {
-                    timesEl.innerHTML = `<span class="bs-fav-no-data">${t('nodepartures')}</span>`;
+                    _renderNoFavoriteDepartures(timesEl);
                     return;
                 }
+                const rows = document.createDocumentFragment();
                 timesEl.classList.add('bs-departure-groups');
                 for (const group of groups) {
                     const color = lineColors[group.routeId] || '#444';
                     const label = document.createElement('div');
                     label.className = 'bs-fav-stop-name';
                     label.textContent = `${lineName[group.routeId] || group.routeId} · ${group.dest}`;
-                    timesEl.appendChild(label);
-                    renderDepartureGroup(timesEl, group, departureGroupKey('favorite-stop', fav.stopIds, group), {
+                    rows.appendChild(label);
+                    renderDepartureGroup(rows, group, departureGroupKey('favorite-stop', fav.stopIds, group), {
                         color, textColor: getTextColor(color), compact: true
                     });
                 }
-            }).catch(error => {
-                console.warn('Horaires du favori indisponibles', error);
-                const times = card.querySelector('.bs-fav-times');
-                if (times) times.textContent = 'Horaires indisponibles';
+                _replaceBottomSheetContent(timesEl, rows);
             });
-
         });
     }
 
@@ -12870,111 +12900,112 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                 if (cluster) clusterStopIds = cluster.stopIds;
             }
 
-            const card = document.createElement('div');
-            card.style.cssText = `
-                border-radius: 18px;
-                overflow: hidden;
-                background: rgba(255,255,255,0.07);
-                border: 1px solid rgba(255,255,255,0.12);
-                margin-bottom: 10px;
-            `;
+            const card = favoriteCard(['line', routeId, clusterStopIds, stopName, lineName[routeId], lineColor,
+                networkName(favorite.network)], () => {
+                const card = document.createElement('div');
+                card.style.cssText = `
+                    border-radius: 18px;
+                    overflow: hidden;
+                    background: rgba(255,255,255,0.07);
+                    border: 1px solid rgba(255,255,255,0.12);
+                    margin-bottom: 10px;
+                `;
 
-            const color     = lineColors[routeId] || '#444';
-            const textColor = getTextColor(color);
-            const lineLbl   = lineName[routeId] || routeId;
-            const isFavLine = _isLineFavoriteForStop(routeId, stopIdArr);
+                const color     = lineColors[routeId] || '#444';
+                const textColor = getTextColor(color);
+                const lineLbl   = lineName[routeId] || routeId;
+                const isFavLine = _isLineFavoriteForStop(routeId, stopIdArr);
 
-            const header = document.createElement('div');
-            header.style.cssText = `
-                position: relative;
-                padding: 11px 14px 10px;
-                overflow: hidden;
-                background: ${color};
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-            `;
-            header.innerHTML = `
-                <div class="bs-fav-beam bs-fav-beam1"></div>
-                <div class="bs-fav-beam bs-fav-beam2"></div>
-                <div style="display:flex; flex-direction:column; gap:3px; position:relative; z-index:1;">
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                            stroke="${textColor}" stroke-width="2"
-                            stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20
-                                    V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239
-                                    20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315
-                                    17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
-                                    18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
-                        </svg>
-                        <span style="font-size:16px; font-weight:700; color:${textColor};">
-                            ${t('line')} ${escapeTransitHtml(lineLbl)} · ${escapeTransitHtml(networkName(favorite.network))}
-                        </span>
+                const header = document.createElement('div');
+                header.style.cssText = `
+                    position: relative;
+                    padding: 11px 14px 10px;
+                    overflow: hidden;
+                    background: ${color};
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                `;
+                header.innerHTML = `
+                    <div class="bs-fav-beam bs-fav-beam1"></div>
+                    <div class="bs-fav-beam bs-fav-beam2"></div>
+                    <div style="display:flex; flex-direction:column; gap:3px; position:relative; z-index:1;">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+                                stroke="${textColor}" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20
+                                        V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239
+                                        20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315
+                                        17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
+                                        18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
+                            </svg>
+                            <span style="font-size:16px; font-weight:700; color:${textColor};">
+                                ${t('line')} ${escapeTransitHtml(lineLbl)} · ${escapeTransitHtml(networkName(favorite.network))}
+                            </span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:5px; opacity:0.8;">
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none"
+                                stroke="${textColor}" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="10" r="3"/>
+                                <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
+                            </svg>
+                            <span style="font-size:12px; color:${textColor};">${escapeTransitHtml(favorite.stopName || stopName)}</span>
+                        </div>
                     </div>
-                    <div style="display:flex; align-items:center; gap:5px; opacity:0.8;">
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none"
-                            stroke="${textColor}" stroke-width="2"
-                            stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="12" cy="10" r="3"/>
-                            <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
-                        </svg>
-                        <span style="font-size:12px; color:${textColor};">${escapeTransitHtml(favorite.stopName || stopName)}</span>
-                    </div>
-                </div>
-                <button class="bs-stop-line-fav-btn"
-                    style="
-                        visibility: hidden;
-                        border: none; border-radius: 10px;
-                        width: 32px; height: 32px;
-                        display: flex; align-items: center; justify-content: center;
-                        cursor: pointer; color: ${textColor};
-                        font-size: 18px; flex-shrink: 0;
-                        position: relative; z-index: 1;
-                        transition: transform 0.2s ease, background 0.2s ease;
-                    ">
-                    ${isFavLine ? '🌟' : '☆'}
-                </button>`;
+                    <button class="bs-stop-line-fav-btn"
+                        style="
+                            visibility: hidden;
+                            border: none; border-radius: 10px;
+                            width: 32px; height: 32px;
+                            display: flex; align-items: center; justify-content: center;
+                            cursor: pointer; color: ${textColor};
+                            font-size: 18px; flex-shrink: 0;
+                            position: relative; z-index: 1;
+                            transition: transform 0.2s ease, background 0.2s ease;
+                        ">
+                        ${isFavLine ? '🌟' : '☆'}
+                    </button>`;
 
-            card.appendChild(header);
+                card.appendChild(header);
 
-            const body = document.createElement('div');
-            body.style.cssText = 'padding: 12px 14px;';
-            body.innerHTML = _bsSkeletonDestRows(2);
-            card.appendChild(body);
+                const body = document.createElement('div');
+                body.style.cssText = 'padding: 12px 14px;';
+                body.innerHTML = _bsSkeletonDestRows(2);
+                card.appendChild(body);
 
-            setTimeout(() => {
-                const btn = header.querySelector('.bs-stop-line-fav-btn');
-                if (btn) {
-                    btn.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        _toggleLineFavoriteFromStop(routeId, clusterStopIds, favorite.stopName || stopName, btn, textColor);
-                    });
-                }
-            }, 0);
+                setTimeout(() => {
+                    const btn = header.querySelector('.bs-stop-line-fav-btn');
+                    if (btn) {
+                        btn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            _toggleLineFavoriteFromStop(routeId, clusterStopIds, favorite.stopName || stopName, btn, textColor);
+                        });
+                    }
+                }, 0);
 
-            card.addEventListener('click', () => {
-                safeVibrate?.([30], true);
-                soundsUX('MBF_Popup');
-                const cluster = findStopCluster(clusterStopIds);
-                if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
-                openStopInBottomSheet(clusterStopIds, favorite.stopName || stopName, true);
+                card.addEventListener('click', () => {
+                    safeVibrate?.([30], true);
+                    soundsUX('MBF_Popup');
+                    const cluster = findStopCluster(clusterStopIds);
+                    if (cluster) smoothFlyTo([cluster.lat, cluster.lon], 17, { easeLinearity: 0.12 });
+                    openStopInBottomSheet(clusterStopIds, favorite.stopName || stopName, true);
+                });
+
+                return card;
             });
 
-            list.appendChild(card);
-
-            _computeStopPassages(clusterStopIds, routeId).then(passages => {
-                if (!card.isConnected) return;
-                body.innerHTML = '';
-
+            const body = card.lastElementChild;
+            refreshTimes(body, _computeStopPassages(clusterStopIds, routeId), passages => {
                 const destinations = Object.values(passages).filter(group => group.routeId === routeId)
                     .sort((a, b) => a.times[0].time - b.times[0].time);
 
                 if (!destinations.length) {
-                    body.innerHTML = `<span class="bs-fav-no-data">${t("nodepartures")}</span>`;
+                    _renderNoFavoriteDepartures(body);
                     return;
                 }
-
+                const rows = document.createDocumentFragment();
                 destinations.forEach((entry, destIdx) => {
                     const destSection = document.createElement('div');
                     destSection.style.cssText = `
@@ -13000,85 +13031,76 @@ function _refreshBottomSheetFavorites(withAnimation = false) {
                     renderDepartureGroup(destSection, entry, departureGroupKey('favorite-line', clusterStopIds, entry), {
                         color, textColor
                     });
-                    body.appendChild(destSection);
+                    rows.appendChild(destSection);
                 });
-            }).catch(error => {
-                console.warn('Horaires du favori indisponibles', error);
-                body.textContent = 'Horaires indisponibles';
+                _replaceBottomSheetContent(body, rows);
             });
 
             return;
         }
 
-        const card = document.createElement('div');
-        card.className     = 'bs-fav-card ripple-container';
-        card.style.cssText = `animation-delay:${idx * 55}ms`;
+        const card = favoriteCard(['destination', routeId, favorite.stopId, favorite.destinationId,
+            favorite.directionId, stopName, destName, lineName_, lineColor, idx], () => {
+            const card = document.createElement('div');
+            card.className     = 'bs-fav-card ripple-container';
+            card.style.cssText = `animation-delay:${idx * 55}ms`;
 
-        card.innerHTML = `
-            <div class="bs-fav-card-header" style="background:${lineColor};">
-                <div class="bs-fav-beam bs-fav-beam1"></div>
-                <div class="bs-fav-beam bs-fav-beam2"></div>
-                <div class="bs-fav-line-badge" style="color:${textColor};">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20
-                                V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239
-                                20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315
-                                17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
-                                18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
-                    </svg>
-                    <span>${t('line')} ${escapeTransitHtml(lineName_)}</span>
+            card.innerHTML = `
+                <div class="bs-fav-card-header" style="background:${lineColor};">
+                    <div class="bs-fav-beam bs-fav-beam1"></div>
+                    <div class="bs-fav-beam bs-fav-beam2"></div>
+                    <div class="bs-fav-line-badge" style="color:${textColor};">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M8 14V15M16 14V15M5 11H19M6 18V19.5C6 19.7761 6.22386 20 6.5 20
+                                    V20C6.77614 20 7 19.7761 7 19.5V18M17 18V19.5C17 19.7761 17.2239
+                                    20 17.5 20V20C17.7761 20 18 19.7761 18 19.5V18M19 6V6C19 4.34315
+                                    17.6569 3 16 3H8C6.34315 3 5 4.34315 5 6V6M19 6V16C19 17.1046
+                                    18.1046 18 17 18H7C5.89543 18 5 17.1046 5 16V6M19 6H5"/>
+                        </svg>
+                        <span>${t('line')} ${escapeTransitHtml(lineName_)}</span>
+                    </div>
+                    <p class="bs-fav-dest" style="color:${textColor};">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2.5"
+                            stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="9 18 15 12 9 6"/>
+                        </svg>
+                        ${escapeTransitHtml(destName)}
+                    </p>
                 </div>
-                <p class="bs-fav-dest" style="color:${textColor};">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2.5"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="9 18 15 12 9 6"/>
-                    </svg>
-                    ${escapeTransitHtml(destName)}
-                </p>
-            </div>
-            <div class="bs-fav-card-body">
-                <div class="bs-fav-stop-row">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round"
-                        style="flex-shrink:0;opacity:.55;">
-                        <circle cx="12" cy="10" r="3"/>
-                        <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
-                    </svg>
-                    <span class="bs-fav-stop-name">${escapeTransitHtml(stopName)}</span>
-                </div>
-                <div class="bs-fav-times" id="bs-fav-times-${idx}">
-                    ${_bsSkeletonTimesRow()}
-                </div>
-            </div>`;
+                <div class="bs-fav-card-body">
+                    <div class="bs-fav-stop-row">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round"
+                            style="flex-shrink:0;opacity:.55;">
+                            <circle cx="12" cy="10" r="3"/>
+                            <path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
+                        </svg>
+                        <span class="bs-fav-stop-name">${escapeTransitHtml(stopName)}</span>
+                    </div>
+                    <div class="bs-fav-times" id="bs-fav-times-${idx}">
+                        ${_bsSkeletonTimesRow()}
+                    </div>
+                </div>`;
 
-        card.addEventListener('click', () => {
-            safeVibrate?.([30], true);
-            soundsUX('MBF_Menu_LineSelect');
-            openFavoriteSchedule(favorite);
+            card.addEventListener('click', () => {
+                safeVibrate?.([30], true);
+                soundsUX('MBF_Menu_LineSelect');
+                openFavoriteSchedule(favorite);
+            });
+
+            return card;
         });
 
-        list.appendChild(card);
-
-        fetchRealtimeDataForFavorite(favorite)
-            .then(arrivals => {
-                if (card.isConnected) _displayFavTimes(card.querySelector(".bs-fav-times"), arrivals, favorite);
-            }).catch(error => {
-                console.warn('Horaires du favori indisponibles', error);
-                const times = card.querySelector('.bs-fav-times');
-                if (times && card.isConnected) times.textContent = 'Horaires indisponibles';
-            });
+        const times = card.querySelector('.bs-fav-card-body > .bs-fav-times');
+        refreshTimes(times, fetchRealtimeDataForFavorite(favorite), arrivals => _displayFavTimes(times, arrivals, favorite));
     });
     }
-    };
-
-    if (withAnimation) {
-        _withBsHeightAnimation(doRefresh);
-    } else {
-        doRefresh();
+    if (cards.length !== displayedCards.length || cards.some((card, index) => card !== displayedCards[index])) {
+        _replaceBottomSheetContent(list, ...cards);
     }
 }
 
@@ -13479,10 +13501,7 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
         return;
     }
 
-    const scrollContainer = document.getElementById('bs-content');
-    const scrollTop = scrollContainer?.scrollTop;
-    const focusedGroup = container.contains(document.activeElement) && document.activeElement.dataset?.departureGroup;
-    container.replaceChildren();
+    const cards = document.createDocumentFragment();
 
     sortedRoutes.forEach(([routeId, destinations], routeIdx) => {
         const color    = lineColors[routeId] || '#444';
@@ -13586,14 +13605,9 @@ function _renderStopPassages(container, stopIdArr, stopName, byLine, isRefresh =
             card.appendChild(destSection);
         });
 
-        container.appendChild(card);
+        cards.appendChild(card);
     });
-    if (focusedGroup) {
-        const replacement = [...container.querySelectorAll('.bs-departure-toggle')].find(button =>
-            button.dataset.departureGroup === focusedGroup && !button.hidden);
-        replacement?.focus({ preventScroll: true });
-    }
-    if (scrollContainer) scrollContainer.scrollTop = scrollTop;
+    _replaceBottomSheetContent(container, cards);
 }
 
 let stopRefresh;
@@ -13666,16 +13680,22 @@ function _restoreBottomSheetTitle({ refresh = true } = {}) {
     }
 }
 
+function _renderNoFavoriteDepartures(container) {
+    const message = document.createElement('span');
+    message.className = 'bs-fav-no-data';
+    message.textContent = t('nodepartures');
+    _replaceBottomSheetContent(container, message);
+}
+
 function _displayFavTimes(container, departures, favorite) {
     const groups = Object.create(null);
     for (const departure of departures) addStopPassage(groups, departure);
-    container.replaceChildren();
-    container.classList.add('bs-departure-groups');
     const entries = Object.values(groups);
     if (!entries.length) {
-        container.innerHTML = `<span class="bs-fav-no-data">${t('nodepartures')}</span>`;
+        _renderNoFavoriteDepartures(container);
         return;
     }
+    const rows = document.createDocumentFragment();
     const context = JSON.stringify(['favorite-destination', favorite.routeId, favorite.destinationId, favorite.directionId]);
     for (const group of entries) {
         const color = lineColors[group.routeId] || '#444';
@@ -13683,12 +13703,14 @@ function _displayFavTimes(container, departures, favorite) {
             const label = document.createElement('div');
             label.className = 'bs-fav-stop-name';
             label.textContent = `${lineName[group.routeId] || group.routeId} · ${group.dest}`;
-            container.appendChild(label);
+            rows.appendChild(label);
         }
-        renderDepartureGroup(container, group, departureGroupKey(context, [favorite.stopId], group), {
+        renderDepartureGroup(rows, group, departureGroupKey(context, [favorite.stopId], group), {
             color, textColor: getTextColor(color)
         });
     }
+    container.classList.add('bs-departure-groups');
+    _replaceBottomSheetContent(container, rows);
 }
 
 function openFavoriteSchedule(favorite) {

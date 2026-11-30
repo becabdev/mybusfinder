@@ -29,9 +29,9 @@
             "linkboutique": "https://carto.palmdeplacements.fr/fr/billetterie",
             "proxy": {
               "gtfs": "https://www.datasud.fr/fr/dataset/datasets/3743/resource/5153/download/",
-              "tripupdate": "https://proxy.transport.data.gouv.fr/resource/region-sud-zou-express-gtfs-rt-trip-update?token=BBOTIEO7q6bWqPdMQPAFKyUgZ8IfuwDQTx8rQHyPHqY",
+              "tripupdate": "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_trips_ZOU_express.pb",
               "vehpos": "https://mybusfinder.fr/gtfsrt/zou-exp/vehicle_positions.pb",
-              "servicealerts": "https://transport.data.gouv.fr/resources/84119/download",
+              "servicealerts": "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_SA_ZOU_express.pb",
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82285/GeoJSON"
             }
           }
@@ -61,9 +61,9 @@
             "linkboutique": "https://carto.palmdeplacements.fr/fr/billetterie",
             "proxy": {
               "gtfs": "https://www.datasud.fr/fr/dataset/datasets/3745/resource/5016/download/",
-              "tripupdate": "https://proxy.transport.data.gouv.fr/resource/region-sud-zou-proximite-gtfs-rt-trip-update?token=BBOTIEO7q6bWqPdMQPAFKyUgZ8IfuwDQTx8rQHyPHqY",
+              "tripupdate": "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_trips_ZOU_proximite.pb",
               "vehpos": "https://mybusfinder.fr/gtfsrt/zou-prox/vehicle_positions.pb",
-              "servicealerts": "https://transport.data.gouv.fr/resources/84118/download",
+              "servicealerts": "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_SA_ZOU_proximite.pb",
               "geojson": "https://transport.data.gouv.fr/resources/conversions/82137/GeoJSON"
             }
           }
