@@ -1992,6 +1992,21 @@ function dropDetachedVehicleIcon(marker) {
     detachedVehicleIcons.delete(marker);
 }
 
+// Each pulsing icon is a compositing layer of its own (and forces the icons it overlaps into layers too). With
+// hundreds of vehicles on screen that layer explosion exhausts the memory iOS grants to WebKit and the page is
+// killed, so dense views keep the icons static. The gap between the two limits avoids toggling back and forth.
+const DENSE_VEHICLE_ICONS_ON = 250;
+const DENSE_VEHICLE_ICONS_OFF = 200;
+let denseVehicleIcons = false;
+
+function updateDenseVehicleIcons() {
+    const count = markerPool.mounted.size;
+    const dense = count > (denseVehicleIcons ? DENSE_VEHICLE_ICONS_OFF : DENSE_VEHICLE_ICONS_ON);
+    if (dense === denseVehicleIcons || !map) return;
+    denseVehicleIcons = dense;
+    map.getContainer().classList.toggle('mbf-dense-vehicles', dense);
+}
+
 function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
@@ -2118,10 +2133,9 @@ function showLoadingScreen() {
     loadingScreen.style.display = 'flex';
 }
 
-let loadingScreenAppReady = false;
-let loadingScreenMapReady = false;
-let loadingScreenDismissed = false;
-const LOADING_SCREEN_EXTRA_DELAY_MS = 2000;
+const LOADING_SCREEN_MAP_TIMEOUT_MS = 3000;
+let endInitialBasemapWait;
+const initialBasemapWait = new Promise(resolve => { endInitialBasemapWait = resolve; });
 
 let globalStopSpinner = null;
 let HorairesCharges = false;
@@ -2388,34 +2402,28 @@ function setStatusBarColor(color) {
 
 function hideLoadingScreen() {
     const loadingScreen = document.getElementById('loading-screen');
-
-    localStorage.setItem('buildversion', window.BUILD_VERSION);
-    const logoscr = document.getElementById('logoscr');
-    logoscr.classList.add('logoscrappp');
+    document.getElementById('logoscr').classList.add('logoscrappp');
     loadingScreen.classList.add('logoscrapppp');
     loadingScreen.style.pointerEvents = 'none';
-    window.isMenuShowed = false;
-
-    if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
-        MyBusFinderWelcome.open();
-    }
-
-
-    if (window.matchMedia('(prefers-color-scheme: light)').matches) {
-        setStatusBarColor('#ffffff');
-    } else {
-        setStatusBarColor('#000000');
-    }
-
     setTimeout(() => {
         loadingScreen.style.display = 'none';
     }, 300);
 }
 
-function maybeHideLoadingScreen() {
-    if (!loadingScreenAppReady || !loadingScreenMapReady || loadingScreenDismissed) return;
-    loadingScreenDismissed = true;
-    setTimeout(hideLoadingScreen, LOADING_SCREEN_EXTRA_DELAY_MS);
+function scheduleLoadingScreenDismissal() {
+    const mapTimeout = setTimeout(endInitialBasemapWait, LOADING_SCREEN_MAP_TIMEOUT_MS);
+    initialBasemapWait.then(() => {
+        clearTimeout(mapTimeout);
+        endInitialBasemapWait = null;
+        hideLoadingScreen();
+        window.isMenuShowed = false;
+        localStorage.setItem('buildversion', window.BUILD_VERSION);
+        setStatusBarColor(window.matchMedia('(prefers-color-scheme: light)').matches ? '#ffffff' : '#000000');
+
+        if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
+            window.MyBusFinderWelcome?.open();
+        }
+    });
 }
 
 
@@ -3630,12 +3638,14 @@ function openVehiclePopupFromEvent(event) {
 const vehicleMarkerEvents = {
     add() {
         markerPool.mounted.add(this);
+        updateDenseVehicleIcons();
         updateVehicleBearing(this);
         recordVehiclePositionTrace(this, 'ajout à la carte');
         trackPredictionMarker(this);
     },
     remove() {
         markerPool.mounted.delete(this);
+        updateDenseVehicleIcons();
         recordVehiclePositionTrace(this, 'retrait de la carte');
         this.options.icon = L.Marker.prototype.options.icon;
         this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = null;
@@ -5161,17 +5171,16 @@ function applyMapView(activeMap = map) {
     const current = () => activeMap === window.mapInstance && !controller.signal.aborted;
     function useLayer(layer) {
         if (!current()) return;
-        if (!loadingScreenMapReady) {
-            layer.once('load', () => {
-                if (current() && activeMap._basemap === layer) {
-                    loadingScreenMapReady = true;
-                    maybeHideLoadingScreen();
-                }
-            });
-        }
         layer.addTo(activeMap);
         if (activeMap._basemap) activeMap.removeLayer(activeMap._basemap);
         activeMap._basemap = layer;
+
+        if (endInitialBasemapWait) {
+            const eventSource = layer.getMaplibreMap?.() ?? layer;
+            eventSource.once('load', () => {
+                if (current() && activeMap._basemap === layer) endInitialBasemapWait?.();
+            });
+        }
     }
     if (isStandardView) {
         useLayer(L.tileLayer('https://data.geopf.fr/wmts?REQUEST=GetTile&SERVICE=WMTS&VERSION=1.0.0&STYLE={style}&TILEMATRIXSET=PM&FORMAT={format}&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
@@ -5191,7 +5200,10 @@ function applyMapView(activeMap = map) {
             paint: { 'fill-extrusion-color': '#cccccc', 'fill-extrusion-height': ['get', 'height'],
                 'fill-extrusion-base': ['get', 'min_height'], 'fill-extrusion-opacity': 0.7 }
         });
-        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19 }));
+        // MapLibre keeps the tiles of five zoom levels around the view by default: flying to a vehicle (three or four
+        // levels crossed) leaves hundreds of MB of parsed tiles and GPU buffers behind. One level is what a pan needs;
+        // anything else comes back from the HTTP cache.
+        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19, maxTileCacheZoomLevels: 1 }));
     }).catch(error => { if (current()) console.warn('Fond de carte vectoriel indisponible', error); });
 }
 
@@ -5656,8 +5668,12 @@ const MenuManager = {
         `;
         
         const searchWrapper = document.createElement('div');
+        // z-index: this blurred bar owns a compositing layer. Painted below the line sections (tree order), it forces
+        // the first section into a layer of its own through its shadow, which forces the next one, and so on: one
+        // full-height layer per line on WebKit. Stacked above them, the sections all paint into the menu's layer.
         searchWrapper.style.cssText = `
             position: relative;
+            z-index: 1;
             display: flex;
             align-items: center;
             gap: 8px;
@@ -6371,8 +6387,12 @@ const MenuManager = {
     _handleScrollAnimations() {
         const wrapper = document.getElementById('menu-main-content-wrapper');
         const containerToCheck = wrapper || this.container;
+        // Only sections still waiting for their reveal can change: skip the layout reads (one per line, at every
+        // scroll frame, right after the row lists wrote to the DOM) when none is pending.
+        const sections = [...containerToCheck.querySelectorAll('.linesection')].filter(section =>
+            section.style.opacity === '0' || section.style.transform === 'translateY(20px)');
+        if (!sections.length) return;
         const containerRect = this.container.getBoundingClientRect();
-        const sections = containerToCheck.querySelectorAll('.linesection');
 
         const visibleSections = [];
         sections.forEach(section => {
@@ -6389,6 +6409,23 @@ const MenuManager = {
         }
     },
     
+    // The press feedback of a section (transform and opacity transition) gives it a compositing layer for the
+    // duration. WebKit then promotes every section painted after it whose box touches its shadow, one after the
+    // other down to the last line: hundreds of full-height layers at the very moment a line or a vehicle is tapped.
+    // Painting the pressed section last removes the chain; the clip keeps its lower shadow limited to the gap where
+    // the next card used to cover it, so the rendering is unchanged.
+    _raiseSection(section, raised) {
+        clearTimeout(section._restTimer);
+        if (raised) {
+            section.style.zIndex = '2';
+            section.style.clipPath = section.nextElementSibling?.classList.contains('linesection')
+                ? 'inset(-60px -60px -10px -60px)' : '';
+        } else {
+            // Kept until the release transition (0.2 s) has ended.
+            section._restTimer = setTimeout(() => { section.style.zIndex = section.style.clipPath = ''; }, 400);
+        }
+    },
+
     _createLineSection(line) {
         const lineNameText = lineName[line] || t("unknown_line");
         const lineColor = lineColors[line] || '#000000e6';
@@ -6478,13 +6515,15 @@ const MenuManager = {
         lineSection.appendChild(unavailableContainer);
         
         lineSection.onmouseenter = () => {
+            this._raiseSection(lineSection, true);
             lineSection.style.transform = 'scale(0.99)';
             lineSection.style.opacity = '0.9';
             lineSection.style.boxShadow = '0 0px 20px 11px rgba(0, 0, 0, 0.1)';
             lineSection.style.backgroundColor = lineColor;
         };
-        
+
         lineSection.onmouseleave = () => {
+            this._raiseSection(lineSection, false);
             lineSection.style.transform = '';
             lineSection.style.opacity = '1';
             lineSection.style.boxShadow = '0 0px 20px 3px rgba(0, 0, 0, 0.1)';
@@ -8913,7 +8952,8 @@ function pauseVehiclePredictionAnimation(prediction) {
 
 function renderPredictionFrame(prediction, time) {
     prediction.frame = null;
-    if (vehiclePrediction !== prediction || document.hidden) return;
+    // A covered map resumes with a full refresh (setVehicleMapCovered): poses are a function of time.
+    if (vehiclePrediction !== prediction || document.hidden || vehicleMapCovered) return;
     // Leaflet controls the CSS transform during an animated zoom.
     if (map._animatingZoom) {
         requestPredictionFrame(prediction);
@@ -10591,6 +10631,30 @@ function createNearbyVehiclesControl() {
     return nearbyVehiclesControl;
 }
 
+// Once the vehicles menu has fully faded the map out (#map.hidden ends at opacity 0), the per-frame vehicle animation
+// sleeps: nothing it would write is visible. Showing the map again resumes it with a full refresh.
+let vehicleMapCovered = false;
+
+function setVehicleMapCovered(covered) {
+    if (covered === vehicleMapCovered) return;
+    vehicleMapCovered = covered;
+    if (!covered && vehiclePrediction) {
+        vehiclePrediction.checkViewport = true;
+        queuePredictionRender();
+    }
+}
+
+function watchVehicleMapCover(element) {
+    element.addEventListener('animationend', event => {
+        if (event.target === element && event.animationName === 'slideInBounceInvM' && element.classList.contains('hidden')) {
+            setVehicleMapCovered(true);
+        }
+    });
+    new MutationObserver(() => {
+        if (vehicleMapCovered && !element.classList.contains('hidden')) setVehicleMapCovered(false);
+    }).observe(element, { attributes: true, attributeFilter: ['class'] });
+}
+
 function setupVehicleControls() {
 createNearbyVehiclesControl();
 
@@ -10635,6 +10699,7 @@ createNearbyVehiclesControl();
         const vehiclesMenu = document.getElementById('menu');
         vehiclesMenu.onanimationend = hideClosedMenu;
         const closeMap = document.getElementById('map');
+        watchVehicleMapCover(closeMap);
         closeMap.onclick = () => {
             const menu = document.getElementById('menu');
             const map = document.getElementById('map');
@@ -11987,8 +12052,6 @@ function main() {
     updateMapNetworkContext();
     if (!document.hidden) transportClock ??= setInterval(tickTransportClock, 1000);
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
-    loadingScreenAppReady = true;
-    maybeHideLoadingScreen();
 }
 
 window.addEventListener('mbf-remote-setting-changed', ({ detail: { key } }) => {
@@ -12077,7 +12140,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         await changeColorBkg();
         map = await initMap();
         main();
+        scheduleLoadingScreenDismissal();
     } catch (error) {
+        hideLoadingScreen();
         console.error("Erreur critique lors de l'initialisation de l'application :", error);
         toastBottomRight.error("Critical error: unable to start the application.");
         showFluentPopup({
@@ -12142,7 +12207,7 @@ function _updateNetworkChromeForSwitch(newId) {
     const favicon = document.querySelector('link[rel="icon"]');
     if (favicon) favicon.href = logo;
 
-    // Refresh the loading-screen logo (used by hideLoadingScreen on next main())
+    // Refresh the loading-screen logo.
     const logoscr = document.getElementById('logoscr');
     if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
 }

@@ -228,11 +228,20 @@ async function run() {
             await send('Emulation.setCPUThrottlingRate', { rate: 4 });
         }
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+            const params = new URLSearchParams(location.search);
             localStorage.setItem('termsconds20261130.1', 'true');
             localStorage.setItem('premiereUtilisation', 'true');
             localStorage.setItem('isStandardView', 'true');
             localStorage.setItem('preferredLanguage', 'fr');
-            if (new URLSearchParams(location.search).has('slow-settings')) localStorage.removeItem('improvedVehiclePositions');
+            if (params.has('no-basemap-tiles')) {
+                localStorage.setItem('mapPosition_palmbus', JSON.stringify({ center: [43.55, 7.02], zoom: 2 }));
+            }
+            if (params.has('startup-error')) {
+                window.addEventListener('mbf-map-ready', () => {
+                    window.setupVehicleControls = () => { throw new Error('Simulated startup failure'); };
+                }, { once: true });
+            }
+            if (params.has('slow-settings')) localStorage.removeItem('improvedVehiclePositions');
             else localStorage.setItem('improvedVehiclePositions', 'true');
             window.longTasks = [];
             new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => entry.duration)))
@@ -473,7 +482,7 @@ async function run() {
         const app = await tab('', false);
         const { evaluate, expect } = app;
         await expect("typeof window.PluginTransit?.create === 'function' && typeof window.PluginGTFS === 'undefined'");
-        await expect(`loadingScreenAppReady && loadingScreenMapReady && loadingScreenDismissed &&
+        await expect(`networkManager &&
             document.getElementById('loading-screen').style.display === 'none'`);
         const key = (id, raw) => JSON.stringify(MultiNetwork.key(id, raw));
         await expect('markerPool.active.size === ' + fleetSize * 2);
@@ -710,6 +719,18 @@ async function run() {
             vehiclePrediction.engine.get(${key('palmbus', 'V0')})`);
         assert.equal(slowAccount.exceptions.length, 0, JSON.stringify(slowAccount.exceptions));
         await slowAccount.close();
+
+        const noBasemapTiles = await tab('', false, '&no-basemap-tiles');
+        await noBasemapTiles.expect('networkManager && map.getZoom() < map._basemap.options.minZoom');
+        await noBasemapTiles.expect("getComputedStyle(document.getElementById('loading-screen')).display === 'none'");
+        assert.equal(noBasemapTiles.exceptions.length, 0, JSON.stringify(noBasemapTiles.exceptions));
+        await noBasemapTiles.close();
+
+        const startupError = await tab('', false, '&startup-error');
+        await startupError.expect(`document.querySelector('.fluent-popup-content')?.textContent.includes('INIT_LOGIC_ERROR') &&
+            getComputedStyle(document.getElementById('loading-screen')).display === 'none'`);
+        assert.equal(startupError.exceptions.length, 0, JSON.stringify(startupError.exceptions));
+        await startupError.close();
         console.log('Browser scenarios passed on desktop, mobile Chromium emulation and a mocked account.');
     } finally {
         clearTimeout(deadline);
