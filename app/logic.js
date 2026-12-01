@@ -12599,7 +12599,6 @@ const BottomSheet = (() => {
         const bottom = sheetEl.getBoundingClientRect().bottom;
         const gap = Math.max(0, window.innerHeight - bottom);
         dragFillEl.style.height = `${gap + 2}px`;
-        dragFillEl.classList.toggle('bs-show-hint', gap >= 36);
         return bottom;
     }
 
@@ -12746,6 +12745,7 @@ const BottomSheet = (() => {
         } else {
             translateY = totalDelta / 6;
         }
+        dragFillEl.classList.toggle('bs-show-hint', totalDelta < 0);
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
         _updateDragFill();
     }
@@ -12761,6 +12761,7 @@ const BottomSheet = (() => {
         lastY = e.clientY;
         lastTime = performance.now();
         velocity = 0;
+        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.add('bs-dragging');
         dragFillEl.classList.add('bs-dragging');
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
@@ -12793,6 +12794,7 @@ const BottomSheet = (() => {
         } else {
             _resolveDragEnd(e.clientY - dragStartY);
         }
+        dragFillEl.classList.remove('bs-show-hint');
         dragMode = null;
         activePointerId = null;
     }
@@ -12809,6 +12811,7 @@ const BottomSheet = (() => {
         lastY = e.clientY;
         lastTime = performance.now();
         velocity = 0;
+        dragFillEl.classList.remove('bs-show-hint');
     }
 
     function _onContentPointerMove(e) {
@@ -12859,6 +12862,7 @@ const BottomSheet = (() => {
             try { sheetEl.releasePointerCapture?.(e.pointerId); } catch (_) {}
             _resolveDragEnd(e.clientY - dragStartY);
         }
+        dragFillEl.classList.remove('bs-show-hint');
         dragMode = null;
         activePointerId = null;
     }
