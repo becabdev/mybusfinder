@@ -259,9 +259,23 @@ async function run() {
             BottomSheet.collapse();
             const tile = document.querySelector('#bs-navigation .bs-tile');
             const fill = document.getElementById('bs-drag-fill');
-            if (getComputedStyle(fill).visibility !== 'visible' || fill.getBoundingClientRect().height <= 0) {
+            const hint = document.getElementById('bs-drag-fill-hint');
+            const sheet = document.getElementById('bottom-sheet');
+            const isContinuous = () => {
+                const sheetBottom = sheet.getBoundingClientRect().bottom;
+                const fillTop = fill.getBoundingClientRect().top;
+                return fillTop <= sheetBottom && sheetBottom - fillTop <= 2;
+            };
+            if (getComputedStyle(fill).visibility !== 'visible' || fill.getBoundingClientRect().height <= 0 ||
+                hint.textContent.trim() !== t('bottomMenuSwipeHint') || !isContinuous()) {
                 throw new Error('The bottom-menu continuation must remain visible while the menu is visible');
             }
+            BottomSheet.expand();
+            if (getComputedStyle(fill).visibility !== 'visible' || hint.getBoundingClientRect().height <= 0 ||
+                !isContinuous()) {
+                throw new Error('The bottom-menu continuation must remain visible during the sheet entrance');
+            }
+            BottomSheet.collapse();
             const rect = tile.getBoundingClientRect();
             const startY = rect.top + rect.height / 2;
             window.bottomMenuDragStartY = startY;

@@ -2,6 +2,8 @@
     :root {
         -webkit-transform: translateZ(0);
         transform: translateZ(0);
+        --bs-drag-footer-content-height: 42px;
+        --bs-drag-footer-height: calc(var(--bs-drag-footer-content-height) + env(safe-area-inset-bottom, 0px));
     }
 
     html {
@@ -2521,13 +2523,31 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 2px;
+    height: calc(var(--bs-drag-footer-height) + 2px);
     z-index: 9998;
     pointer-events: none;
     background: rgb(0 0 0 / 35%);
     backdrop-filter: blur(28px) saturate(180%);
     -webkit-backdrop-filter: blur(28px) saturate(180%);
     transition: height 0.6s cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+#bs-drag-fill-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: env(safe-area-inset-bottom, 0px);
+    height: var(--bs-drag-footer-content-height);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 16px;
+    color: rgba(255, 255, 255, 0.72);
+    font: 12px "League Spartan", sans-serif;
+    text-align: center;
+    line-height: 1.2;
+}
+#bs-drag-fill-hint[hidden] {
+    display: none;
 }
 #bs-drag-fill.bs-dragging {
     transition: none;
@@ -2552,7 +2572,7 @@
 #bottom-sheet {
     position: fixed;
     left: 50%;
-    bottom: 0;
+    bottom: var(--bs-drag-footer-height);
     width: 100%;
     z-index: 9999;
     display: flex;
@@ -2575,6 +2595,7 @@
                 max-width 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 height 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 left 0.5s cubic-bezier(0.32, 0.72, 0, 1),
+                bottom 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 border-radius 0.45s cubic-bezier(0.25, 1.5, 0.5, 1);
     will-change: transform, opacity, filter, max-width, width, max-height, height;
     overflow: hidden;
@@ -2582,7 +2603,7 @@
 }
 
 #bottom-sheet.bs-collapsed {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: 0;
     border-radius: 0;
     align-items: center;
 
@@ -2953,7 +2974,7 @@ body:has(> #menu:not(.hidden), > #update-popup.is-open) :is(#bs-drag-fill, #bott
     #bottom-sheet.bs-expanded:not(.bs-fullscreen) {
         width: 97%;
         max-width: 560px;
-        bottom: 9px;
+        bottom: var(--bs-drag-footer-height);
         border-radius: 54px;
     }
 }

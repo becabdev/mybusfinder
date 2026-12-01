@@ -12496,7 +12496,7 @@ const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl;
+    let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl, dragFillHintEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -12586,6 +12586,14 @@ const BottomSheet = (() => {
         document.head.appendChild(style);
     }
 
+    function _updateDragFillHint() {
+        const key = 'bottomMenuSwipeHint';
+        const translation = window.t?.(key);
+        if (dragFillHintEl && translation && translation !== key) {
+            dragFillHintEl.textContent = translation;
+        }
+    }
+
     function _resetDragTransform() {
         sheetEl.style.transform = '';
         dragFillEl?.style.removeProperty('height');
@@ -12598,6 +12606,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
+        dragFillHintEl.hidden = false;
         handleBarEl.setAttribute('aria-expanded', 'true');
         _resetDragTransform();
         soundsUX('MBF_Popup');
@@ -12610,6 +12619,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
+        dragFillHintEl.hidden = false;
         handleBarEl.setAttribute('aria-expanded', 'false');
         _resetDragTransform();
         sheetEl.style.height = '';
@@ -12624,6 +12634,7 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
+        dragFillHintEl.hidden = true;
         handleBarEl.setAttribute('aria-expanded', 'true');
         _resetDragTransform();
         if (contentEl) contentEl.style.overflowY = 'auto';
@@ -12636,6 +12647,7 @@ const BottomSheet = (() => {
         if (!sheetEl || !isFullscreen) return;
         isFullscreen = false;
         sheetEl.classList.remove('bs-fullscreen');
+        dragFillHintEl.hidden = false;
         _resetDragTransform();
         safeVibrate?.([15]);
         if (window.matchMedia('(prefers-color-scheme: light)').matches) {
@@ -12825,6 +12837,7 @@ const BottomSheet = (() => {
     function init() {
         sheetEl      = document.getElementById('bottom-sheet');
         dragFillEl   = document.getElementById('bs-drag-fill');
+        dragFillHintEl = document.getElementById('bs-drag-fill-hint');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
         handleBarEl  = handleZoneEl?.querySelector('.bs-handle-bar');
@@ -12833,9 +12846,18 @@ const BottomSheet = (() => {
         if (!dragFillEl) {
             dragFillEl = document.createElement('div');
             dragFillEl.id = 'bs-drag-fill';
-            dragFillEl.setAttribute('aria-hidden', 'true');
             sheetEl.before(dragFillEl);
         }
+        if (!dragFillHintEl) {
+            dragFillHintEl = document.createElement('span');
+            dragFillHintEl.id = 'bs-drag-fill-hint';
+            dragFillHintEl.setAttribute('data-i18n', 'bottomMenuSwipeHint');
+            dragFillHintEl.setAttribute('dir', 'auto');
+            dragFillHintEl.textContent = 'Glisser vers le haut pour afficher Dynamic Sheet';
+            dragFillEl.append(dragFillHintEl);
+        }
+        document.addEventListener('translationsLoaded', _updateDragFillHint);
+        _updateDragFillHint();
 
         _injectFullscreenStyles();
         handleBarEl.addEventListener('click', event => {
