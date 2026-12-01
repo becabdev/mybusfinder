@@ -5665,8 +5665,12 @@ const MenuManager = {
         `;
         
         const searchWrapper = document.createElement('div');
+        // z-index: this blurred bar owns a compositing layer. Painted below the line sections (tree order), it forces
+        // the first section into a layer of its own through its shadow, which forces the next one, and so on: one
+        // full-height layer per line on WebKit. Stacked above them, the sections all paint into the menu's layer.
         searchWrapper.style.cssText = `
             position: relative;
+            z-index: 1;
             display: flex;
             align-items: center;
             gap: 8px;
@@ -6402,6 +6406,23 @@ const MenuManager = {
         }
     },
     
+    // The press feedback of a section (transform and opacity transition) gives it a compositing layer for the
+    // duration. WebKit then promotes every section painted after it whose box touches its shadow, one after the
+    // other down to the last line: hundreds of full-height layers at the very moment a line or a vehicle is tapped.
+    // Painting the pressed section last removes the chain; the clip keeps its lower shadow limited to the gap where
+    // the next card used to cover it, so the rendering is unchanged.
+    _raiseSection(section, raised) {
+        clearTimeout(section._restTimer);
+        if (raised) {
+            section.style.zIndex = '2';
+            section.style.clipPath = section.nextElementSibling?.classList.contains('linesection')
+                ? 'inset(-60px -60px -10px -60px)' : '';
+        } else {
+            // Kept until the release transition (0.2 s) has ended.
+            section._restTimer = setTimeout(() => { section.style.zIndex = section.style.clipPath = ''; }, 400);
+        }
+    },
+
     _createLineSection(line) {
         const lineNameText = lineName[line] || t("unknown_line");
         const lineColor = lineColors[line] || '#000000e6';
@@ -6491,13 +6512,15 @@ const MenuManager = {
         lineSection.appendChild(unavailableContainer);
         
         lineSection.onmouseenter = () => {
+            this._raiseSection(lineSection, true);
             lineSection.style.transform = 'scale(0.99)';
             lineSection.style.opacity = '0.9';
             lineSection.style.boxShadow = '0 0px 20px 11px rgba(0, 0, 0, 0.1)';
             lineSection.style.backgroundColor = lineColor;
         };
-        
+
         lineSection.onmouseleave = () => {
+            this._raiseSection(lineSection, false);
             lineSection.style.transform = '';
             lineSection.style.opacity = '1';
             lineSection.style.boxShadow = '0 0px 20px 3px rgba(0, 0, 0, 0.1)';
@@ -10605,15 +10628,13 @@ function createNearbyVehiclesControl() {
     return nearbyVehiclesControl;
 }
 
-// Once the vehicles menu has fully faded the map out (#map.hidden ends at opacity 0), the map panes stop painting and
-// the per-frame vehicle animation sleeps: tiles, markers and their compositing layers no longer hold GPU memory
-// behind an opaque menu. Removing the class wakes everything up before the next paint.
+// Once the vehicles menu has fully faded the map out (#map.hidden ends at opacity 0), the per-frame vehicle animation
+// sleeps: nothing it would write is visible. Showing the map again resumes it with a full refresh.
 let vehicleMapCovered = false;
 
-function setVehicleMapCovered(element, covered) {
+function setVehicleMapCovered(covered) {
     if (covered === vehicleMapCovered) return;
     vehicleMapCovered = covered;
-    element.classList.toggle('mbf-map-covered', covered);
     if (!covered && vehiclePrediction) {
         vehiclePrediction.checkViewport = true;
         queuePredictionRender();
@@ -10623,11 +10644,11 @@ function setVehicleMapCovered(element, covered) {
 function watchVehicleMapCover(element) {
     element.addEventListener('animationend', event => {
         if (event.target === element && event.animationName === 'slideInBounceInvM' && element.classList.contains('hidden')) {
-            setVehicleMapCovered(element, true);
+            setVehicleMapCovered(true);
         }
     });
     new MutationObserver(() => {
-        if (vehicleMapCovered && !element.classList.contains('hidden')) setVehicleMapCovered(element, false);
+        if (vehicleMapCovered && !element.classList.contains('hidden')) setVehicleMapCovered(false);
     }).observe(element, { attributes: true, attributeFilter: ['class'] });
 }
 
