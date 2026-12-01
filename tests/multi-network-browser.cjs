@@ -258,6 +258,10 @@ async function run() {
         await evaluate(`(() => {
             BottomSheet.collapse();
             const tile = document.querySelector('#bs-navigation .bs-tile');
+            const fill = document.getElementById('bs-drag-fill');
+            if (getComputedStyle(fill).visibility !== 'visible' || fill.getBoundingClientRect().height <= 0) {
+                throw new Error('The bottom-menu continuation must remain visible while the menu is visible');
+            }
             const rect = tile.getBoundingClientRect();
             const startY = rect.top + rect.height / 2;
             window.bottomMenuDragStartY = startY;
@@ -275,7 +279,8 @@ async function run() {
             const sheetRect = sheet.getBoundingClientRect();
             const fillRect = fill.getBoundingClientRect();
             return sheet.classList.contains('bs-dragging') &&
-                Math.abs(fillRect.top - sheetRect.bottom) <= 1 &&
+                fillRect.top <= sheetRect.bottom &&
+                sheetRect.bottom - fillRect.top <= 2 &&
                 Math.abs(fillRect.bottom - innerHeight) <= 1 &&
                 getComputedStyle(fill).pointerEvents === 'none';
         })()`), 'The dragged bottom menu must have a continuous backdrop below it');
@@ -283,6 +288,11 @@ async function run() {
             bubbles: true, pointerId: 41, pointerType: 'touch',
             clientY: window.bottomMenuDragStartY - 140
         })); delete window.bottomMenuDragStartY`);
+        assert(await evaluate(`(() => {
+            const fill = document.getElementById('bs-drag-fill');
+            return getComputedStyle(fill).visibility === 'visible' &&
+                fill.getBoundingClientRect().height > 0;
+        })()`), 'The bottom-menu continuation must remain visible after dragging');
         await evaluate(`(() => {
             localStorage.setItem('favoriteSchedules_palmbus', JSON.stringify(Array.from({ length: 6 }, (_, i) => ({
                 routeId: 'R', stopId: 'B', destinationId: i === 0 ? 'C' : '',

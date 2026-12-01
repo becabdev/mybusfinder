@@ -2521,7 +2521,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 0;
+    height: 2px;
     z-index: 9998;
     pointer-events: none;
     background: rgb(0 0 0 / 35%);
@@ -2592,7 +2592,7 @@
 #bottom-sheet[data-stop-view="true"] #bs-report-section {
     display: none;
 }
-body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
+body:has(> #menu:not(.hidden), > #update-popup.is-open) :is(#bs-drag-fill, #bottom-sheet) {
     visibility: hidden;
 }
 #bottom-sheet.bs-dragging {

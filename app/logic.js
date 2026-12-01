@@ -12588,7 +12588,7 @@ const BottomSheet = (() => {
 
     function _resetDragTransform() {
         sheetEl.style.transform = '';
-        if (dragFillEl) dragFillEl.style.height = '0px';
+        dragFillEl?.style.removeProperty('height');
     }
 
     function expand() {
@@ -12705,7 +12705,7 @@ const BottomSheet = (() => {
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
         if (dragFillEl) {
             const gap = Math.max(0, window.innerHeight - sheetEl.getBoundingClientRect().bottom);
-            dragFillEl.style.height = `${gap}px`;
+            dragFillEl.style.height = `${Math.max(2, gap + 2)}px`;
         }
     }
 
