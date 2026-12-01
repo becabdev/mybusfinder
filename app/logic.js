@@ -10179,9 +10179,9 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                 </div>
             </div>
 
-            <p class="vehicle-service-alert" hidden></p>
             <div class="stops-section" style="color: ${textColor};">
                 <div class="stops-header" id="popup-header-${escapeTransitHtml(id)}">${stopsHeaderText}</div>
+                <p class="vehicle-service-alert" hidden></p>
                 <ul>
                     <div id="popup-stops-${escapeTransitHtml(id)}" class="nextStopsContent next-stops-content">
                         ${nextStopsHTML}
