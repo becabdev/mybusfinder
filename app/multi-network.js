@@ -93,27 +93,6 @@
         return [lat, lon, zoom].every(Number.isFinite) ? { latitude: lat, longitude: lon, zoom } : null;
     }
 
-    function officialEntries(catalog) {
-        return catalog?.groups.flatMap(group => group.networks.map(network => ({
-            id: network.id, name: network.name, region: network.region || group.label,
-            location: mapPosition(network.settings?.map?.defaultzoom), areas: network.coverage,
-            alerts: !!network.settings?.proxy?.servicealerts, feeds: network.settings?.proxy,
-            logo: 'networks/' + encodeURIComponent(network.id) + '/src/logo.png'
-        }))) || [];
-    }
-
-    function customEntries(records, plugins) {
-        return records.map(record => {
-            const { plugin } = record;
-            return {
-                id: plugins.runtimeId(plugin.id), name: plugin.metadata.name, plugin, record,
-                region: [plugin.network.city, plugin.network.region, plugin.network.country].filter(Boolean).join(' · '),
-                location: plugin.network.map, alerts: !!plugins.feedFor(plugin, 'servicealerts'),
-                hasPositions: !!plugins.feedFor(plugin, 'vehpos')
-            };
-        });
-    }
-
     function initialAreas(entry) {
         if (entry.areas?.length) return entry.areas;
         if (!entry.location) return [];
@@ -166,7 +145,8 @@
                 const old = entries.get(descriptor.id);
                 const signature = descriptor.record ? JSON.stringify([descriptor.record.instance, descriptor.plugin]) : 'official';
                 if (old?.signature === signature) {
-                    Object.assign(old, { record: descriptor.record });
+                    // Same network data: only the account record and the pack description can have changed.
+                    Object.assign(old, { record: descriptor.record, pack: descriptor.pack, packSource: descriptor.packSource });
                     if (old.override === old.record?.enabled) delete old.override;
                     continue;
                 }
@@ -502,7 +482,7 @@
         };
     }
 
-    const api = { create, key, split, officialEntries, customEntries, coverageFromStops, viewBounds, mapPosition, preferencesKey };
+    const api = { create, key, split, coverageFromStops, viewBounds, mapPosition, preferencesKey };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.MultiNetwork = api;
 })(globalThis);

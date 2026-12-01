@@ -1,0 +1,58 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "stas",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "STAS"
+  },
+  "network": {
+    "code": "STAS",
+    "area": "Saint-Étienne Métropole",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#0e7c00ff",
+    "logo": "stas/src/logo.png",
+    "logoWhite": "stas/src/whitelogo.png",
+    "map": {
+      "latitude": 45.439346,
+      "longitude": 4.387236,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        45.23,
+        3.99,
+        45.58,
+        4.76
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.saint-etienne-metropole.fr/stas/api/horraires_tc/GTFS.aspx"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://mybusfinder.fr/gtfsrt/stas/vehicle-positions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://api.saint-etienne-metropole.fr/stas/api/horraires_tc/GTFS-RT.pb",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/81023/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "89"
+    },
+    "database": {
+      "networkId": "STAS"
+    }
+  }
+}

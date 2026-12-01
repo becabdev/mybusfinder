@@ -1,0 +1,29 @@
+{
+  "formatVersion": 2,
+  "type": "vehicles",
+  "id": "mybusfinder.tedbus.vehicles",
+  "version": "1.0.0",
+  "name": "Véhicules TedBus",
+  "networks": [
+    "tedbus"
+  ],
+  "profiles": {
+    "sae": {
+      "name": "ESSAIS SAE NAVINEO SYSTRANS",
+      "thumbnail": "tedbus/src/thumbnail/navineo.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": false,
+        "heating": false
+      }
+    }
+  },
+  "vehicles": {
+    "9999": {
+      "profile": "sae"
+    }
+  }
+}

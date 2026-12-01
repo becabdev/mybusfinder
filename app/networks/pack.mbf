@@ -1,0 +1,40 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.base",
+  "name": "My Bus Finder Base",
+  "description": "Pack de réseaux officiels de My Bus Finder",
+  "author": "Becab Development",
+  "version": "1.0.0",
+  "networks": [
+    "zou-express/network.mbf",
+    "zou-proximite/network.mbf",
+    "palmbus/network.mbf",
+    "lignesdazur/network.mbf",
+    "reseaumistral/network.mbf",
+    "tedbus/network.mbf",
+    "zestbus/network.mbf",
+    "envia/network.mbf",
+    "beemob/network.mbf",
+    "sam-sete/network.mbf",
+    "tam/network.mbf",
+    "tango/network.mbf",
+    "sankeo/network.mbf",
+    "stas/network.mbf",
+    "trsi-beta/network.mbf",
+    "reseauastuce/network.mbf",
+    "mta-ny/network.mbf"
+  ],
+  "vehicleDefinitions": [
+    "palmbus/vehicles.mbf",
+    "lignesdazur/vehicles.mbf",
+    "reseaumistral/vehicles.mbf",
+    "tedbus/vehicles.mbf",
+    "zestbus/vehicles.mbf",
+    "mta-ny/vehicles.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

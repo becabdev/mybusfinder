@@ -1,0 +1,62 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "mta-ny",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "MTA"
+  },
+  "network": {
+    "code": "MTA",
+    "area": "New York public transit",
+    "country": "US",
+    "timezone": "America/New_York",
+    "defaultColor": "#00509b",
+    "logo": "mta-ny/src/logo.png",
+    "logoWhite": "mta-ny/src/whitelogo.png",
+    "map": {
+      "latitude": 40.692134,
+      "longitude": -73.995996,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        40.47,
+        -74.29,
+        40.99,
+        -73.68
+      ]
+    ],
+    "nightly": true
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_busco.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://gtfsrt.prod.obanyc.com/vehiclePositions",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://gtfsrt.prod.obanyc.com/tripUpdates",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://gtfsrt.prod.obanyc.com/alerts",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
+    }
+  },
+  "integrations": {
+    "database": {
+      "networkId": "MTA"
+    }
+  },
+  "vehicleDefinitions": [
+    "mta-ny/vehicles.mbf"
+  ]
+}

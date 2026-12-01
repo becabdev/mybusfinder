@@ -1,0 +1,53 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "beemob",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Beemob"
+  },
+  "network": {
+    "code": "BEEMOB",
+    "area": "Béziers Méditerranée",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#00509b",
+    "logo": "beemob/src/logo.png",
+    "logoWhite": "beemob/src/whitelogo.png",
+    "map": {
+      "latitude": 43.343124,
+      "longitude": 3.216657,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/rdbm/exports/medias.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://mybusfinder.fr/gtfsrt/beemob/vehicle_positions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://transport.data.gouv.fr/resources/82782/download",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/83368/GeoJSON"
+    }
+  },
+  "links": {
+    "ticketShop": "https://carto.palmdeplacements.fr/fr/billetterie"
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "215"
+    },
+    "database": {
+      "networkId": "BEEMOB"
+    }
+  }
+}

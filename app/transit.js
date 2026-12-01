@@ -26,16 +26,18 @@
         return Number.isSafeInteger(number) && number > 0 && number <= 8640000000000 ? number : null;
     }
 
-    function timezone(value, network) {
-        if (value) {
+    // The GTFS agency time zone wins; the network document's time zone (MBF `network.timezone`) is the fallback.
+    function timezone(value, fallback) {
+        for (const zone of [value, fallback]) {
+            if (!zone) continue;
             try {
-                new Intl.DateTimeFormat('en', { timeZone: value });
-                return value;
+                new Intl.DateTimeFormat('en', { timeZone: zone });
+                return zone;
             } catch (error) {
-                console.warn('Fuseau GTFS invalide', value, error);
+                console.warn('Fuseau GTFS invalide', zone, error);
             }
         }
-        return network === 'mta-ny' ? 'America/New_York' : 'Europe/Paris';
+        return 'Europe/Paris';
     }
 
     function formatter(zone, type) {
@@ -989,7 +991,8 @@
         const controller = new AbortController();
         const adapter = plugin && scope.PluginTransit.create(plugin, controller.signal);
         const available = type => plugin ? !!scope.NetworkPlugins.feedFor(plugin, type) : feeds?.[type] !== null;
-        const interval = (type, official) => plugin ? (scope.NetworkPlugins.feedFor(plugin, type)?.refreshInterval ?? 60) * 1000 : official;
+        const interval = (type, official) => plugin ? (scope.NetworkPlugins.feedFor(plugin, type)?.refreshInterval ?? 60) * 1000
+            : feeds?.intervals?.[type] ? feeds.intervals[type] * 1000 : official;
         let revision = null;
         let generation = 0;
         const pending = [];
@@ -1081,7 +1084,7 @@
             if (!Object.keys(data?.routes || {}).length || !Object.keys(data?.stops || {}).length) {
                 throw new Error('Réseau GTFS incomplet');
             }
-            return { ...data, revision, timezone: timezone(data.timezone, network) };
+            return { ...data, revision, timezone: timezone(data.timezone, feeds?.timezone) };
         }, 5 * 60000, true);
         const route = id => cached('route:' + id, 'action=route&route_id=' + encodeURIComponent(id), normalizeRoute, 5 * 60000);
 

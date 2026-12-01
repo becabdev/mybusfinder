@@ -1,4 +1,5 @@
 <?php
-$url = 'https://www.data.gouv.fr/fr/datasets/r/72609821-2459-47fb-a63b-3dbbc0d96c92';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'gtfs');
 $networkProxyDir = __DIR__;
 require dirname(__DIR__, 2) . '/gtfs-proxy.php';

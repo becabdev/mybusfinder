@@ -1,0 +1,53 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "zestbus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Zest Bus"
+  },
+  "network": {
+    "code": "ZB",
+    "area": "Agglomération de Menton",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#006400",
+    "logo": "zestbus/src/logo.png",
+    "logoWhite": "zestbus/src/whitelogo.png",
+    "map": {
+      "latitude": 43.77399,
+      "longitude": 7.49496,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/fr/datasets/r/72609821-2459-47fb-a63b-3dbbc0d96c92"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/zest-menton-riviera-gtfs-rt-vehicle-position",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/zest-menton-riviera-gtfs-rt-trip-update",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/79559/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "136"
+    },
+    "database": {
+      "networkId": "ZB"
+    }
+  },
+  "vehicleDefinitions": [
+    "zestbus/vehicles.mbf"
+  ]
+}

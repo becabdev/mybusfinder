@@ -1,0 +1,566 @@
+{
+  "formatVersion": 2,
+  "type": "vehicles",
+  "id": "mybusfinder.lignesdazur.vehicles",
+  "version": "1.0.0",
+  "name": "Véhicules Lignes d’Azur",
+  "networks": [
+    "lignesdazur"
+  ],
+  "profiles": {
+    "437e": {
+      "name": "HeuliezBus GX 437 Elec",
+      "thumbnail": "lignesdazur/src/thumbnail/gx437e-rouge.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437le": {
+      "name": "HeuliezBus GX 437 Linium Elec",
+      "thumbnail": "lignesdazur/src/thumbnail/gx437le-rouge.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "ecitaro": {
+      "name": "Mercedes-Benz eCitaro 12",
+      "thumbnail": "lignesdazur/src/thumbnail/ecitaro-rouge.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "gx337e": {
+      "name": "HeuliezBus GX 337 Elec",
+      "thumbnail": "lignesdazur/src/thumbnail/gx337e-rouge.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "uw10": {
+      "name": "Iveco Urbanway 10",
+      "thumbnail": "lignesdazur/src/thumbnail/uw10.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "uw12": {
+      "name": "Iveco Urbanway 12 BHNS",
+      "thumbnail": "lignesdazur/src/thumbnail/uw12.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "uw12gnv": {
+      "name": "Iveco Urbanway 12 BHNS",
+      "thumbnail": "lignesdazur/src/thumbnail/uw12gnc.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "uw18": {
+      "name": "Iveco Urbanway 18 BHNS",
+      "thumbnail": "lignesdazur/src/thumbnail/uw18.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    }
+  },
+  "vehicles": {
+    "RLA481": {
+      "profile": "437e"
+    },
+    "RLA482": {
+      "profile": "437e"
+    },
+    "RLA483": {
+      "profile": "437e"
+    },
+    "RLA484": {
+      "profile": "437e"
+    },
+    "RLA485": {
+      "profile": "437e"
+    },
+    "RLA486": {
+      "profile": "437e"
+    },
+    "RLA487": {
+      "profile": "437e"
+    },
+    "RLA488": {
+      "profile": "437e"
+    },
+    "RLA401": {
+      "profile": "437le"
+    },
+    "RLA402": {
+      "profile": "437le"
+    },
+    "RLA403": {
+      "profile": "437le"
+    },
+    "RLA404": {
+      "profile": "437le"
+    },
+    "RLA405": {
+      "profile": "437le"
+    },
+    "RLA406": {
+      "profile": "437le"
+    },
+    "RLA407": {
+      "profile": "437le"
+    },
+    "RLA408": {
+      "profile": "437le"
+    },
+    "RLA409": {
+      "profile": "437le"
+    },
+    "RLA410": {
+      "profile": "437le"
+    },
+    "RLA411": {
+      "profile": "437le"
+    },
+    "RLA412": {
+      "profile": "437le"
+    },
+    "RLA413": {
+      "profile": "437le"
+    },
+    "RLA414": {
+      "profile": "437le"
+    },
+    "RLA415": {
+      "profile": "437le"
+    },
+    "RLA416": {
+      "profile": "437le"
+    },
+    "RLA417": {
+      "profile": "437le"
+    },
+    "RLA418": {
+      "profile": "437le"
+    },
+    "RLA419": {
+      "profile": "437le"
+    },
+    "RLA420": {
+      "profile": "437le"
+    },
+    "RLA421": {
+      "profile": "437le"
+    },
+    "RLA422": {
+      "profile": "437le"
+    },
+    "RLA423": {
+      "profile": "437le"
+    },
+    "RLA424": {
+      "profile": "437le"
+    },
+    "RLA425": {
+      "profile": "437le"
+    },
+    "RLA426": {
+      "profile": "437le"
+    },
+    "RLA427": {
+      "profile": "437le"
+    },
+    "RLA428": {
+      "profile": "437le"
+    },
+    "RLA429": {
+      "profile": "437le"
+    },
+    "TCA108951": {
+      "profile": "ecitaro"
+    },
+    "TCA108952": {
+      "profile": "ecitaro"
+    },
+    "TCA108953": {
+      "profile": "ecitaro"
+    },
+    "TCA109002": {
+      "profile": "ecitaro"
+    },
+    "TCA109468": {
+      "profile": "ecitaro"
+    },
+    "TCA109585": {
+      "profile": "ecitaro"
+    },
+    "RLA9": {
+      "profile": "gx337e"
+    },
+    "RLA602": {
+      "profile": "gx337e"
+    },
+    "RLA603": {
+      "profile": "gx337e"
+    },
+    "RLA604": {
+      "profile": "gx337e"
+    },
+    "RLA605": {
+      "profile": "gx337e"
+    },
+    "RLA606": {
+      "profile": "gx337e"
+    },
+    "RLA607": {
+      "profile": "gx337e"
+    },
+    "RLA608": {
+      "profile": "gx337e"
+    },
+    "RLA609": {
+      "profile": "gx337e"
+    },
+    "RLA610": {
+      "profile": "gx337e"
+    },
+    "RLA611": {
+      "profile": "gx337e"
+    },
+    "RLA612": {
+      "profile": "gx337e"
+    },
+    "RLA613": {
+      "profile": "gx337e"
+    },
+    "RLA614": {
+      "profile": "gx337e"
+    },
+    "RLA615": {
+      "profile": "gx337e"
+    },
+    "RLA616": {
+      "profile": "gx337e"
+    },
+    "RLA617": {
+      "profile": "gx337e"
+    },
+    "RLA618": {
+      "profile": "gx337e"
+    },
+    "RLA619": {
+      "profile": "gx337e"
+    },
+    "RLA620": {
+      "profile": "gx337e"
+    },
+    "RLA621": {
+      "profile": "gx337e"
+    },
+    "RLA622": {
+      "profile": "gx337e"
+    },
+    "RLA623": {
+      "profile": "gx337e"
+    },
+    "RLA624": {
+      "profile": "gx337e"
+    },
+    "RLA625": {
+      "profile": "gx337e"
+    },
+    "RLA626": {
+      "profile": "gx337e"
+    },
+    "RLA671": {
+      "profile": "gx337e"
+    },
+    "RLA672": {
+      "profile": "gx337e"
+    },
+    "RLA311": {
+      "profile": "uw10"
+    },
+    "RLA312": {
+      "profile": "uw10"
+    },
+    "RLA313": {
+      "profile": "uw10"
+    },
+    "RLA314": {
+      "profile": "uw10"
+    },
+    "RLA315": {
+      "profile": "uw10"
+    },
+    "RLA316": {
+      "profile": "uw10"
+    },
+    "RLA317": {
+      "profile": "uw10"
+    },
+    "RLA318": {
+      "profile": "uw10"
+    },
+    "RLA319": {
+      "profile": "uw10"
+    },
+    "RLA320": {
+      "profile": "uw10"
+    },
+    "RLA321": {
+      "profile": "uw10"
+    },
+    "RLA322": {
+      "profile": "uw10"
+    },
+    "RLA323": {
+      "profile": "uw10"
+    },
+    "RLA324": {
+      "profile": "uw10"
+    },
+    "RLA325": {
+      "profile": "uw10"
+    },
+    "RLA326": {
+      "profile": "uw10"
+    },
+    "RLA327": {
+      "profile": "uw10"
+    },
+    "RLA328": {
+      "profile": "uw10"
+    },
+    "RLA329": {
+      "profile": "uw10"
+    },
+    "RLA330": {
+      "profile": "uw10"
+    },
+    "RLA331": {
+      "profile": "uw10"
+    },
+    "RLA332": {
+      "profile": "uw10"
+    },
+    "RLA333": {
+      "profile": "uw10"
+    },
+    "RLA334": {
+      "profile": "uw10"
+    },
+    "RLA335": {
+      "profile": "uw10"
+    },
+    "RLA336": {
+      "profile": "uw10"
+    },
+    "RLA337": {
+      "profile": "uw10"
+    },
+    "RLA338": {
+      "profile": "uw10"
+    },
+    "RLA339": {
+      "profile": "uw10"
+    },
+    "RLA340": {
+      "profile": "uw10"
+    },
+    "RLA341": {
+      "profile": "uw10"
+    },
+    "RLA342": {
+      "profile": "uw10"
+    },
+    "RLA343": {
+      "profile": "uw10"
+    },
+    "RLA285": {
+      "profile": "uw12"
+    },
+    "RLA286": {
+      "profile": "uw12"
+    },
+    "RLA287": {
+      "profile": "uw12"
+    },
+    "RLA288": {
+      "profile": "uw12"
+    },
+    "RLA289": {
+      "profile": "uw12"
+    },
+    "RLA301": {
+      "profile": "uw12"
+    },
+    "RLA302": {
+      "profile": "uw12"
+    },
+    "RLA303": {
+      "profile": "uw12"
+    },
+    "RLA304": {
+      "profile": "uw12"
+    },
+    "RLA305": {
+      "profile": "uw12"
+    },
+    "RLA306": {
+      "profile": "uw12"
+    },
+    "RLA307": {
+      "profile": "uw12"
+    },
+    "RLA308": {
+      "profile": "uw12"
+    },
+    "RLA309": {
+      "profile": "uw12"
+    },
+    "RLA310": {
+      "profile": "uw12"
+    },
+    "RLA351": {
+      "profile": "uw12gnv"
+    },
+    "RLA352": {
+      "profile": "uw12gnv"
+    },
+    "RLA353": {
+      "profile": "uw12gnv"
+    },
+    "RLA354": {
+      "profile": "uw12gnv"
+    },
+    "RLA355": {
+      "profile": "uw12gnv"
+    },
+    "RLA356": {
+      "profile": "uw12gnv"
+    },
+    "RLA357": {
+      "profile": "uw12gnv"
+    },
+    "RLA358": {
+      "profile": "uw12gnv"
+    },
+    "RLA359": {
+      "profile": "uw12gnv"
+    },
+    "RLA360": {
+      "profile": "uw12gnv"
+    },
+    "RLA361": {
+      "profile": "uw12gnv"
+    },
+    "RLA362": {
+      "profile": "uw12gnv"
+    },
+    "RLA363": {
+      "profile": "uw12gnv"
+    },
+    "RLA364": {
+      "profile": "uw12gnv"
+    },
+    "RLA365": {
+      "profile": "uw12gnv"
+    },
+    "RLA366": {
+      "profile": "uw12gnv"
+    },
+    "RLA367": {
+      "profile": "uw12gnv"
+    },
+    "RLA368": {
+      "profile": "uw12gnv"
+    },
+    "RLA369": {
+      "profile": "uw12gnv"
+    },
+    "RLA370": {
+      "profile": "uw12gnv"
+    },
+    "RLA371": {
+      "profile": "uw12gnv"
+    },
+    "RLA372": {
+      "profile": "uw12gnv"
+    },
+    "RLA373": {
+      "profile": "uw12gnv"
+    },
+    "RLA374": {
+      "profile": "uw12gnv"
+    },
+    "RLA375": {
+      "profile": "uw12gnv"
+    },
+    "RLA376": {
+      "profile": "uw12gnv"
+    },
+    "RLA377": {
+      "profile": "uw12gnv"
+    },
+    "RLA378": {
+      "profile": "uw12gnv"
+    },
+    "RLA461": {
+      "profile": "uw18"
+    },
+    "RLA462": {
+      "profile": "uw18"
+    },
+    "RLA463": {
+      "profile": "uw18"
+    },
+    "RLA464": {
+      "profile": "uw18"
+    },
+    "RLA465": {
+      "profile": "uw18"
+    }
+  }
+}

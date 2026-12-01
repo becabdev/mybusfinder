@@ -2,6 +2,10 @@
 // The network wrappers supply the upstream URL. Preserve its cache validators.
 header('Access-Control-Allow-Origin: *');
 header('Content-Type: application/json');
+if (empty($url)) {
+    http_response_code(404);
+    return;
+}
 
 // The conversion service can reject an explicit GeoJSON Accept header.
 $requestHeaders = [];

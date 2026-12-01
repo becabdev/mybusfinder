@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "zou-proximite",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Zou Proximité"
+  },
+  "network": {
+    "code": "ZOUPROX",
+    "area": "Provence-Alpes-Côte d’Azur",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#9b6000ff",
+    "logo": "zou-proximite/src/logo.png",
+    "logoWhite": "zou-proximite/src/whitelogo.png",
+    "map": {
+      "latitude": 43.511099,
+      "longitude": 6.217725,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        42.98,
+        4.19,
+        44.38,
+        6.52
+      ],
+      [
+        43.12,
+        6.36,
+        44.41,
+        7.8
+      ],
+      [
+        44.21,
+        5.23,
+        45.15,
+        7.13
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/3745/resource/5016/download/"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://mybusfinder.fr/gtfsrt/zou-prox/vehicle_positions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/region-sud-zou-proximite-gtfs-rt-trip-update",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://transport.data.gouv.fr/resources/84118/download",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/82137/GeoJSON"
+    }
+  },
+  "links": {
+    "ticketShop": "https://carto.palmdeplacements.fr/fr/billetterie"
+  },
+  "integrations": {
+    "database": {
+      "networkId": "ZOUPROX"
+    }
+  }
+}

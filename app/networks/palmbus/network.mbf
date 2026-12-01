@@ -1,0 +1,60 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "palmbus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Palm Bus"
+  },
+  "network": {
+    "code": "PB",
+    "area": "Cannes Pays de Lérins",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#00509b",
+    "logo": "palmbus/src/logo.png",
+    "logoWhite": "palmbus/src/whitelogo.png",
+    "map": {
+      "latitude": 43.553857,
+      "longitude": 7.018568,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/fr/datasets/r/47bc8088-6c72-43ad-a959-a5bbdd1aa14f"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-vehicle-position",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-trip-update",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/palmbus-cannes-gtfs-rt-service-alert",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/79420/GeoJSON"
+    }
+  },
+  "links": {
+    "ticketShop": "https://carto.palmdeplacements.fr/fr/billetterie"
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "28"
+    },
+    "database": {
+      "networkId": "PB"
+    }
+  },
+  "vehicleDefinitions": [
+    "palmbus/vehicles.mbf"
+  ]
+}

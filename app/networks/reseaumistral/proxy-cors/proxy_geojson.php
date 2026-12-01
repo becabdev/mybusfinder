@@ -1,3 +1,4 @@
 <?php
-$url = 'https://transport.data.gouv.fr/resources/conversions/79560/GeoJSON';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'geojson');
 require dirname(__DIR__, 2) . '/geojson-proxy.php';

@@ -1,0 +1,1101 @@
+{
+  "formatVersion": 2,
+  "type": "vehicles",
+  "id": "mybusfinder.reseaumistral.vehicles",
+  "version": "1.0.0",
+  "name": "Véhicules Réseau Mistral",
+  "networks": [
+    "reseaumistral"
+  ],
+  "profiles": {
+    "117": {
+      "name": "HeuliezBus GX 117",
+      "thumbnail": "reseaumistral/src/thumbnail/gx117.png"
+    },
+    "127": {
+      "name": "HeuliezBus GX 127",
+      "thumbnail": "reseaumistral/src/thumbnail/gx127.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137": {
+      "name": "HeuliezBus GX 137",
+      "thumbnail": "reseaumistral/src/thumbnail/gx137.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "327": {
+      "name": "HeuliezBus GX 327",
+      "thumbnail": "reseaumistral/src/thumbnail/gx327.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337": {
+      "name": "HeuliezBus GX 337",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "427": {
+      "name": "HeuliezBus GX 427",
+      "thumbnail": "reseaumistral/src/thumbnail/gx427.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437": {
+      "name": "HeuliezBus GX 437",
+      "thumbnail": "reseaumistral/src/thumbnail/gx437.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "127l": {
+      "name": "HeuliezBus GX 127 Long",
+      "thumbnail": "reseaumistral/src/thumbnail/gx127l.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137e": {
+      "name": "HeuliezBus GX 137e",
+      "thumbnail": "reseaumistral/src/thumbnail/gx137e.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137l": {
+      "name": "HeuliezBus GX 137 Long",
+      "thumbnail": "reseaumistral/src/thumbnail/gx137l.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137le": {
+      "name": "HeuliezBus GX 137 Long Elec",
+      "thumbnail": "reseaumistral/src/thumbnail/gx137le.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "327bhns": {
+      "name": "HeuliezBus GX 327 BHNS",
+      "thumbnail": "reseaumistral/src/thumbnail/gx327bhns.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337bhns": {
+      "name": "HeuliezBus GX 337 BHNS",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337bhns.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337e": {
+      "name": "HeuliezBus GX 337 Elec",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337e.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337h": {
+      "name": "HeuliezBus GX 337 Hybride",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337h.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337linium": {
+      "name": "HeuliezBus GX 337 Linium",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337linium.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniumgnv": {
+      "name": "HeuliezBus GX 337 Linium GNV",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337liniumgnv.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniumh": {
+      "name": "HeuliezBus GX 337 Linium Hybride",
+      "thumbnail": "reseaumistral/src/thumbnail/gx337liniumhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniump": {
+      "name": "HeuliezBus GX 337 Linium \"prototype\"",
+      "thumbnail": "reseaumistral/src/thumbnail/gxliniumproto.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "427hyb": {
+      "name": "HeuliezBus GX 427 Hybride",
+      "thumbnail": "reseaumistral/src/thumbnail/gx427hyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437linium": {
+      "name": "HeuliezBus GX 437 Linium",
+      "thumbnail": "reseaumistral/src/thumbnail/gx437linium.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437liniumh": {
+      "name": "HeuliezBus GX 437 Linium Hybride",
+      "thumbnail": "reseaumistral/src/thumbnail/gx437liniumhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "agoralong": {
+      "name": "Irisbus/Iveco Agora L",
+      "thumbnail": "reseaumistral/src/thumbnail/agoral.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": false
+      }
+    },
+    "citarog": {
+      "name": "Mercedes-Benz O530 \"Citaro Gelenk Facelift\"",
+      "thumbnail": "reseaumistral/src/thumbnail/o530gfl.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "lionscity": {
+      "name": "MAN Lion's City A37 Hybrid",
+      "thumbnail": "reseaumistral/src/thumbnail/lionscityhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "urbanway12": {
+      "name": "Iveco Urbanway 12",
+      "thumbnail": "reseaumistral/src/thumbnail/urbanway12.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    }
+  },
+  "vehicles": {
+    "1": {
+      "profile": "337liniumgnv"
+    },
+    "2": {
+      "profile": "337liniumgnv"
+    },
+    "3": {
+      "profile": "337liniumgnv"
+    },
+    "4": {
+      "profile": "337liniumgnv"
+    },
+    "5": {
+      "profile": "337liniumgnv"
+    },
+    "6": {
+      "profile": "337liniumgnv"
+    },
+    "7": {
+      "profile": "337liniumgnv"
+    },
+    "8": {
+      "profile": "337liniumgnv"
+    },
+    "9": {
+      "profile": "337liniumgnv"
+    },
+    "10": {
+      "profile": "337liniumgnv"
+    },
+    "11": {
+      "profile": "337liniumgnv"
+    },
+    "12": {
+      "profile": "337liniumgnv"
+    },
+    "13": {
+      "profile": "337liniumgnv"
+    },
+    "14": {
+      "profile": "337liniumgnv"
+    },
+    "15": {
+      "profile": "337liniumgnv"
+    },
+    "16": {
+      "profile": "337liniumgnv"
+    },
+    "17": {
+      "profile": "337liniumgnv"
+    },
+    "18": {
+      "profile": "337liniumgnv"
+    },
+    "19": {
+      "profile": "337liniumgnv"
+    },
+    "20": {
+      "profile": "337liniumgnv"
+    },
+    "21": {
+      "profile": "337liniumgnv"
+    },
+    "22": {
+      "profile": "337liniumgnv"
+    },
+    "23": {
+      "profile": "337liniumgnv"
+    },
+    "24": {
+      "profile": "337liniumgnv"
+    },
+    "25": {
+      "profile": "337liniumgnv"
+    },
+    "26": {
+      "profile": "337liniumgnv"
+    },
+    "27": {
+      "profile": "337liniumgnv"
+    },
+    "28": {
+      "profile": "337liniumgnv"
+    },
+    "29": {
+      "profile": "337liniumgnv"
+    },
+    "30": {
+      "profile": "337liniumgnv"
+    },
+    "31": {
+      "profile": "337liniumgnv"
+    },
+    "32": {
+      "profile": "337liniumgnv"
+    },
+    "33": {
+      "profile": "337liniumgnv"
+    },
+    "34": {
+      "profile": "337liniumgnv"
+    },
+    "35": {
+      "profile": "337liniumgnv"
+    },
+    "36": {
+      "profile": "337liniumgnv"
+    },
+    "37": {
+      "profile": "337liniumgnv"
+    },
+    "38": {
+      "profile": "337liniumgnv"
+    },
+    "39": {
+      "profile": "337liniumgnv"
+    },
+    "40": {
+      "profile": "337liniumgnv"
+    },
+    "41": {
+      "profile": "337liniumgnv"
+    },
+    "42": {
+      "profile": "337liniumgnv"
+    },
+    "43": {
+      "profile": "337liniumgnv"
+    },
+    "44": {
+      "profile": "337liniumgnv"
+    },
+    "45": {
+      "profile": "337liniumgnv"
+    },
+    "46": {
+      "profile": "337liniumgnv"
+    },
+    "47": {
+      "profile": "337liniumgnv"
+    },
+    "48": {
+      "profile": "337liniumgnv"
+    },
+    "49": {
+      "profile": "337liniumgnv"
+    },
+    "50": {
+      "profile": "337liniumgnv"
+    },
+    "51": {
+      "profile": "urbanway12"
+    },
+    "52": {
+      "profile": "urbanway12"
+    },
+    "53": {
+      "profile": "urbanway12"
+    },
+    "54": {
+      "profile": "urbanway12"
+    },
+    "200": {
+      "profile": "427hyb"
+    },
+    "210": {
+      "profile": "427"
+    },
+    "211": {
+      "profile": "427"
+    },
+    "212": {
+      "profile": "427"
+    },
+    "213": {
+      "profile": "427"
+    },
+    "214": {
+      "profile": "427"
+    },
+    "215": {
+      "profile": "427"
+    },
+    "216": {
+      "profile": "427"
+    },
+    "217": {
+      "profile": "427"
+    },
+    "218": {
+      "profile": "427"
+    },
+    "219": {
+      "profile": "427"
+    },
+    "220": {
+      "profile": "427"
+    },
+    "221": {
+      "profile": "427"
+    },
+    "222": {
+      "profile": "427"
+    },
+    "223": {
+      "profile": "427"
+    },
+    "224": {
+      "profile": "427"
+    },
+    "225": {
+      "profile": "427"
+    },
+    "226": {
+      "profile": "427"
+    },
+    "227": {
+      "profile": "437"
+    },
+    "228": {
+      "profile": "437"
+    },
+    "229": {
+      "profile": "437"
+    },
+    "230": {
+      "profile": "437"
+    },
+    "231": {
+      "profile": "437"
+    },
+    "232": {
+      "profile": "437"
+    },
+    "233": {
+      "profile": "437"
+    },
+    "234": {
+      "profile": "437"
+    },
+    "235": {
+      "profile": "437"
+    },
+    "236": {
+      "profile": "437liniumh"
+    },
+    "237": {
+      "profile": "437liniumh"
+    },
+    "238": {
+      "profile": "437liniumh"
+    },
+    "239": {
+      "profile": "437liniumh"
+    },
+    "240": {
+      "profile": "437liniumh"
+    },
+    "241": {
+      "profile": "437liniumh"
+    },
+    "242": {
+      "profile": "437liniumh"
+    },
+    "243": {
+      "profile": "437liniumh"
+    },
+    "244": {
+      "profile": "437liniumh"
+    },
+    "245": {
+      "profile": "437liniumh"
+    },
+    "246": {
+      "profile": "437liniumh"
+    },
+    "247": {
+      "profile": "437liniumh"
+    },
+    "248": {
+      "profile": "437liniumh"
+    },
+    "249": {
+      "profile": "437liniumh"
+    },
+    "250": {
+      "profile": "437liniumh"
+    },
+    "251": {
+      "profile": "437liniumh"
+    },
+    "252": {
+      "profile": "437liniumh"
+    },
+    "253": {
+      "profile": "437liniumh"
+    },
+    "254": {
+      "profile": "437liniumh"
+    },
+    "255": {
+      "profile": "437liniumh"
+    },
+    "256": {
+      "profile": "437liniumh"
+    },
+    "257": {
+      "profile": "437liniumh"
+    },
+    "258": {
+      "profile": "437liniumh"
+    },
+    "259": {
+      "profile": "437liniumh"
+    },
+    "260": {
+      "profile": "437liniumh"
+    },
+    "272": {
+      "profile": "agoralong"
+    },
+    "274": {
+      "profile": "agoralong"
+    },
+    "276": {
+      "profile": "agoralong"
+    },
+    "285": {
+      "profile": "agoralong"
+    },
+    "300": {
+      "profile": "137l"
+    },
+    "301": {
+      "profile": "137l"
+    },
+    "302": {
+      "profile": "137l"
+    },
+    "303": {
+      "profile": "137l"
+    },
+    "304": {
+      "profile": "137l"
+    },
+    "305": {
+      "profile": "137l"
+    },
+    "306": {
+      "profile": "137l"
+    },
+    "307": {
+      "profile": "137l"
+    },
+    "308": {
+      "profile": "137l"
+    },
+    "309": {
+      "profile": "137l"
+    },
+    "310": {
+      "profile": "137"
+    },
+    "311": {
+      "profile": "137"
+    },
+    "312": {
+      "profile": "137"
+    },
+    "313": {
+      "profile": "137"
+    },
+    "314": {
+      "profile": "137"
+    },
+    "315": {
+      "profile": "137"
+    },
+    "316": {
+      "profile": "137"
+    },
+    "317": {
+      "profile": "137"
+    },
+    "318": {
+      "profile": "137"
+    },
+    "319": {
+      "profile": "137"
+    },
+    "320": {
+      "profile": "137"
+    },
+    "321": {
+      "profile": "137"
+    },
+    "322": {
+      "profile": "137"
+    },
+    "323": {
+      "profile": "137"
+    },
+    "324": {
+      "profile": "137l"
+    },
+    "325": {
+      "profile": "137l"
+    },
+    "326": {
+      "profile": "137l"
+    },
+    "327": {
+      "profile": "137l"
+    },
+    "328": {
+      "profile": "137l"
+    },
+    "329": {
+      "profile": "137l"
+    },
+    "330": {
+      "profile": "137l"
+    },
+    "331": {
+      "profile": "137"
+    },
+    "332": {
+      "profile": "137"
+    },
+    "333": {
+      "profile": "137"
+    },
+    "334": {
+      "profile": "137"
+    },
+    "335": {
+      "profile": "137"
+    },
+    "336": {
+      "profile": "137"
+    },
+    "337": {
+      "profile": "137"
+    },
+    "338": {
+      "profile": "137"
+    },
+    "339": {
+      "profile": "137"
+    },
+    "340": {
+      "profile": "127l"
+    },
+    "341": {
+      "profile": "127l"
+    },
+    "342": {
+      "profile": "127l"
+    },
+    "343": {
+      "profile": "127l"
+    },
+    "344": {
+      "profile": "127l"
+    },
+    "345": {
+      "profile": "127l"
+    },
+    "346": {
+      "profile": "127l"
+    },
+    "347": {
+      "profile": "127l"
+    },
+    "348": {
+      "profile": "127l"
+    },
+    "360": {
+      "profile": "117"
+    },
+    "362": {
+      "profile": "117"
+    },
+    "363": {
+      "profile": "117"
+    },
+    "364": {
+      "profile": "117"
+    },
+    "365": {
+      "profile": "117"
+    },
+    "366": {
+      "profile": "117"
+    },
+    "367": {
+      "profile": "117"
+    },
+    "368": {
+      "profile": "117"
+    },
+    "369": {
+      "profile": "117"
+    },
+    "700": {
+      "profile": "327"
+    },
+    "701": {
+      "profile": "327"
+    },
+    "702": {
+      "profile": "327"
+    },
+    "703": {
+      "profile": "327"
+    },
+    "704": {
+      "profile": "327"
+    },
+    "705": {
+      "profile": "327"
+    },
+    "706": {
+      "profile": "327"
+    },
+    "707": {
+      "profile": "327"
+    },
+    "708": {
+      "profile": "327"
+    },
+    "709": {
+      "profile": "327"
+    },
+    "710": {
+      "profile": "327"
+    },
+    "711": {
+      "profile": "327"
+    },
+    "712": {
+      "profile": "327"
+    },
+    "713": {
+      "profile": "327"
+    },
+    "714": {
+      "profile": "327"
+    },
+    "715": {
+      "profile": "327"
+    },
+    "716": {
+      "profile": "327"
+    },
+    "717": {
+      "profile": "327"
+    },
+    "718": {
+      "profile": "327"
+    },
+    "719": {
+      "profile": "327"
+    },
+    "720": {
+      "profile": "327"
+    },
+    "721": {
+      "profile": "327"
+    },
+    "722": {
+      "profile": "327"
+    },
+    "723": {
+      "profile": "327"
+    },
+    "724": {
+      "profile": "327"
+    },
+    "725": {
+      "profile": "327"
+    },
+    "726": {
+      "profile": "327"
+    },
+    "727": {
+      "profile": "327"
+    },
+    "728": {
+      "profile": "327"
+    },
+    "729": {
+      "profile": "327"
+    },
+    "730": {
+      "profile": "327"
+    },
+    "731": {
+      "profile": "327"
+    },
+    "732": {
+      "profile": "327"
+    },
+    "733": {
+      "profile": "327"
+    },
+    "734": {
+      "profile": "327"
+    },
+    "735": {
+      "profile": "327"
+    },
+    "736": {
+      "profile": "327"
+    },
+    "737": {
+      "profile": "327"
+    },
+    "738": {
+      "profile": "327"
+    },
+    "739": {
+      "profile": "327"
+    },
+    "740": {
+      "profile": "327"
+    },
+    "741": {
+      "profile": "327"
+    },
+    "742": {
+      "profile": "327"
+    },
+    "743": {
+      "profile": "327"
+    },
+    "744": {
+      "profile": "327"
+    },
+    "745": {
+      "profile": "327"
+    },
+    "746": {
+      "profile": "327"
+    },
+    "747": {
+      "profile": "327"
+    },
+    "748": {
+      "profile": "327"
+    },
+    "749": {
+      "profile": "327"
+    },
+    "750": {
+      "profile": "327"
+    },
+    "751": {
+      "profile": "327"
+    },
+    "752": {
+      "profile": "327"
+    },
+    "753": {
+      "profile": "327"
+    },
+    "754": {
+      "profile": "327"
+    },
+    "755": {
+      "profile": "327"
+    },
+    "756": {
+      "profile": "327"
+    },
+    "757": {
+      "profile": "327"
+    },
+    "758": {
+      "profile": "327"
+    },
+    "759": {
+      "profile": "327"
+    },
+    "780": {
+      "profile": "337"
+    },
+    "781": {
+      "profile": "337"
+    },
+    "782": {
+      "profile": "337"
+    },
+    "783": {
+      "profile": "337"
+    },
+    "784": {
+      "profile": "337"
+    },
+    "785": {
+      "profile": "337"
+    },
+    "786": {
+      "profile": "337"
+    },
+    "787": {
+      "profile": "337"
+    },
+    "788": {
+      "profile": "337"
+    },
+    "789": {
+      "profile": "337"
+    },
+    "794": {
+      "profile": "337liniumh"
+    },
+    "795": {
+      "profile": "lionscity"
+    },
+    "796": {
+      "profile": "337liniumh"
+    },
+    "797": {
+      "profile": "337liniumh"
+    },
+    "798": {
+      "profile": "337liniumh"
+    },
+    "799": {
+      "profile": "337liniumh"
+    },
+    "800": {
+      "profile": "337liniumh"
+    },
+    "801": {
+      "profile": "337liniumh"
+    },
+    "802": {
+      "profile": "337liniumh"
+    },
+    "803": {
+      "profile": "337liniumh"
+    },
+    "804": {
+      "profile": "337liniumh"
+    },
+    "805": {
+      "profile": "337liniumh"
+    },
+    "806": {
+      "profile": "337liniumh"
+    },
+    "807": {
+      "profile": "337liniumh"
+    },
+    "808": {
+      "profile": "337liniumh"
+    },
+    "809": {
+      "profile": "337liniumh"
+    },
+    "810": {
+      "profile": "337liniumh"
+    },
+    "811": {
+      "profile": "337liniumh"
+    },
+    "812": {
+      "profile": "337liniumh"
+    },
+    "813": {
+      "profile": "337liniumh"
+    },
+    "814": {
+      "profile": "337liniumh"
+    },
+    "815": {
+      "profile": "337liniumh"
+    },
+    "816": {
+      "profile": "337liniumh"
+    }
+  }
+}

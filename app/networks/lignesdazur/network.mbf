@@ -1,0 +1,56 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "lignesdazur",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Lignes d’Azur"
+  },
+  "network": {
+    "code": "LDA",
+    "area": "Métropole Nice Côte d’Azur",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#9b8c00",
+    "logo": "lignesdazur/src/logo.png",
+    "logoWhite": "lignesdazur/src/whitelogo.png",
+    "map": {
+      "latitude": 43.698869,
+      "longitude": 7.26117,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://chouette.enroute.mobi/api/v1/datas/OpendataRLA/gtfs.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://ara-api.enroute.mobi/rla/gtfs/vehicle-positions",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://ara-api.enroute.mobi/rla/gtfs/trip-updates",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/83178/GeoJSON"
+    }
+  },
+  "links": {
+    "ticketShop": "https://www.lignesdazur.com/agence-en-ligne"
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "85"
+    },
+    "database": {
+      "networkId": "LDA"
+    }
+  },
+  "vehicleDefinitions": [
+    "lignesdazur/vehicles.mbf"
+  ]
+}
