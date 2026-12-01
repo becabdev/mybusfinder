@@ -12498,6 +12498,9 @@ const BottomSheet = (() => {
 
     let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl, dragFillHintEl;
     let fillMotionFrame = null;
+    let hintPointerId = null;
+    let hintStartX = 0;
+    let hintStartY = 0;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -12602,6 +12605,34 @@ const BottomSheet = (() => {
         return bottom;
     }
 
+    function _onDragFillPointerDown(e) {
+        if (isExpanded || isFullscreen || dragMode ||
+            (e.pointerType === 'mouse' && e.button !== 0)) return;
+
+        const rect = dragFillEl.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right ||
+            e.clientY < rect.top || e.clientY > rect.bottom) return;
+
+        hintPointerId = e.pointerId;
+        hintStartX = e.clientX;
+        hintStartY = e.clientY;
+    }
+
+    function _onDragFillPointerMove(e) {
+        if (hintPointerId !== e.pointerId) return;
+
+        const dx = e.clientX - hintStartX;
+        const dy = e.clientY - hintStartY;
+        if (dy <= -DRAG_THRESHOLD && Math.abs(dy) > Math.abs(dx)) {
+            dragFillEl.classList.add('bs-show-hint');
+            hintPointerId = null;
+        }
+    }
+
+    function _onDragFillPointerEnd(e) {
+        if (hintPointerId === e.pointerId) hintPointerId = null;
+    }
+
     function _trackSheetMotion() {
         if (fillMotionFrame !== null) cancelAnimationFrame(fillMotionFrame);
         dragFillEl.classList.add('bs-following');
@@ -12639,6 +12670,8 @@ const BottomSheet = (() => {
         _refreshBottomSheetFavorites();
         isExpanded = true;
         isFullscreen = false;
+        hintPointerId = null;
+        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
         handleBarEl.setAttribute('aria-expanded', 'true');
@@ -12651,6 +12684,8 @@ const BottomSheet = (() => {
         if (!sheetEl) return;
         isExpanded = false;
         isFullscreen = false;
+        hintPointerId = null;
+        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
         handleBarEl.setAttribute('aria-expanded', 'false');
@@ -12665,6 +12700,8 @@ const BottomSheet = (() => {
         _refreshBottomSheetFavorites();
         isExpanded = true;
         isFullscreen = true;
+        hintPointerId = null;
+        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
         handleBarEl.setAttribute('aria-expanded', 'true');
@@ -12745,7 +12782,6 @@ const BottomSheet = (() => {
         } else {
             translateY = totalDelta / 6;
         }
-        dragFillEl.classList.toggle('bs-show-hint', totalDelta < 0);
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
         _updateDragFill();
     }
@@ -12761,7 +12797,6 @@ const BottomSheet = (() => {
         lastY = e.clientY;
         lastTime = performance.now();
         velocity = 0;
-        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.add('bs-dragging');
         dragFillEl.classList.add('bs-dragging');
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
@@ -12794,7 +12829,6 @@ const BottomSheet = (() => {
         } else {
             _resolveDragEnd(e.clientY - dragStartY);
         }
-        dragFillEl.classList.remove('bs-show-hint');
         dragMode = null;
         activePointerId = null;
     }
@@ -12811,7 +12845,6 @@ const BottomSheet = (() => {
         lastY = e.clientY;
         lastTime = performance.now();
         velocity = 0;
-        dragFillEl.classList.remove('bs-show-hint');
     }
 
     function _onContentPointerMove(e) {
@@ -12862,7 +12895,6 @@ const BottomSheet = (() => {
             try { sheetEl.releasePointerCapture?.(e.pointerId); } catch (_) {}
             _resolveDragEnd(e.clientY - dragStartY);
         }
-        dragFillEl.classList.remove('bs-show-hint');
         dragMode = null;
         activePointerId = null;
     }
@@ -12907,6 +12939,10 @@ const BottomSheet = (() => {
         window.addEventListener('pointermove', _onContentPointerMove, { passive: false });
         window.addEventListener('pointerup', _onContentPointerUp);
         window.addEventListener('pointercancel', _onContentPointerUp);
+        window.addEventListener('pointerdown', _onDragFillPointerDown, true);
+        window.addEventListener('pointermove', _onDragFillPointerMove, true);
+        window.addEventListener('pointerup', _onDragFillPointerEnd, true);
+        window.addEventListener('pointercancel', _onDragFillPointerEnd, true);
         window.addEventListener('resize', _trackSheetMotion);
         _updateDragFill();
         _trackSheetMotion();
