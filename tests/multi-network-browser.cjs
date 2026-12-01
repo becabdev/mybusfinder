@@ -698,6 +698,9 @@ async function run() {
 
         const mobile = await tab('', true);
         await mobile.expect('markerPool.active.size === ' + fleetSize * 2);
+        // Warm start (official packs from the local copy): the whole start-up must run, bottom sheet included.
+        assert(await mobile.evaluate(`!document.querySelector('.fluent-popup-content')?.textContent.includes('INIT_LOGIC_ERROR') &&
+            !!document.getElementById('bs-report-section') && !!localStorage.getItem('mbfOfficialPacksV2')`));
         await mobile.evaluate("changeColorBkg('barbie')");
         await mobile.evaluate('openNetworkSwitcher()');
         await mobile.expect("document.querySelector('.network-settings.is-visible')?.getBoundingClientRect().width < 390");

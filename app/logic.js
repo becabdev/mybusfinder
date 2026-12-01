@@ -11636,7 +11636,8 @@ function updateNetworkContext(context) {
     const nearbyReports = context.networks.filter(entry => !entry.plugin && entry.location)
         .sort((a, b) => distanceToNetwork(a) - distanceToNetwork(b));
     reportNetworkId = nearbyReports[0]?.id;
-    document.getElementById('bs-report-section').hidden = !reportNetworkId;
+    const reportSection = document.getElementById('bs-report-section');
+    if (reportSection) reportSection.hidden = !reportNetworkId;
     const reportedNetworks = new Set(nearbyReports.map(entry => entry.id));
     if (reportNetworks.size !== reportedNetworks.size || [...reportedNetworks].some(id => !reportNetworks.has(id))) {
         reportNetworks = reportedNetworks;
@@ -11884,6 +11885,9 @@ let startingNetwork = true;
 document.addEventListener('DOMContentLoaded', async () => {
     try {
         const official = await loadOfficialPacks();
+        // The official packs usually come from the local copy at once: let the other start-up handlers (bottom sheet,
+        // report section…) run first, as they did while the catalogue was downloaded.
+        await new Promise(resolve => setTimeout(resolve));
         if (requestedPlugin) {
             await window.PluginAccount.ready;
             const record = window.PluginAccount.find(requestedPlugin);
