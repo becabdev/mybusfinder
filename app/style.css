@@ -50,11 +50,11 @@
     }
     @font-face {
         font-family: "League Spartan";
-        src: url("src/fonts/leaguespartan.ttf") format("truetype");
+        src: url("src/fonts/leaguespartan.woff2") format("woff2"), url("src/fonts/leaguespartan.ttf") format("truetype");
     }
     @font-face {
         font-family: "Krona One";
-        src: url("src/fonts/KronaOne-Regular.ttf") format("truetype");
+        src: url("src/fonts/KronaOne-Regular.woff2") format("woff2"), url("src/fonts/KronaOne-Regular.ttf") format("truetype");
         font-weight: 400;
         font-style: normal;
         font-display: swap;
@@ -4113,4 +4113,20 @@ button.bs-departure-pill:focus-visible {
 }
 .mbf-translate.leaflet-zoom-anim .my-custom-pin-enhanced.leaflet-zoom-animated {
     transition: translate 0.25s cubic-bezier(0, 0, 0.25, 1);
+}
+
+/* Dense vehicle views: every pulsing icon would be a compositing layer of its own, which exhausts the GPU memory
+   iOS grants to WebKit once hundreds of vehicles are displayed (see updateDenseVehicleIcons in logic.js). */
+.mbf-dense-vehicles .my-custom-pin-enhanced,
+.mbf-dense-vehicles .my-custom-pin-enhanced .marker-icon:not(:hover) {
+    animation: none;
+}
+
+/* Map fully faded out behind the vehicles menu: nothing in it is visible, so nothing is painted or animated. */
+#map.mbf-map-covered .leaflet-map-pane {
+    visibility: hidden;
+}
+#map.mbf-map-covered .my-custom-pin-enhanced,
+#map.mbf-map-covered .marker-icon {
+    animation: none;
 }

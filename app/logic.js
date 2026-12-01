@@ -1992,6 +1992,21 @@ function dropDetachedVehicleIcon(marker) {
     detachedVehicleIcons.delete(marker);
 }
 
+// Each pulsing icon is a compositing layer of its own (and forces the icons it overlaps into layers too). With
+// hundreds of vehicles on screen that layer explosion exhausts the memory iOS grants to WebKit and the page is
+// killed, so dense views keep the icons static. The gap between the two limits avoids toggling back and forth.
+const DENSE_VEHICLE_ICONS_ON = 250;
+const DENSE_VEHICLE_ICONS_OFF = 200;
+let denseVehicleIcons = false;
+
+function updateDenseVehicleIcons() {
+    const count = markerPool.mounted.size;
+    const dense = count > (denseVehicleIcons ? DENSE_VEHICLE_ICONS_OFF : DENSE_VEHICLE_ICONS_ON);
+    if (dense === denseVehicleIcons || !map) return;
+    denseVehicleIcons = dense;
+    map.getContainer().classList.toggle('mbf-dense-vehicles', dense);
+}
+
 function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
@@ -3623,12 +3638,14 @@ function openVehiclePopupFromEvent(event) {
 const vehicleMarkerEvents = {
     add() {
         markerPool.mounted.add(this);
+        updateDenseVehicleIcons();
         updateVehicleBearing(this);
         recordVehiclePositionTrace(this, 'ajout à la carte');
         trackPredictionMarker(this);
     },
     remove() {
         markerPool.mounted.delete(this);
+        updateDenseVehicleIcons();
         recordVehiclePositionTrace(this, 'retrait de la carte');
         this.options.icon = L.Marker.prototype.options.icon;
         this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = null;
@@ -6363,8 +6380,12 @@ const MenuManager = {
     _handleScrollAnimations() {
         const wrapper = document.getElementById('menu-main-content-wrapper');
         const containerToCheck = wrapper || this.container;
+        // Only sections still waiting for their reveal can change: skip the layout reads (one per line, at every
+        // scroll frame, right after the row lists wrote to the DOM) when none is pending.
+        const sections = [...containerToCheck.querySelectorAll('.linesection')].filter(section =>
+            section.style.opacity === '0' || section.style.transform === 'translateY(20px)');
+        if (!sections.length) return;
         const containerRect = this.container.getBoundingClientRect();
-        const sections = containerToCheck.querySelectorAll('.linesection');
 
         const visibleSections = [];
         sections.forEach(section => {
@@ -8905,7 +8926,8 @@ function pauseVehiclePredictionAnimation(prediction) {
 
 function renderPredictionFrame(prediction, time) {
     prediction.frame = null;
-    if (vehiclePrediction !== prediction || document.hidden) return;
+    // A covered map resumes with a full refresh (setVehicleMapCovered): poses are a function of time.
+    if (vehiclePrediction !== prediction || document.hidden || vehicleMapCovered) return;
     // Leaflet controls the CSS transform during an animated zoom.
     if (map._animatingZoom) {
         requestPredictionFrame(prediction);
@@ -10583,6 +10605,32 @@ function createNearbyVehiclesControl() {
     return nearbyVehiclesControl;
 }
 
+// Once the vehicles menu has fully faded the map out (#map.hidden ends at opacity 0), the map panes stop painting and
+// the per-frame vehicle animation sleeps: tiles, markers and their compositing layers no longer hold GPU memory
+// behind an opaque menu. Removing the class wakes everything up before the next paint.
+let vehicleMapCovered = false;
+
+function setVehicleMapCovered(element, covered) {
+    if (covered === vehicleMapCovered) return;
+    vehicleMapCovered = covered;
+    element.classList.toggle('mbf-map-covered', covered);
+    if (!covered && vehiclePrediction) {
+        vehiclePrediction.checkViewport = true;
+        queuePredictionRender();
+    }
+}
+
+function watchVehicleMapCover(element) {
+    element.addEventListener('animationend', event => {
+        if (event.target === element && event.animationName === 'slideInBounceInvM' && element.classList.contains('hidden')) {
+            setVehicleMapCovered(element, true);
+        }
+    });
+    new MutationObserver(() => {
+        if (vehicleMapCovered && !element.classList.contains('hidden')) setVehicleMapCovered(element, false);
+    }).observe(element, { attributes: true, attributeFilter: ['class'] });
+}
+
 function setupVehicleControls() {
 createNearbyVehiclesControl();
 
@@ -10627,6 +10675,7 @@ createNearbyVehiclesControl();
         const vehiclesMenu = document.getElementById('menu');
         vehiclesMenu.onanimationend = hideClosedMenu;
         const closeMap = document.getElementById('map');
+        watchVehicleMapCover(closeMap);
         closeMap.onclick = () => {
             const menu = document.getElementById('menu');
             const map = document.getElementById('map');

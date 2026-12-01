@@ -404,6 +404,39 @@ test('les flux officiels et combinés conservent la réception et les en-têtes 
     }
 });
 
+test('un flux temps réel inchangé réutilise le décodage précédent', async t => {
+    const { parse } = require('../src/defer/protobuf.js');
+    const root = parse(readFileSync(join(__dirname, '../app/gtfs-realtime.proto'), 'utf8')).root;
+    const type = root.lookupType('transit_realtime.FeedMessage');
+    const stamp = Math.floor(Date.now() / 1000);
+    const encode = latitude => type.encode(type.fromObject({ header: { gtfsRealtimeVersion: '2.0', timestamp: stamp }, entity: [
+        { id: 'v', vehicle: { vehicle: { id: 'v' }, timestamp: stamp, position: { latitude, longitude: 2 } } },
+        { id: 't', tripUpdate: { trip: { tripId: 'run' }, stopTimeUpdate: [{ stopId: 'A', arrival: { time: stamp + 60 } }] } }
+    ] })).finish();
+    let payload = encode(43);
+    let clock = Date.now();
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(payload.slice()));
+    t.mock.method(Date, 'now', () => clock);
+    globalThis.protobuf = { load: async () => root };
+    t.after(() => { delete globalThis.protobuf; });
+
+    const source = Transit.createSource('tango');
+    const positions = await source.realtime('vehpos');
+    const trips = await source.tripUpdates();
+    clock += 4000;
+    assert.equal(await source.realtime('vehpos'), positions);
+    assert.equal(await source.tripUpdates(), trips);
+    assert.equal(fetch.mock.callCount(), 4);
+
+    payload = encode(44);
+    clock += 4000;
+    const changed = await source.realtime('vehpos');
+    assert.notEqual(changed, positions);
+    assert.equal(changed.entity[0].vehicle.position.latitude, 44);
+    assert.notEqual(await source.tripUpdates(), trips);
+    source.dispose();
+});
+
 test('une mise à jour du mauvais véhicule ou du jour suivant ne touche pas la course affichée', () => {
     const journey = sameStopRoute[1].journeys.get('loop');
     const metadata = core();

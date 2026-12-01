@@ -916,6 +916,18 @@
         return data;
     }
 
+    function sameBytes(a, b) {
+        if (a === b) return true;
+        const isBuffer = value => Object.prototype.toString.call(value) === '[object ArrayBuffer]';
+        if (!isBuffer(a) || !isBuffer(b) || a.byteLength !== b.byteLength) return false;
+        const words = a.byteLength >> 2;
+        const left = new Uint32Array(a, 0, words), right = new Uint32Array(b, 0, words);
+        for (let i = 0; i < words; i++) if (left[i] !== right[i]) return false;
+        const tailLeft = new Uint8Array(a), tailRight = new Uint8Array(b);
+        for (let i = words << 2; i < a.byteLength; i++) if (tailLeft[i] !== tailRight[i]) return false;
+        return true;
+    }
+
     let tripWorker;
     let tripWorkerWarm = false;
     let nextTripJob = 0;
@@ -1128,26 +1140,40 @@
             const proxy = feeds?.vehpos === feed ? 'vehpos' : type;
             let entry = realtimeCache.get(feed);
             if (!entry || (!entry.pending && Date.now() - entry.at >= 2000)) {
-                entry = { pending: true };
-                entry.promise = limitedRequest(base + 'proxy_' + proxy + '.php', {
+                let previous = entry?.buffer ? entry : null;
+                const created = entry = { pending: true };
+                created.promise = limitedRequest(base + 'proxy_' + proxy + '.php', {
                     binary: true, withTiming: true, signal: controller.signal, preload,
                     priority: preload ? 'low' : type === 'vehpos' ? 'high' : 'auto'
                 }, 10000).then(result => {
-                    entry.at = Date.now();
+                    created.at = Date.now();
+                    created.buffer = result.buffer;
+                    // Publishers regenerate their feeds every 15–30 s while they are polled every few seconds: identical
+                    // bytes reuse the previous decoding instead of allocating the whole message again (several MB of
+                    // objects on large networks). Only the promises are kept so entries never chain to each other.
+                    if (previous && sameBytes(previous.buffer, result.buffer)) {
+                        created.reused = { decoded: previous.decoded, trips: previous.trips };
+                    }
+                    previous = null;
                     return result;
                 }).catch(error => {
-                    if (realtimeCache.get(feed) === entry) realtimeCache.delete(feed);
+                    previous = null;
+                    if (realtimeCache.get(feed) === created) realtimeCache.delete(feed);
                     throw error;
-                }).finally(() => { entry.pending = false; });
-                realtimeCache.set(feed, entry);
+                }).finally(() => { created.pending = false; });
+                realtimeCache.set(feed, created);
             }
+            const current = entry;
+            const reuse = (name, fresh) => current.reused?.[name]?.catch(fresh) ?? fresh();
             if (normalized && (!feeds?.tripupdate || feeds.tripupdate !== feeds.vehpos)) {
-                return entry.trips ||= entry.promise.then(({ buffer }) => normalizeBinaryTrips(buffer, controller.signal));
+                return current.trips ||= current.promise.then(({ buffer }) =>
+                    reuse('trips', () => normalizeBinaryTrips(buffer, controller.signal)));
             }
             const message = decoder === decode
-                ? (entry.decoded ||= entry.promise.then(({ buffer }) => decodeBinaryMessage(buffer, controller.signal)))
-                : entry.promise.then(({ buffer }) => decoder(buffer));
-            if (normalized) return entry.trips ||= message.then(normalizeFeed);
+                ? (current.decoded ||= current.promise.then(({ buffer }) =>
+                    reuse('decoded', () => decodeBinaryMessage(buffer, controller.signal))))
+                : current.promise.then(({ buffer }) => decoder(buffer));
+            if (normalized) return current.trips ||= message.then(value => reuse('trips', () => normalizeFeed(value)));
             return withTiming ? Promise.all([message, entry.promise]).then(([value, { timing }]) => ({ message: value, timing })) : message;
         }
         function tripUpdates() {
