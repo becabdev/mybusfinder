@@ -2535,21 +2535,28 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: env(safe-area-inset-bottom, 0px);
-    height: var(--bs-drag-footer-content-height);
+    top: 4px;
+    height: 30px;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 0 16px;
-    color: rgba(255, 255, 255, 0.72);
+    color: rgba(255, 255, 255, 0.82);
     font: 12px "League Spartan", sans-serif;
     text-align: center;
     line-height: 1.2;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.16s ease, visibility 0.16s ease;
 }
 #bs-drag-fill-hint[hidden] {
     display: none;
 }
-#bs-drag-fill.bs-dragging {
+#bs-drag-fill.bs-show-hint #bs-drag-fill-hint {
+    opacity: 1;
+    visibility: visible;
+}
+#bs-drag-fill:is(.bs-dragging, .bs-following) {
     transition: none;
 }
 
@@ -2595,7 +2602,6 @@
                 max-width 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 height 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 left 0.5s cubic-bezier(0.32, 0.72, 0, 1),
-                bottom 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                 border-radius 0.45s cubic-bezier(0.25, 1.5, 0.5, 1);
     will-change: transform, opacity, filter, max-width, width, max-height, height;
     overflow: hidden;

@@ -12497,6 +12497,7 @@ const BottomSheet = (() => {
     const DRAG_THRESHOLD = 10; 
 
     let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl, dragFillHintEl;
+    let fillMotionFrame = null;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -12594,9 +12595,44 @@ const BottomSheet = (() => {
         }
     }
 
+    function _updateDragFill() {
+        const bottom = sheetEl.getBoundingClientRect().bottom;
+        const gap = Math.max(0, window.innerHeight - bottom);
+        dragFillEl.style.height = `${gap + 2}px`;
+        dragFillEl.classList.toggle('bs-show-hint', gap >= 36);
+        return bottom;
+    }
+
+    function _trackSheetMotion() {
+        if (fillMotionFrame !== null) cancelAnimationFrame(fillMotionFrame);
+        dragFillEl.classList.add('bs-following');
+        let previousBottom = null;
+        let stableFrames = 0;
+
+        const update = () => {
+            fillMotionFrame = null;
+            const bottom = _updateDragFill();
+            if (sheetEl.classList.contains('bs-dragging')) {
+                dragFillEl.classList.remove('bs-following');
+                return;
+            }
+
+            stableFrames = previousBottom !== null && Math.abs(bottom - previousBottom) < 0.1
+                ? stableFrames + 1
+                : 0;
+            previousBottom = bottom;
+            const transitioning = sheetEl.getAnimations?.().some(animation => animation.playState === 'running');
+            if (transitioning || stableFrames < 2) fillMotionFrame = requestAnimationFrame(update);
+            else dragFillEl.classList.remove('bs-following');
+        };
+
+        fillMotionFrame = requestAnimationFrame(update);
+    }
+
     function _resetDragTransform() {
         sheetEl.style.transform = '';
-        dragFillEl?.style.removeProperty('height');
+        _updateDragFill();
+        _trackSheetMotion();
     }
 
     function expand() {
@@ -12606,7 +12642,6 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
-        dragFillHintEl.hidden = false;
         handleBarEl.setAttribute('aria-expanded', 'true');
         _resetDragTransform();
         soundsUX('MBF_Popup');
@@ -12619,7 +12654,6 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
-        dragFillHintEl.hidden = false;
         handleBarEl.setAttribute('aria-expanded', 'false');
         _resetDragTransform();
         sheetEl.style.height = '';
@@ -12634,7 +12668,6 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
-        dragFillHintEl.hidden = true;
         handleBarEl.setAttribute('aria-expanded', 'true');
         _resetDragTransform();
         if (contentEl) contentEl.style.overflowY = 'auto';
@@ -12647,7 +12680,6 @@ const BottomSheet = (() => {
         if (!sheetEl || !isFullscreen) return;
         isFullscreen = false;
         sheetEl.classList.remove('bs-fullscreen');
-        dragFillHintEl.hidden = false;
         _resetDragTransform();
         safeVibrate?.([15]);
         if (window.matchMedia('(prefers-color-scheme: light)').matches) {
@@ -12715,10 +12747,7 @@ const BottomSheet = (() => {
             translateY = totalDelta / 6;
         }
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
-        if (dragFillEl) {
-            const gap = Math.max(0, window.innerHeight - sheetEl.getBoundingClientRect().bottom);
-            dragFillEl.style.height = `${Math.max(2, gap + 2)}px`;
-        }
+        _updateDragFill();
     }
 
     function _onHandlePointerDown(e) {
@@ -12874,6 +12903,9 @@ const BottomSheet = (() => {
         window.addEventListener('pointermove', _onContentPointerMove, { passive: false });
         window.addEventListener('pointerup', _onContentPointerUp);
         window.addEventListener('pointercancel', _onContentPointerUp);
+        window.addEventListener('resize', _trackSheetMotion);
+        _updateDragFill();
+        _trackSheetMotion();
     }
 
     return {

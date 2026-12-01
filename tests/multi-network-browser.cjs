@@ -257,7 +257,6 @@ async function run() {
         const { evaluate, expect } = tab;
         await evaluate(`(() => {
             BottomSheet.collapse();
-            const tile = document.querySelector('#bs-navigation .bs-tile');
             const fill = document.getElementById('bs-drag-fill');
             const hint = document.getElementById('bs-drag-fill-hint');
             const sheet = document.getElementById('bottom-sheet');
@@ -270,12 +269,28 @@ async function run() {
                 hint.textContent.trim() !== t('bottomMenuSwipeHint') || !isContinuous()) {
                 throw new Error('The bottom-menu continuation must remain visible while the menu is visible');
             }
+            sheet.style.transition = 'none';
+            sheet.style.transform = 'translate(-50%, -100px)';
+            void sheet.offsetHeight;
+            sheet.style.transition = 'transform 0.8s linear';
             BottomSheet.expand();
-            if (getComputedStyle(fill).visibility !== 'visible' || hint.getBoundingClientRect().height <= 0 ||
-                !isContinuous()) {
-                throw new Error('The bottom-menu continuation must remain visible during the sheet entrance');
-            }
+        })()`);
+        await expect(`(() => {
+            const sheet = document.getElementById('bottom-sheet');
+            const fill = document.getElementById('bs-drag-fill');
+            const hint = document.getElementById('bs-drag-fill-hint');
+            return fill.classList.contains('bs-show-hint') && hint.getBoundingClientRect().height > 0 &&
+                fill.getBoundingClientRect().height > 70 &&
+                Math.abs(fill.getBoundingClientRect().top - sheet.getBoundingClientRect().bottom) <= 2;
+        })()`);
+        await evaluate(`(() => {
+            const sheet = document.getElementById('bottom-sheet');
+            sheet.style.transition = '';
             BottomSheet.collapse();
+        })()`);
+        await expect("!document.getElementById('bottom-sheet').getAnimations().some(animation => animation.playState === 'running')");
+        await evaluate(`(() => {
+            const tile = document.querySelector('#bs-navigation .bs-tile');
             const rect = tile.getBoundingClientRect();
             const startY = rect.top + rect.height / 2;
             window.bottomMenuDragStartY = startY;
@@ -285,7 +300,7 @@ async function run() {
             });
             tile.dispatchEvent(pointer('pointerdown', startY));
             window.dispatchEvent(pointer('pointermove', startY - 20));
-            window.dispatchEvent(pointer('pointermove', startY - 140));
+            window.dispatchEvent(pointer('pointermove', startY - 380));
         })()`);
         assert(await evaluate(`(() => {
             const sheet = document.getElementById('bottom-sheet');
@@ -296,11 +311,13 @@ async function run() {
                 fillRect.top <= sheetRect.bottom &&
                 sheetRect.bottom - fillRect.top <= 2 &&
                 Math.abs(fillRect.bottom - innerHeight) <= 1 &&
-                getComputedStyle(fill).pointerEvents === 'none';
+                getComputedStyle(fill).pointerEvents === 'none' &&
+                fill.classList.contains('bs-show-hint') &&
+                getComputedStyle(document.getElementById('bs-drag-fill-hint')).visibility === 'visible';
         })()`), 'The dragged bottom menu must have a continuous backdrop below it');
         await evaluate(`window.dispatchEvent(new PointerEvent('pointerup', {
             bubbles: true, pointerId: 41, pointerType: 'touch',
-            clientY: window.bottomMenuDragStartY - 140
+            clientY: window.bottomMenuDragStartY - 380
         })); delete window.bottomMenuDragStartY`);
         assert(await evaluate(`(() => {
             const fill = document.getElementById('bs-drag-fill');
