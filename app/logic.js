@@ -1254,7 +1254,7 @@
                 label: "Buy Me a Coffee",
                 description: "Faites un don pour soutenir le développement de My Bus Finder",
                 onclick: function () {
-                    window.open('https://www.buymeacoffee.com/mybusfinder', '_blank');
+                    window.open('https://www.buymeacoffee.com/becabdev', '_blank');
                 }
             });
 
