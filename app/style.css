@@ -2575,7 +2575,7 @@
 #bottom-sheet[data-stop-view="true"] #bs-report-section {
     display: none;
 }
-body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
+body:has(> #menu:not(.hidden), > #update-popup.is-open) :is(#bs-scrim, #bottom-sheet) {
     visibility: hidden;
 }
 #bottom-sheet.bs-dragging {

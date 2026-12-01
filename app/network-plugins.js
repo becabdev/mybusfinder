@@ -176,7 +176,8 @@
         return bytes;
     }
 
-    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store', withTiming = false }) {
+    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store', withTiming = false, redirect = 'error' }) {
+        if (!['error', 'follow'].includes(redirect)) fail('Source', 'politique de redirection invalide');
         const controller = new AbortController();
         const abort = () => controller.abort();
         if (signal?.aborted) abort();
@@ -185,10 +186,11 @@
         const start = withTiming ? performance.now() : null;
         try {
             const response = await fetch(publicURL(url, 'Source'), {
-                mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+                mode: 'cors', credentials: 'omit', redirect, referrerPolicy: 'no-referrer',
                 cache, signal: controller.signal
             });
             if (!response.ok) throw new Error('HTTP ' + response.status);
+            if (response.url) publicURL(response.url, 'Destination de la source');
             if (Number(response.headers.get('content-length')) > limit) {
                 void response.body?.cancel().catch(() => {});
                 throw new Error('Réponse trop volumineuse');

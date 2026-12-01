@@ -262,6 +262,8 @@ async function run() {
             }))));
             BottomSheet.enterFullscreen();
         })()`);
+        assert(await evaluate("document.getElementById('bs-scrim')?.classList.contains('bs-visible')"),
+            'The map backdrop must remain visible behind the raised bottom menu');
         await expect("document.querySelectorAll('#bs-favorites-list .bs-departure-toggle:not([hidden])').length === 6");
         const before = await evaluate(`(() => {
             const content = document.getElementById('bs-content');
@@ -312,6 +314,8 @@ async function run() {
             _refreshBottomSheetFavorites();
             BottomSheet.collapse();
         })()`);
+        assert(await evaluate("!document.getElementById('bs-scrim')?.classList.contains('bs-visible')"),
+            'The map backdrop must clear when the bottom menu collapses');
     }
     async function metrics(browserTab, offset) {
         const { metrics: data } = await browserTab.send('Performance.getMetrics');
@@ -349,6 +353,16 @@ async function run() {
         await evaluate('window.initialMap = map; void 0');
         await expect(`markerPool.get(${key('palmbus', 'V0')})._journeyStops.length > 1 &&
             markerPool.get(${key('lignesdazur', 'V0')})._journeyStops.length > 1`);
+        await expect('geoJsonLines.length === 2 && geoJsonLines.every(layer => map.hasLayer(layer))');
+        await evaluate(`(() => {
+            const entry = networkManager.entries.get('palmbus');
+            const activeLines = entry.activeLineIds;
+            entry.activeLineIds = new Set([...activeLines, ${key('palmbus', 'NO-SHAPE')}]);
+            map.setZoom(10);
+            updateLinesDisplay();
+            entry.activeLineIds = activeLines;
+            updateLinesDisplay();
+        })()`);
         await expect('geoJsonLines.length === 2 && geoJsonLines.every(layer => map.hasLayer(layer))');
         console.log('current, two networks', await metrics(app, offset));
         assert(await evaluate(`lineColors[${key('palmbus', 'R')}] !== lineColors[${key('lignesdazur', 'R')}]`));

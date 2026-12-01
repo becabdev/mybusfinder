@@ -392,7 +392,7 @@
             }
         }
         const sources = panel(form, 'Sources de données');
-        sources.append(node('p', 'Flux publics HTTPS directs avec CORS. Le ZIP GTFS est requis. Les flux Protocol Buffers sont facultatifs.'));
+        sources.append(node('p', 'Source HTTPS publique avec CORS. Le chemin n’a pas besoin de finir par .zip : la réponse, redirections HTTPS publiques comprises, doit être une archive ZIP GTFS. Les flux Protocol Buffers sont facultatifs.'));
         add(sources, ['feeds.gtfs.url', 'URL du ZIP GTFS', 'url', 400]);
         for (const [key, label] of Object.entries(SOURCES)) {
             const prefix = 'feeds.gtfsRealtime.' + key;

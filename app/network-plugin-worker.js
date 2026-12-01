@@ -12,7 +12,7 @@ let request;
 
 async function refresh() {
     const { bytes, status } = await NetworkPlugins.publicFetch(plugin.feeds.gtfs.url, {
-        limit: PluginGTFS.ZIP_LIMIT, cache: 'no-cache', timeout: 40000
+        limit: PluginGTFS.ZIP_LIMIT, cache: 'no-cache', timeout: 40000, redirect: 'follow'
     });
     const hash = await crypto.subtle.digest('SHA-256', bytes);
     const next = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');

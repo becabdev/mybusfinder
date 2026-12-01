@@ -4266,7 +4266,8 @@ function updateLinesDisplay() {
         const entry = networkManager.entries.get(networkOf(id));
         if (!entry?.geometry) continue;
         const eligible = selected.has(id) || !filteredNetworks.size || !filteredNetworks.has(entry.id);
-        if (!eligible || (dense && !buffered.intersects(routeBoundsById.get(id)))) continue;
+        const routeBounds = routeBoundsById.get(id);
+        if (!eligible || (dense && (!routeBounds || !buffered.intersects(routeBounds)))) continue;
         const layers = prepareRouteGeometry(entry, id);
         if (!layers) continue;
         for (const layer of layers) {
@@ -12495,7 +12496,7 @@ const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, handleBarEl;
+    let sheetEl, contentEl, handleZoneEl, handleBarEl, scrimEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -12592,6 +12593,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
+        scrimEl?.classList.add('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         soundsUX('MBF_Popup');
@@ -12604,6 +12606,7 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
+        scrimEl?.classList.remove('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'false');
         sheetEl.style.transform = '';
         sheetEl.style.height = '';
@@ -12618,6 +12621,7 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
+        scrimEl?.classList.add('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'true');
         sheetEl.style.transform = '';
         if (contentEl) contentEl.style.overflowY = 'auto';
@@ -12810,6 +12814,7 @@ const BottomSheet = (() => {
 
     function init() {
         sheetEl      = document.getElementById('bottom-sheet');
+        scrimEl      = document.getElementById('bs-scrim');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
         handleBarEl  = handleZoneEl?.querySelector('.bs-handle-bar');
@@ -12817,6 +12822,7 @@ const BottomSheet = (() => {
         if (!sheetEl || !handleBarEl) return;
 
         _injectFullscreenStyles();
+        scrimEl?.addEventListener('click', collapse);
         handleBarEl.addEventListener('click', event => {
             // Pointer activation is handled on pointerup.
             if (event.detail === 0) activateHandle();
