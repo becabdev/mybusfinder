@@ -4033,7 +4033,7 @@ button.bs-departure-pill:focus-visible {
     font-size: 13px;
     line-height: 1.15;
 }
-.network-setting-row button, .network-pack-header > button { flex: none; padding-inline: 8px; font-size: 14px; }
+.network-setting-row button, .network-pack-header > .network-settings-button { flex: none; padding-inline: 8px; font-size: 14px; }
 
 .network-settings-switch {
     position: relative;
@@ -4093,7 +4093,15 @@ button.bs-departure-pill:focus-visible {
 .network-settings-switch input:indeterminate + .network-settings-switch-track::before { transform: translateX(9px); }
 
 /* Networks grouped by pack */
-.network-pack-header { gap: clamp(4px, 1.5vw, 8px); }
+.network-pack-header { gap: clamp(4px, 1.5vw, 8px); padding-inline-start: 4px; }
+.network-pack-header > .network-pack-info-button {
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 16px;
+    font-weight: 700;
+}
 .network-pack-expander {
     position: relative;
     overflow: hidden;
@@ -4114,16 +4122,19 @@ button.bs-departure-pill:focus-visible {
 }
 .network-pack-chevron {
     flex: none;
-    width: 14px;
+    width: 16px;
     color: var(--network-settings-muted);
     font-size: 11px;
     text-align: center;
     transition: transform 0.25s cubic-bezier(0.25, 1.5, 0.5, 1);
 }
 .network-pack-expander[aria-expanded="true"] .network-pack-chevron { transform: rotate(90deg); }
-.network-pack-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.network-pack-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.network-pack-name strong { min-width: 0; overflow-wrap: anywhere; }
 .network-pack-badge {
+    flex: none;
     padding: 1px 7px;
+    white-space: nowrap;
     border: 1px solid var(--network-settings-edge);
     border-radius: 10px;
     background: var(--network-settings-surface);
@@ -4148,7 +4159,11 @@ button.bs-departure-pill:focus-visible {
 }
 .network-pack-info p { margin: 3px 0; }
 .network-pack-info a { color: var(--network-settings-highlight); }
-.network-pack-networks { padding-inline-start: clamp(8px, 3vw, 18px); }
+.network-pack-networks { padding-inline-start: clamp(6px, 2.5vw, 18px); }
+@media (max-width: 420px) {
+    .network-pack-header .network-settings-logo { width: 30px; height: 30px; }
+    .network-pack-badge { font-size: 10px; }
+}
 @media (prefers-reduced-motion: reduce) {
     .network-pack-chevron { transition: none; }
 }

@@ -108,8 +108,12 @@ function loadFixture() {
     configuration = { default: 'palmbus', groups: [{ label: 'Réseaux de test', networks }] };
     // Former catalogue, still served for runs against a baseline tree (MBF_BASELINE_ROOT).
     replies.set('/app/networks-index.json', () => [200, configuration]);
-    replies.set('/app/networks/pack.mbf', () => [200, { formatVersion: 2, type: 'pack', id: 'mybusfinder.base', name: 'Réseaux de test',
-        version: '1.0.0', networks: fixtureRows.map(([id]) => id + '/network.mbf') }]);
+    const pack = { formatVersion: 2, type: 'pack', id: 'mybusfinder.base', name: 'Réseaux de test',
+        version: '1.0.0', networks: fixtureRows.map(([id]) => id + '/network.mbf') };
+    replies.set('/app/networks/pack.mbf', () => [200, pack]);
+    // Single-request bundle served by networks/pack.php in production.
+    replies.set('/app/networks/pack.php', () => [200, { pack, documents: Object.fromEntries(pack.networks.map(item =>
+        [item, replies.get('/app/networks/' + item)()[1]])) }]);
     replies.set('/app/networks/coverage.php', () => [200, {}]);
 }
 loadFixture();
@@ -716,7 +720,7 @@ async function run() {
         await mobile.close();
 
         const account = await tab('', false, '&account-fixture');
-        await account.expect("MBF_Auth.isLoggedIn && PluginAccount.state.status === 'synced' && networkManager");
+        await account.expect("MBF_Auth.isLoggedIn && PluginAccount.state.status === 'ready' && networkManager");
         await account.evaluate("networkManager.setOfficial(['palmbus'], false)");
         await account.expect("accountWrites.some(write => JSON.parse(write.settings.officialNetworkActivation || '{}').palmbus === false)");
         await account.evaluate("applyAccountSettings({officialNetworkActivation: JSON.stringify({ lignesdazur: false })})");

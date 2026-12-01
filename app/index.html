@@ -20,6 +20,10 @@
 			var net = localStorage.getItem('activeNetwork') || 'palmbus';
 			if (!/^[a-z0-9-]+$/.test(net)) net = 'palmbus';
 			window.__BOOT_NETWORK = net;
+			// First start only: the official pack is then needed before the map. Later starts use the local copy.
+			var hasPacks = false;
+			try { hasPacks = !!localStorage.getItem('mbfOfficialPacksV2'); } catch (_) {}
+			if (!hasPacks) document.write('<link rel="preload" href="networks/pack.php" as="fetch" crossorigin>');
 			document.write(
 				'<link rel="apple-touch-icon" href="networks/' + net + '/src/logo.png">' +
 				'<link rel="icon" type="image/png" href="networks/' + net + '/src/logo.png">'
@@ -28,7 +32,6 @@
 	</script>
     <title>My Bus Finder App - Your bus in (real)time.</title>
     <link rel="preconnect" href="https://www.gstatic.com">
-    <link rel="preload" href="networks/pack.mbf" as="fetch" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <script defer src="../src/defer/protobuf.js"></script>
     <script defer src="../src/defer/leaflet.js"></script>
@@ -38,16 +41,16 @@
     <script defer src="welcome.js"></script>
     <script defer src="../js/toastjs.js"></script>
     <script defer src="../build.js"></script>
-    <script defer src="network-plugins.js?v=mbf2-20261201.1"></script>
-    <script defer src="network-packs.js?v=mbf2-20261201.1"></script>
-    <script defer src="transit.js?v=mbf2-20261201.1"></script>
-    <script defer src="multi-network.js?v=mbf2-20261201.1"></script>
-    <script defer src="network-plugin-source.js?v=mbf2-20261201.1"></script>
-    <script defer src="network-plugin-account.js?v=mbf2-20261201.1"></script>
-    <script defer src="network-studio.js?v=mbf2-20261201.1"></script>
+    <script defer src="network-plugins.js?v=mbf2-20261201.2"></script>
+    <script defer src="network-packs.js?v=mbf2-20261201.2"></script>
+    <script defer src="transit.js?v=mbf2-20261201.2"></script>
+    <script defer src="multi-network.js?v=mbf2-20261201.2"></script>
+    <script defer src="network-plugin-source.js?v=mbf2-20261201.2"></script>
+    <script defer src="network-plugin-account.js?v=mbf2-20261201.2"></script>
+    <script defer src="network-studio.js?v=mbf2-20261201.2"></script>
     <script defer src="vehicle-prediction.js"></script>
     <script defer src="map-geometry.js?v=gtfs-20261201.1"></script>
-    <script defer src="logic.js?v=mbf2-20261201.1"></script>
+    <script defer src="logic.js?v=mbf2-20261201.2"></script>
     <script>
         (() => {
             function loadScript(src) {

@@ -87,7 +87,8 @@
         return mark;
     }
 
-    function owner() { return scope.PluginAccount.uid || 'guest'; }
+    // Drafts stay per signed-in account on this device, as before.
+    function owner() { return scope.MBF_Auth?.currentUid || 'guest'; }
     function draftKey() { return 'mbfNetworkDraft:' + owner(); }
     function packDraftKey() { return 'mbfPackDraft:' + owner(); }
 
@@ -105,7 +106,7 @@
         const current = status;
         const controls = Array.from(body.querySelectorAll('button')).filter(button => !button.disabled);
         controls.forEach(button => { button.disabled = true; });
-        setStatus('Synchronisation avec BecabConnect…');
+        setStatus('Enregistrement sur cet appareil…');
         try { await operation(); }
         catch (error) { if (current === status) actionError(error); }
         finally {
@@ -117,17 +118,9 @@
 
     function syncMessage(state) {
         if (state.status === 'error') return state.error;
-        if (state.status === 'synced') return 'Synchronisé avec votre compte BecabConnect.';
-        if (state.status === 'loading') return 'Connexion à BecabConnect…';
-        if (state.status === 'offline') return 'Hors ligne. Les modifications du compte reprendront après reconnexion.';
-        return 'Connectez-vous à BecabConnect pour installer un réseau ou un pack. Vos brouillons et exports restent disponibles sans compte.';
-    }
-
-    function packSyncMessage(state) {
-        if (state.packStatus === 'error') return state.packError;
-        if (state.packStatus === 'synced') return null;
-        if (state.packStatus === 'guest') return null;
-        return 'Synchronisation des packs…';
+        if (state.status === 'loading') return 'Ouverture de la bibliothèque locale…';
+        if (state.volatile) return 'Stockage local indisponible dans ce mode de navigation : vos réseaux et packs seront perdus à la fermeture de l’onglet. Exportez-les pour les conserver.';
+        return 'Vos réseaux et packs sont enregistrés sur cet appareil. Exportez-les pour les partager ou les transférer.';
     }
 
     function filePicker(host, label, handler, { multiple = false, accept = '.mbf,.mbfpack,.zip,' + MBF.MIME + ',' + MBF.PACK_MIME + ',application/json,application/zip', directory = false } = {}) {
@@ -170,15 +163,9 @@
         const account = scope.PluginAccount;
         const state = account.state;
         body.append(node('p', syncMessage(state), 'mbf-meta'));
-        const packMessage = packSyncMessage(state);
-        if (packMessage) body.append(node('p', packMessage, 'mbf-meta'));
-        const primary = row(body, action('Créer un réseau', () => studio(), true), action('Créer un pack', () => packEditor(newPackDraft()), true),
+        row(body, action('Créer un réseau', () => studio(), true), action('Créer un pack', () => packEditor(newPackDraft()), true),
             filePicker(body, 'Importer un fichier', importFiles, { multiple: true }),
             filePicker(body, 'Importer un dossier de pack', files => importFiles(files.filter(file => /\.mbf$/i.test(file.name))), { directory: true }));
-        if (state.status === 'guest') primary.append(action('Se connecter', async () => {
-            await close();
-            scope.MyBusFinderWelcome?.open();
-        }));
         const advanced = panel(body, 'Importer une configuration JSON (utilisateurs avancés)', true);
         const textarea = node('textarea');
         textarea.setAttribute('aria-label', 'Configuration JSON au format MBF');
@@ -219,7 +206,7 @@
             empty.append(node('p', 'Aucun pack communautaire installé.'));
             body.append(empty);
         }
-        const packsOnline = state.packStatus === 'synced';
+        const ready = state.status === 'ready';
         for (const pack of state.packs || []) {
             const manifest = pack.manifest;
             const card = node('article', null, 'mbf-panel');
@@ -232,19 +219,18 @@
             if (manifest.description) card.append(node('p', manifest.description));
             const remove = action('Désinstaller', () => {
                 if (confirm('Désinstaller le pack « ' + manifest.name + ' », ses ' + pack.networks.length +
-                    ' réseau(x), leurs préférences et leurs favoris du compte ?')) void perform(() => account.removePack(pack));
+                    ' réseau(x), leurs préférences et leurs favoris de cet appareil ?')) void perform(() => account.removePack(pack));
             });
-            remove.disabled = !packsOnline || busy;
-            const buttons = row(card, action('Ouvrir dans l’éditeur', () => packEditor(draftFromBundle(pack))),
+            remove.disabled = !ready || busy;
+            row(card, action('Ouvrir dans l’éditeur', () => packEditor(draftFromBundle(pack))),
                 action('Exporter (.mbfpack)', () => exportBundle({ manifest: pack.manifest, documents: pack.documents })), remove);
-            if (manifest.update?.url) buttons.prepend(action('Rechercher une mise à jour', () => checkUpdate(pack)));
             body.append(card);
         }
         for (const problem of state.packProblems || []) {
             const card = node('article', null, 'mbf-panel');
             card.append(node('p', 'Pack indisponible · ' + problem.message));
             row(card, action('Supprimer', () => {
-                if (confirm('Supprimer ce pack illisible du compte ?')) void perform(() => account.removeInvalidPack(problem.slot));
+                if (confirm('Supprimer ce pack illisible de cet appareil ?')) void perform(() => account.removeInvalidPack(problem.slot));
             }));
             body.append(card);
         }
@@ -262,15 +248,15 @@
             ident.append(badge(plugin), node('h3', plugin.metadata.name));
             card.append(ident, node('p', [
                 'v' + plugin.version, plugin.metadata.author ? 'Auteur déclaré ' + plugin.metadata.author : 'Auteur inconnu',
-                record.enabled ? 'Activé' : 'Désactivé', state.status === 'synced' ? 'Synchronisé' : 'Compte BecabConnect',
+                record.enabled ? 'Activé' : 'Désactivé',
                 record.updatedAt ? new Date(record.updatedAt).toLocaleString('fr-FR') : null
             ].filter(Boolean).join(' · '), 'mbf-meta'));
             const info = diagnostics.get(plugin.id);
             card.append(node('p', info?.key === JSON.stringify(plugin) ? health(info) : 'Sources à vérifier.', 'mbf-meta'));
-            const online = state.status === 'synced';
+            const online = state.status === 'ready';
             const toggle = action(record.enabled ? 'Désactiver' : 'Activer', () => perform(() => account.change(record, !record.enabled)));
             const remove = action('Désinstaller', () => {
-                if (confirm('Désinstaller « ' + plugin.metadata.name + ' » et supprimer ses préférences et favoris du compte ?')) {
+                if (confirm('Désinstaller « ' + plugin.metadata.name + ' » et supprimer ses préférences et favoris de cet appareil ?')) {
                     void perform(() => account.change(record, false, true));
                 }
             });
@@ -283,7 +269,7 @@
             const card = node('article', null, 'mbf-panel');
             card.append(node('p', 'Réseau indisponible · ' + problem.message));
             row(card, action('Supprimer', () => {
-                if (confirm('Supprimer ce réseau illisible du compte ?')) void perform(() => account.removeInvalid(problem.slot));
+                if (confirm('Supprimer ce réseau illisible de cet appareil ?')) void perform(() => account.removeInvalid(problem.slot));
             }));
             body.append(card);
         }
@@ -479,8 +465,8 @@
         else if (!update) checks.append(node('p', 'Aucun conflit détecté.'));
         const state = scope.PluginAccount.state;
         const blocked = blocking.length || missingDependencies.length || cycle;
-        const install = action(update ? 'Mettre à jour' : 'Installer sur mon compte', () => {
-            if (state.packStatus !== 'synced') return setStatus(packSyncMessage(state) || syncMessage(state), true);
+        const install = action(update ? 'Mettre à jour' : 'Installer', () => {
+            if (state.status !== 'ready') return setStatus(syncMessage(state), true);
             void perform(async () => {
                 await scope.PluginAccount.installPack(analysis.bundle, analysis.previous);
                 if (dialog?.open) manager(update ? 'Pack mis à jour.' : 'Pack installé.');
@@ -491,28 +477,12 @@
             action('Exporter (.mbfpack)', () => exportBundle(analysis.bundle)));
         body.append(status);
         if (blocked) setStatus('Installation impossible : résolvez les conflits ou les dépendances indiqués.', true);
-        else if (state.packStatus !== 'synced') setStatus(packSyncMessage(state) || syncMessage(state));
-    }
-
-    async function checkUpdate(pack) {
-        setStatus('Recherche d’une mise à jour…');
-        try {
-            const { bytes } = await MBF.publicFetch(pack.manifest.update.url, { limit: Packs.MAX_ARCHIVE, cache: 'no-cache', timeout: 20000, redirect: 'follow' });
-            const { files, ignored } = await Packs.readArchive(bytes);
-            const bundle = Packs.bundleFromTexts(files);
-            if (bundle.manifest.id !== pack.manifest.id) throw new Error('L’archive de mise à jour concerne un autre pack.');
-            if (MBF.compareVersions(bundle.manifest.version, pack.manifest.version) <= 0) {
-                setStatus('Le pack est à jour (v' + pack.manifest.version + ').');
-                return;
-            }
-            if (dialog?.open) packPreview(bundle, ignored);
-        } catch (error) { actionError(error); }
     }
 
     // ---------------------------------------------------------------- Pack editor
 
     function newPackDraft() {
-        return { fields: { id: '', name: '', description: '', author: '', version: '1.0.0', license: '', icon: '', homepage: '', updateUrl: '', minimumAppVersion: '' },
+        return { fields: { id: '', name: '', description: '', author: '', version: '1.0.0', license: '', icon: '', homepage: '', minimumAppVersion: '' },
             networks: [], vehicles: [] };
     }
 
@@ -521,7 +491,7 @@
         return {
             fields: { id: manifest.id, name: manifest.name, description: manifest.description || '', author: manifest.author || '',
                 version: manifest.version, license: manifest.license || '', icon: manifest.icon || '', homepage: manifest.homepage || '',
-                updateUrl: manifest.update?.url || '', minimumAppVersion: manifest.compatibility?.minimumAppVersion || '' },
+                minimumAppVersion: manifest.compatibility?.minimumAppVersion || '' },
             dependencies: manifest.dependencies || [],
             networks: manifest.networks.map(path => ({ path, document: bundle.documents[path] })),
             vehicles: manifest.vehicleDefinitions.map(entry => ({ path: entry.path || entry, document: bundle.documents[entry.path || entry] }))
@@ -561,7 +531,7 @@
         ['description', 'Description', 'textarea', 600], ['author', 'Auteur déclaré', 'text', 100],
         ['version', 'Version du pack', 'text', 24, '1.0.0'], ['license', 'Licence', 'text', 80],
         ['icon', 'URL de l’icône (PNG)', 'url', 400], ['homepage', 'Site du pack', 'url', 400],
-        ['updateUrl', 'URL de mise à jour (.mbfpack)', 'url', 400], ['minimumAppVersion', 'Version minimale de My Bus Finder', 'text', 16, scope.BUILD_VERSION || '']
+        ['minimumAppVersion', 'Version minimale de My Bus Finder', 'text', 16, scope.BUILD_VERSION || '']
     ];
 
     function packFieldsFrom(host) {
@@ -576,7 +546,6 @@
             // The association lives in the manifest: the network documents are not modified.
             vehicleDefinitions: draft.vehicles.map(item => ({ path: item.path, networks: item.document.networks })) };
         for (const key of ['description', 'author', 'license', 'icon', 'homepage']) if (fields[key]) manifest[key] = fields[key];
-        if (fields.updateUrl) manifest.update = { url: fields.updateUrl };
         manifest.compatibility = { minimumPluginFormatVersion: 2 };
         if (fields.minimumAppVersion) manifest.compatibility.minimumAppVersion = fields.minimumAppVersion;
         if (draft.dependencies?.length) manifest.dependencies = draft.dependencies;
@@ -680,7 +649,7 @@
                 if (validate()) exportBundle(bundleFromDraft(draft));
             }),
             action('Enregistrer le brouillon', () => { packFieldsFrom(body); savePackDraft(); }),
-            action('Installer sur mon compte', () => {
+            action('Installer', () => {
                 packFieldsFrom(body);
                 const analysis = validate();
                 if (analysis) packPreview(analysis.bundle, [], draft);
@@ -1040,7 +1009,7 @@
                     localStorage.setItem(draftKey(), JSON.stringify({ fields: values() }));
                     setStatus('Brouillon enregistré sur cet appareil.');
                 } catch (error) { actionError(error); }
-            }), action(edit ? 'Installer la modification' : 'Installer sur mon compte', confirmInstall));
+            }), action(edit ? 'Installer la modification' : 'Installer', confirmInstall));
         }
         body.append(status);
         form.addEventListener('input', refreshSummary);
@@ -1263,9 +1232,9 @@
 
     function confirmInstall() {
         let plugin;
-        try { plugin = manifest(); MBF.toV1(plugin); } catch (error) { actionError(error); return; }
+        try { plugin = manifest(); } catch (error) { actionError(error); return; }
         const account = scope.PluginAccount;
-        if (account.state.status !== 'synced') return setStatus(syncMessage(account.state), true);
+        if (account.state.status !== 'ready') return setStatus(syncMessage(account.state), true);
         const base = edit || account.state.entries.find(record => record.plugin.id === plugin.id) || null;
         const changes = base ? differences(base.plugin, plugin) : [];
         if (base && !changes.length) return setStatus('Ce fichier correspond au réseau installé.');
@@ -1281,7 +1250,7 @@
             changes.forEach(change => list.append(node('li', change)));
             confirmation.append(list);
         } else {
-            confirmation.append(node('p', 'Ce réseau sera privé et synchronisé sur votre compte BecabConnect.'));
+            confirmation.append(node('p', 'Ce réseau sera enregistré sur cet appareil.'));
         }
         body.querySelector('.mbf-confirm')?.remove();
         const key = JSON.stringify(plugin);
@@ -1296,8 +1265,8 @@
     }
 
     scope.addEventListener('mbf-auth-state-changed', () => {
-        diagnostics.clear();
-        if (dialog?.open) manager();
+        // Drafts are kept per account: the open list follows the signed-in user.
+        if (dialog?.open && !form && !packContext && title.textContent === MANAGER_TITLE) manager();
     });
     scope.addEventListener('mbf-plugins-changed', () => {
         if (dialog?.open && !form && !packContext && title.textContent === MANAGER_TITLE) manager();

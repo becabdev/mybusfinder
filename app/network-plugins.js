@@ -408,7 +408,7 @@
     function validatePack(raw, { trusted = false } = {}) {
         envelope(raw, 'pack');
         const root = object(raw, ['formatVersion', 'type', 'id', 'name', 'description', 'author', 'version', 'license', 'icon', 'homepage',
-            'networks', 'vehicleDefinitions', 'compatibility', 'dependencies', 'update'], 'MBF');
+            'networks', 'vehicleDefinitions', 'compatibility', 'dependencies'], 'MBF');
         const result = { formatVersion: FORMAT_VERSION, type: 'pack', id: identifier(root.id, 'id', trusted),
             name: string(root.name, 100, 'name'), version: string(root.version, 24, 'version', VERSION) };
         for (const [key, length] of Object.entries({ description: 600, author: 100, license: 80 })) {
@@ -443,10 +443,6 @@
                 return dependency;
             });
             if (new Set(result.dependencies.map(item => item.id)).size !== result.dependencies.length) fail('dependencies', 'dépendance en double');
-        }
-        if (has(root, 'update')) {
-            const update = object(root.update, ['url'], 'update');
-            result.update = { url: publicURL(update.url, 'update.url') };
         }
         if (new TextEncoder().encode(JSON.stringify(result)).length > MAX_PACK_FILE) fail('MBF', 'manifeste de pack trop volumineux');
         return result;
@@ -484,24 +480,6 @@
 
     function parse(text, options) {
         return validate(decodeText(text, MAX_FILE), options);
-    }
-
-    // Individual networks keep the version 1 storage on BecabConnect so that earlier versions of the application
-    // still read the account. Only the features of version 1 can be stored this way.
-    function toV1(network) {
-        const plugin = validate(network);
-        const v2Only = ['code', 'area', 'logoWhite', 'coverage', 'nightly'].filter(key => has(plugin.network, key));
-        if (v2Only.length || plugin.links || plugin.integrations || plugin.vehicleDefinitions || plugin.feeds.geojson ||
-            plugin.compatibility.minimumAppVersion || plugin.compatibility.minimumPluginFormatVersion > 1 ||
-            ['defaultColor', 'defaultTextColor', 'routeColor'].some(key => plugin.network[key] && !COLOR.test(plugin.network[key]))) {
-            fail('MBF', 'ce réseau utilise des fonctions du format 2 : installez-le dans un pack');
-        }
-        const result = { format: FORMAT, formatVersion: 1, pluginVersion: plugin.version, id: plugin.id, metadata: plugin.metadata,
-            network: { ...plugin.network }, feeds: plugin.feeds, compatibility: { minimumPluginFormatVersion: 1 }, options: plugin.options };
-        for (const key of ['defaultColor', 'defaultTextColor', 'routeColor']) {
-            if (result.network[key]) result.network[key] = result.network[key].toUpperCase();
-        }
-        return result;
     }
 
     function feedFor(plugin, key) {
@@ -583,7 +561,7 @@
 
     const api = { FORMAT, FORMAT_VERSION, MIME, PACK_MIME, MAX_FILE, MAX_VEHICLES_FILE, MAX_PACK_FILE, MAX_PLUGINS, MAX_PACK_NETWORKS,
         MAX_PACK_VEHICLE_FILES, MAX_PROFILES, MAX_VEHICLES, DEFAULT_NETWORK, FEEDS, FEATURES, PROPULSION, VEHICLE_TYPES, DOCUMENT_PATH,
-        validate, parse, validateVehicles, validatePack, validateDocument, parseDocument, documentType, toV1, compareVersions,
+        validate, parse, validateVehicles, validatePack, validateDocument, parseDocument, documentType, compareVersions,
         feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes, safeId, cleanText, identifier };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.NetworkPlugins = api;

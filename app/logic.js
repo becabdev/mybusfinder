@@ -337,7 +337,8 @@
         }
         window.PluginAccount = PluginAccounts.create((state, previous) => {
             window.dispatchEvent(new CustomEvent('mbf-plugins-changed', { detail: { state, previous } }));
-            if (!map) return;
+            // Before main() the network manager does not exist yet; main() registers the current library itself.
+            if (!map || !networkManager) return;
             registerMapNetworks();
             loadFavoriteLines();
             _refreshBottomSheetFavorites();
@@ -350,14 +351,14 @@
         window.PluginAccount.activeSource = id => networkManager?.entries.get(id)?.source ?? null;
         // A timetable or alerts window opened on its own builds the official source with the network's settings.
         window.PluginAccount.officialFeeds = id => officialEntry(id)?.feeds ?? null;
-        let pluginAuthReady;
-        const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
+        // Custom networks and community packs live in a local library on this device; no account is needed.
+        void window.PluginAccount.open();
+        // Networks that earlier versions kept on BecabConnect are copied once to this device (read only).
         window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
-            window.PluginAccount.connect(uid, uid ? firebase.firestore() : null,
-                () => firebase.firestore.FieldValue.serverTimestamp());
-            pluginAuthReady();
+            if (uid) void window.PluginAccount.importFromAccount(uid, firebase.firestore()).catch(error => {
+                console.warn('Import des réseaux du compte impossible', error);
+            });
         });
-        window.firebaseReady.then(ready => { if (!ready) pluginAuthReady(); });
         window.NETWORK_BASE = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? '' : 'networks/' + window.ACTIVE_NETWORK;
 
         window.netPath = function netPath(rel) {
@@ -11884,7 +11885,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
         const official = await loadOfficialPacks();
         if (requestedPlugin) {
-            await Promise.race([firstPluginAuth, new Promise(resolve => setTimeout(resolve, 3000))]);
             await window.PluginAccount.ready;
             const record = window.PluginAccount.find(requestedPlugin);
             if (record?.enabled) {
@@ -11945,19 +11945,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// Official networks: the packs shipped with the application. They are read once per session (HTTP cache, then the
-// last valid copy when offline) and their loading starts while the rest of the application initialises.
+// Official networks: the packs shipped with the application. The start uses the copy validated during the previous
+// visit (no request on the start path); the packs are revalidated a few seconds later in the background (single
+// low-priority request) and a changed network document replaces its network live. Without a copy (first start),
+// the packs are requested at once, through the bundle preloaded by index.html.
 const officialNetworks = new Map();
 let officialPacksState = { packs: [], entries: [], defaultNetwork: NetworkPlugins.DEFAULT_NETWORK };
-const officialPacksRequest = NetworkPacks.loadOfficial().then(({ packs, fromSnapshot }) => {
+function applyOfficialPacks(packs) {
     const entries = NetworkPacks.officialEntries(packs);
+    officialNetworks.clear();
     for (const entry of entries) officialNetworks.set(entry.id, entry);
     for (const pack of packs) {
         for (const problem of pack.problems) console.warn('Pack ' + pack.id + ' - ' + problem.path + ' : ' + problem.message);
     }
-    if (fromSnapshot) console.warn('Réseaux officiels lus depuis la dernière copie valide');
     const preferred = packs.map(pack => pack.defaultNetwork).find(id => officialNetworks.has(id));
     officialPacksState = { packs, entries, defaultNetwork: preferred || entries[0]?.id || NetworkPlugins.DEFAULT_NETWORK };
+    return officialPacksState;
+}
+const officialPacksRequest = NetworkPacks.loadOfficial({ preferSnapshot: true }).then(({ packs, fromSnapshot, refresh }) => {
+    if (fromSnapshot && !refresh) console.warn('Réseaux officiels lus depuis la dernière copie valide');
+    applyOfficialPacks(packs);
+    // The revalidation waits until the first vehicles had time to load: it never competes with them.
+    if (refresh) setTimeout(() => requestIdleCallback(() => refresh().then(({ packs: fresh, changed }) => {
+        if (!changed) return;
+        applyOfficialPacks(fresh);
+        if (networkManager) registerMapNetworks();
+    }).catch(error => console.warn('Revalidation des réseaux officiels impossible', error)), { timeout: 5000 }), 4000);
     return officialPacksState;
 }).catch(error => {
     console.warn('Réseaux officiels indisponibles', error);
@@ -12169,7 +12182,7 @@ const changingPlugins = new Set();
 async function setNetworkActivation(entries, value) {
     networkManager.setOfficial(entries.filter(entry => !entry.plugin).map(entry => entry.id), value);
     const account = window.PluginAccount;
-    const synced = entry => (entry.record.pack ? account.state.packStatus : account.state.status) === 'synced';
+    const synced = () => account.state.status === 'ready';
     const changes = entries.filter(entry => entry.record && synced(entry) &&
         !changingPlugins.has(entry.id) && networkManager.enabled(entry) !== value);
     for (const entry of changes) {
@@ -12308,8 +12321,13 @@ function openNetworkSwitcher() {
         return { row, center, toggle, text: normalizedSearch([entry.name, entry.region, network.city, network.area, network.region].join(' ')) };
     }
 
-    // Official packs are open by default, community packs closed; the choice is kept while the window is open.
-    const expanded = new Map();
+    // Packs are folded by default; the networks a user unfolds stay unfolded on this device.
+    const expandedKey = 'mbfExpandedPacks';
+    let expanded;
+    try { expanded = new Set(JSON.parse(localStorage.getItem(expandedKey) || '[]')); } catch { expanded = new Set(); }
+    const saveExpanded = () => {
+        try { localStorage.setItem(expandedKey, JSON.stringify([...expanded])); } catch { /* Kept for this window only. */ }
+    };
     function createPack(pack, entries) {
         const section = document.createElement('section');
         section.className = 'network-pack';
@@ -12354,7 +12372,9 @@ function openNetworkSwitcher() {
         }
         expander.append(identity);
         expander.onclick = () => {
-            expanded.set(pack.key, expander.getAttribute('aria-expanded') !== 'true');
+            if (search.value.trim()) return;
+            if (expanded.has(pack.key)) expanded.delete(pack.key); else expanded.add(pack.key);
+            saveExpanded();
             networkSettingsView();
         };
 
@@ -12363,7 +12383,7 @@ function openNetworkSwitcher() {
         info.hidden = true;
         info.id = list.id + '-info';
         const details = [
-            pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur votre compte BecabConnect.',
+            pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
             pack.description, pack.author && 'Auteur déclaré · ' + pack.author, pack.version && 'Version ' + pack.version,
             pack.license && 'Licence · ' + pack.license, entries.length + ' réseau' + (entries.length > 1 ? 'x' : '')
         ].filter(Boolean);
@@ -12381,13 +12401,15 @@ function openNetworkSwitcher() {
             link.textContent = 'Site du pack';
             info.append(link);
         }
-        const infoButton = button('Infos', () => {
+        const infoButton = button('i', () => {
             info.hidden = !info.hidden;
             infoButton.setAttribute('aria-expanded', String(!info.hidden));
         });
         infoButton.setAttribute('aria-expanded', 'false');
         infoButton.setAttribute('aria-controls', info.id);
         infoButton.setAttribute('aria-label', 'Informations sur ' + pack.name);
+        infoButton.title = 'Informations';
+        infoButton.classList.add('network-pack-info-button');
         const { switchControl, toggle } = createSwitch('Activer le pack ' + pack.name, () => {
             const current = entries.map(entry => networkManager.entries.get(entry.id)).filter(Boolean);
             // From a partial state the pack switch turns every network on, as the checkbox becomes checked.
@@ -12453,7 +12475,7 @@ function openNetworkSwitcher() {
             const match = forced || text.includes(query);
             row.hidden = !match;
             toggle.checked = networkManager.enabled(entry);
-            const synced = (entry.record?.pack ? account.packStatus : account.status) === 'synced';
+            const synced = account.status === 'ready';
             toggle.disabled = !!entry.record && (!synced || changingPlugins.has(entry.id));
             center.disabled = !toggle.checked;
             return { match, enabled: toggle.checked, disabled: toggle.disabled };
@@ -12471,7 +12493,7 @@ function openNetworkSwitcher() {
                 }
                 const total = item.rows.length;
                 item.section.hidden = !matches;
-                const open = query ? matches : expanded.get(item.pack.key) ?? item.pack.official;
+                const open = query ? matches : expanded.has(item.pack.key);
                 item.expander.setAttribute('aria-expanded', String(open));
                 item.list.hidden = !open;
                 const label = enabled + ' réseau' + (enabled > 1 ? 'x' : '') + ' activé' + (enabled > 1 ? 's' : '') + ' sur ' + total;

@@ -143,7 +143,7 @@
             for (const descriptor of descriptors) {
                 updated.add(descriptor.id);
                 const old = entries.get(descriptor.id);
-                const signature = descriptor.record ? JSON.stringify([descriptor.record.instance, descriptor.plugin]) : 'official';
+                const signature = descriptor.record ? JSON.stringify([descriptor.record.instance, descriptor.plugin]) : descriptor.signature || 'official';
                 if (old?.signature === signature) {
                     // Same network data: only the account record and the pack description can have changed.
                     Object.assign(old, { record: descriptor.record, pack: descriptor.pack, packSource: descriptor.packSource });

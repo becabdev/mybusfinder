@@ -6,7 +6,8 @@
     // written in a document.
     const P = scope.NetworkPlugins || require('./network-plugins.js');
     const OFFICIAL = Object.freeze([Object.freeze({
-        id: 'mybusfinder.base', base: 'networks/', manifest: 'pack.mbf', icon: '../src/logo.png', defaultNetwork: P.DEFAULT_NETWORK
+        id: 'mybusfinder.base', base: 'networks/', manifest: 'pack.mbf', bundle: 'pack.php', icon: '../src/logo.png',
+        defaultNetwork: P.DEFAULT_NETWORK
     })]);
     const SNAPSHOT_KEY = 'mbfOfficialPacksV2';
     const MAX_ARCHIVE = 2 * 1024 * 1024;
@@ -15,24 +16,54 @@
     const MAX_BUNDLE = 900 * 1024;
     const MAX_PACKS = 10;
     const MAX_CACHED_VEHICLE_FILES = 8;
+    const REQUEST_TIMEOUT = 8000;
+    // A first start waits for the single-request bundle; past this delay the documents are also requested one by one
+    // and the first complete answer wins (the server can occasionally stall for several seconds).
+    const BUNDLE_HEDGE = 1500;
     const FEATURE_PARAMS = { electric: 'isElectric', hybrid: 'isHybrid', naturalGas: 'isGnv', usbChargers: 'isUsbPlugs',
         airConditioning: 'isAirConditioned', heating: 'isHeatingUnit' };
+    // The local copy of the official pack is used for the critical path only by the version that wrote it.
+    const SCRIPT_VERSION = (() => {
+        try { return new URL(scope.document.currentScript.src).search; } catch { return ''; }
+    })();
+    const snapshotVersion = () => (scope.BUILD_VERSION || '') + SCRIPT_VERSION;
 
     const official = id => OFFICIAL.find(pack => pack.id === id) || null;
     const isOfficialPack = id => !!official(id);
 
+    // Short stable fingerprint (FNV-1a) used to detect a changed document.
+    function fingerprint(value) {
+        const text = typeof value === 'string' ? value : JSON.stringify(value);
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+        return (hash >>> 0).toString(36) + text.length.toString(36);
+    }
+
     // ---------------------------------------------------------------- Official packs (served with the app)
 
-    async function readText(url, { signal, cache = 'default', limit, fetchImpl = scope.fetch }) {
-        const response = await fetchImpl(url, { cache, signal, credentials: 'same-origin' });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        if (Number(response.headers?.get?.('content-length')) > limit) throw new Error('Fichier trop volumineux');
-        if (!response.body) {
-            const text = await response.text();
-            if (text.length > limit) throw new Error('Fichier trop volumineux');
-            return text;
+    async function readText(url, { signal, cache = 'default', limit, fetchImpl = scope.fetch, timeout = REQUEST_TIMEOUT, priority = 'auto' }) {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+        const timer = setTimeout(abort, timeout);
+        try {
+            const response = await fetchImpl(url, { cache, signal: controller.signal, credentials: 'same-origin', priority });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            if (Number(response.headers?.get?.('content-length')) > limit) throw new Error('Fichier trop volumineux');
+            if (!response.body) {
+                const text = await response.text();
+                if (text.length > limit) throw new Error('Fichier trop volumineux');
+                return text;
+            }
+            return new TextDecoder('utf-8', { fatal: true }).decode(await P.readBytes(response.body, limit));
+        } catch (error) {
+            if (controller.signal.aborted && !signal?.aborted) throw new Error('Délai de réponse dépassé');
+            throw error;
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abort);
         }
-        return new TextDecoder('utf-8', { fatal: true }).decode(await P.readBytes(response.body, limit));
     }
 
     async function pool(items, limit, worker) {
@@ -47,15 +78,65 @@
         return results;
     }
 
+    // The bundle (`pack.php`) returns the manifest and the network documents in one response; null when it is not
+    // available (static hosting, error), the documents are then read one by one.
+    async function readOfficialBundle(registry, options) {
+        if (!registry.bundle) return null;
+        try {
+            const value = JSON.parse(await readText(registry.base + registry.bundle, { ...options, limit: 512 * 1024 }));
+            return value && typeof value.pack === 'object' && value.documents && typeof value.documents === 'object' ? value : null;
+        } catch (error) {
+            if (options.signal?.aborted) throw error;
+            return null;
+        }
+    }
+
+    async function readSeparately(registry, options) {
+        const manifest = P.parseDocument(await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_PACK_FILE }), { trusted: true }, 'pack');
+        const documents = {};
+        // HTTP/2 multiplexes these small requests on one connection: no artificial batching.
+        await pool(manifest.networks, 24, async path => {
+            try { documents[path] = JSON.parse(await readText(registry.base + path, { ...options, limit: P.MAX_FILE })); }
+            catch (error) {
+                if (options.signal?.aborted) throw error;
+                documents[path] = error;
+            }
+        });
+        return { pack: manifest, documents };
+    }
+
+    function fetchOfficial(registry, options) {
+        let separate;
+        const separately = () => (separate ||= readSeparately(registry, options));
+        return new Promise((resolve, reject) => {
+            let done = false;
+            const finish = (settle, value) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                settle(value);
+            };
+            // The bundle normally answers first; a stalled bundle never delays the start by more than the hedge. A
+            // background revalidation has no hurry and never multiplies its requests.
+            const timer = options.background ? null : setTimeout(() => separately().then(value => finish(resolve, value), error => finish(reject, error)), BUNDLE_HEDGE);
+            readOfficialBundle(registry, options).then(value => value || separately())
+                .then(value => finish(resolve, value), error => finish(reject, error));
+        });
+    }
+
     async function loadOfficialPack(registry, options) {
-        const text = await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_PACK_FILE });
-        const manifest = P.parseDocument(text, { trusted: true }, 'pack');
+        const { pack, documents } = await fetchOfficial(registry, options);
+        const manifest = P.validatePack(pack, { trusted: true });
         if (manifest.id !== registry.id) throw new Error('Identifiant du pack officiel inattendu');
         const problems = [];
         const ids = new Set();
-        const documents = await pool(manifest.networks, 6, async path => {
+        const networks = await Promise.all(manifest.networks.map(async path => {
             try {
-                const document = P.parseDocument(await readText(registry.base + path, { ...options, limit: P.MAX_FILE }), { trusted: true }, 'network');
+                let raw = Object.hasOwn(documents, path) ? documents[path] : undefined;
+                // A document missing from the bundle is requested on its own (and its error reported).
+                if (raw === undefined) raw = JSON.parse(await readText(registry.base + path, { ...options, limit: P.MAX_FILE }));
+                if (raw instanceof Error) throw raw;
+                const document = P.validateDocument(raw, { trusted: true }, 'network');
                 // Official networks are served by their own server-side proxy directory, named after the network.
                 if (path !== document.id + '/network.mbf') throw new Error('le fichier doit se trouver dans ' + document.id + '/network.mbf');
                 if (ids.has(document.id)) throw new Error('identifiant « ' + document.id + ' » en double');
@@ -63,41 +144,66 @@
                 return { path, document };
             } catch (error) {
                 if (options.signal?.aborted) throw error;
-                problems.push({ path, message: error.message });
+                problems.push({ path, message: error instanceof SyntaxError ? 'JSON illisible' : error.message });
                 return null;
             }
-        });
+        }));
         return { id: manifest.id, official: true, base: registry.base, icon: registry.icon, defaultNetwork: registry.defaultNetwork,
-            manifest, networks: documents.filter(Boolean), problems };
+            manifest, networks: networks.filter(Boolean), problems };
     }
 
-    // Loads the packs shipped with the application. A pack (or a single network) that cannot be read never prevents
-    // the other ones from loading; the last valid copy is kept as a fallback for a start without connection.
-    async function loadOfficial({ storage = scope.localStorage, signal, fetchImpl } = {}) {
+    async function fetchPacks(storage, options) {
         const packs = [], failures = [];
         for (const registry of OFFICIAL) {
-            try { packs.push(await loadOfficialPack(registry, { signal, fetchImpl })); }
+            try { packs.push(await loadOfficialPack(registry, options)); }
             catch (error) {
-                if (signal?.aborted) throw error;
+                if (options.signal?.aborted) throw error;
                 failures.push({ registry, error });
             }
         }
+        if (!failures.length) writeSnapshot(storage, packs);
+        return { packs, failures };
+    }
+
+    function order(packs) {
+        return packs.sort((a, b) => OFFICIAL.findIndex(item => item.id === a.id) - OFFICIAL.findIndex(item => item.id === b.id));
+    }
+
+    // Loads the packs shipped with the application. A pack (or a single network) that cannot be read never prevents
+    // the other ones from loading; the last valid copy serves a start without connection.
+    // With `preferSnapshot`, the last valid copy is used at once (no request on the start path) and `refresh()`
+    // revalidates it in the background, at low priority: it resolves with the fresh packs and whether they differ
+    // from the copy (the caller then replaces the changed networks).
+    async function loadOfficial({ storage = scope.localStorage, signal, fetchImpl, preferSnapshot = false } = {}) {
+        const options = { signal, fetchImpl };
+        const snapshot = readSnapshot(storage);
+        if (preferSnapshot && snapshot && OFFICIAL.every(registry => snapshot.packs.some(pack => pack.id === registry.id))) {
+            try {
+                const packs = order(OFFICIAL.map(registry => revive(snapshot.packs.find(pack => pack.id === registry.id), registry, false)));
+                const before = fingerprint(snapshot.packs);
+                const refresh = async () => {
+                    const { packs: fresh, failures } = await fetchPacks(storage, { ...options, background: true, priority: 'low' });
+                    if (failures.length) return { packs, changed: false };
+                    return { packs: order(fresh), changed: fingerprint(readSnapshot(storage)?.packs || []) !== before };
+                };
+                return { packs, fromSnapshot: true, refresh };
+            } catch { /* An unreadable copy is ignored: the packs are requested below. */ }
+        }
+        const { packs, failures } = await fetchPacks(storage, options);
         let fromSnapshot = false;
-        if (failures.length) {
-            const snapshot = readSnapshot(storage);
-            for (const { registry, error } of failures) {
-                const saved = snapshot?.packs.find(pack => pack.id === registry.id);
-                if (!saved) {
-                    packs.push({ id: registry.id, official: true, base: registry.base, icon: registry.icon, defaultNetwork: registry.defaultNetwork,
-                        manifest: null, networks: [], problems: [{ path: registry.manifest, message: error.message }] });
-                    continue;
-                }
-                fromSnapshot = true;
-                packs.push(revive(saved, registry));
+        for (const { registry, error } of failures) {
+            const saved = snapshot?.packs.find(pack => pack.id === registry.id);
+            let revived = null;
+            try { revived = saved && revive(saved, registry, true); } catch { /* Unreadable copy. */ }
+            if (!revived) {
+                packs.push({ id: registry.id, official: true, base: registry.base, icon: registry.icon, defaultNetwork: registry.defaultNetwork,
+                    manifest: null, networks: [], problems: [{ path: registry.manifest, message: error.message }] });
+                continue;
             }
-        } else writeSnapshot(storage, packs);
-        packs.sort((a, b) => OFFICIAL.findIndex(item => item.id === a.id) - OFFICIAL.findIndex(item => item.id === b.id));
-        return { packs, fromSnapshot };
+            fromSnapshot = true;
+            packs.push(revived);
+        }
+        return { packs: order(packs), fromSnapshot };
     }
 
     function readSnapshot(storage) {
@@ -109,14 +215,14 @@
 
     function writeSnapshot(storage, packs) {
         try {
-            const value = JSON.stringify({ packs: packs.map(pack => ({ id: pack.id, manifest: pack.manifest,
+            const value = JSON.stringify({ version: snapshotVersion(), packs: packs.map(pack => ({ id: pack.id, manifest: pack.manifest,
                 networks: pack.networks.map(({ path, document }) => ({ path, document })) })) });
             if (storage?.getItem(SNAPSHOT_KEY) !== value) storage?.setItem(SNAPSHOT_KEY, value);
         } catch { /* Storage quota: the snapshot is only a fallback. */ }
     }
 
     // A snapshot is revalidated like any other data before use.
-    function revive(saved, registry) {
+    function revive(saved, registry, stale) {
         const manifest = P.validatePack(saved.manifest, { trusted: true });
         const networks = [], problems = [];
         for (const item of saved.networks) {
@@ -124,7 +230,7 @@
             catch (error) { problems.push({ path: item.path, message: error.message }); }
         }
         return { id: registry.id, official: true, base: registry.base, icon: registry.icon, defaultNetwork: registry.defaultNetwork,
-            manifest, networks, problems, stale: true };
+            manifest, networks, problems, stale };
     }
 
     // ---------------------------------------------------------------- Community bundles
@@ -594,7 +700,8 @@
             const info = packInfo(pack);
             for (const { document } of pack.networks) {
                 entries.push({
-                    id: document.id, name: document.metadata.name, region: region(document), location: mapPosition(document),
+                    id: document.id, signature: 'official:' + fingerprint(document),
+                    name: document.metadata.name, region: region(document), location: mapPosition(document),
                     areas: document.network.coverage, alerts: !!P.feedFor(document, 'servicealerts'), feeds: proxyFeeds(document),
                     logo: document.network.logo ? pack.base + document.network.logo : null,
                     logoWhite: document.network.logoWhite ? pack.base + document.network.logoWhite : null, document, pack: info, packSource: pack
@@ -631,7 +738,7 @@
 
     const api = { OFFICIAL, SNAPSHOT_KEY, MAX_ARCHIVE, MAX_BUNDLE, MAX_PACKS, isOfficialPack, loadOfficial, validateBundle, bundleNetworks,
         analyze, findCycle, readArchive, writeArchive, exportArchive, readBundle, bundleFromTexts, serialize, createVehicleIndex,
-        loadVehicleIndex, vehiclePathsFor, officialEntries, communityEntries, individualEntries, proxyFeeds, packInfo, crc32 };
+        loadVehicleIndex, vehiclePathsFor, officialEntries, fingerprint, communityEntries, individualEntries, proxyFeeds, packInfo, crc32 };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.NetworkPacks = api;
 })(globalThis);

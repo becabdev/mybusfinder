@@ -5,7 +5,6 @@ My Bus Finder fonctionne comme un moteur universel : il ne connaît aucun résea
 - [Exemples réutilisables](exemples/) : réseau, véhicules, pack sous forme de dossier et archive `.mbfpack`
 - [Schéma JSON v2](mbf-v2.schema.json) (aide à la saisie ; le validateur de l’application fait foi)
 - [Schéma JSON v1](mbf-v1.schema.json) et exemples v1 ([statique](statique.mbf), [temps réel](temps-reel.mbf)), toujours acceptés
-- [Règles Firestore des packs](firestore-packs.rules)
 
 Les URL des exemples sont fictives.
 
@@ -148,8 +147,7 @@ Lorsque plusieurs fichiers décrivent le même réseau, le premier fichier list�
     { "path": "vehicles/org.example.citybus.vehicles.mbf", "networks": ["org.example.citybus"] }
   ],
   "dependencies": [{ "id": "org.example.autrepack", "minimumVersion": "1.2.0" }],
-  "compatibility": { "minimumPluginFormatVersion": 2, "minimumAppVersion": "20261201.1" },
-  "update": { "url": "https://example.org/exempleville/exempleville.mbfpack" }
+  "compatibility": { "minimumPluginFormatVersion": 2, "minimumAppVersion": "20261201.1" }
 }
 ```
 
@@ -161,7 +159,6 @@ Lorsque plusieurs fichiers décrivent le même réseau, le premier fichier list�
 | `description`, `author`, `license` | 600, 100 et 80 caractères |
 | `icon`, `homepage` | URL HTTPS |
 | `dependencies` | 8 au plus : `id` d’un autre pack, `minimumVersion` facultative. Les dépendances manquantes ou circulaires bloquent l’installation. |
-| `update.url` | URL HTTPS d’une archive `.mbfpack` plus récente (bouton « Rechercher une mise à jour ») |
 
 ### Structure des fichiers et chemins
 
@@ -194,13 +191,12 @@ Pour une archive, l’application vérifie : 2 Mio au plus, 160 entrées, 6 Mio 
 - **Statut officiel.** Il est déterminé uniquement par le registre interne de l’application (`NetworkPacks.OFFICIAL`). Aucune propriété JSON ne peut rendre un pack officiel, et les identifiants `mybusfinder.*` sont refusés.
 - **Données affichées.** Tous les textes sont insérés comme du texte, jamais comme du HTML. Les URL sont validées : HTTPS public uniquement, sans adresse locale ni identifiant. Le serveur n’utilise jamais une URL provenant d’un pack communautaire : seuls les réseaux du pack officiel passent par les proxys de l’application, et ceux-ci lisent l’URL dans le document de leur propre dossier.
 - **Isolation des erreurs.** Un document illisible, un réseau mal configuré ou une source en panne n’affectent que ce réseau ; le reste de l’application continue de fonctionner.
-- **Compte.** L’installation d’un pack communautaire nécessite BecabConnect. Les packs sont stockés dans `mbfPluginAccounts/{uid}/packs/{0…9}` (10 packs, document de 900 Kio au plus), avec l’état d’activation et les préférences de chaque réseau. Les opérations sont transactionnelles.
+- **Stockage local.** Les réseaux individuels et les packs communautaires sont enregistrés uniquement sur l’appareil (IndexedDB, base `MyBusFinderLocalNetworks`), avec l’état d’activation et les préférences de chaque réseau. Aucun compte n’est nécessaire et rien n’est hébergé. Chaque modification est atomique et les onglets ouverts se mettent à jour entre eux. Limites : 20 réseaux individuels, 10 packs de 900 Kio. En navigation privée sans IndexedDB, la bibliothèque ne dure que le temps de l’onglet et l’application l’indique.
 - **Mises à jour.** Installer une nouvelle version d’un pack conserve l’activation et les préférences des réseaux qui restent. Un réseau désactivé reste désactivé. Un nouveau réseau suit l’état du pack : il est désactivé si tous les réseaux du pack l’étaient. Les réseaux retirés sont listés avant confirmation.
 
 ## 6. Versions et compatibilité
 
-- Les fichiers v1 (`"format": "MyBusFinderNetworkPlugin", "formatVersion": 1`) restent acceptés à l’import et sur le compte. Ils sont convertis en mémoire, sans modification du document stocké ; la conversion est idempotente.
-- Les réseaux individuels du compte restent enregistrés au format v1, lisible par les versions antérieures de l’application. Un réseau qui utilise des propriétés propres au format 2 (zone, couverture, fichiers de véhicules…) s’installe dans un pack.
+- Les fichiers v1 (`"format": "MyBusFinderNetworkPlugin", "formatVersion": 1`) restent acceptés à l’import. Ils sont convertis en mémoire, sans modification du fichier ; la conversion est idempotente.
 - Le Studio exporte au format 2.
 - `formatVersion` identifie le schéma, `version` la révision publiée par l’auteur.
 
@@ -208,7 +204,7 @@ Pour une archive, l’application vérifie : 2 Mio au plus, 160 entrées, 6 Mio 
 
 **Sans écrire de JSON.** Dans **Mes réseaux → Gérer les packs et réseaux personnalisés** :
 
-- **Créer un réseau** ouvre le Studio : formulaire, choix du centre sur la carte, vérification des sources (GTFS, GTFS-RT, appariement), puis export `.mbf` ou installation sur le compte.
+- **Créer un réseau** ouvre le Studio : formulaire, choix du centre sur la carte, vérification des sources (GTFS, GTFS-RT, appariement), puis export `.mbf` ou installation sur l’appareil.
 - **Créer un pack** ouvre l’éditeur de pack, qui permet de :
   - renseigner les informations du pack ;
   - ajouter, modifier, retirer ou importer des réseaux ;
@@ -225,13 +221,9 @@ Pour une archive, l’application vérifie : 2 Mio au plus, 160 entrées, 6 Mio 
 4. Ajoutez vos documents et listez-les dans `pack.mbf`.
 5. Importez le dossier, ou compressez-le en ZIP et renommez-le en `.mbfpack`.
 
-## 8. Publication
+## 8. Partage
 
-My Bus Finder n’a pas de catalogue public. Un pack se partage sous forme d’archive `.mbfpack`, de dossier, ou par un lien HTTPS public déclaré dans `update.url`. Les utilisateurs l’importent eux-mêmes. Pour publier une mise à jour :
-
-1. Augmentez `version`.
-2. Mettez l’archive en ligne à l’adresse `update.url` (CORS requis).
-3. Les utilisateurs l’obtiennent avec « Rechercher une mise à jour ».
+Il n’existe ni catalogue ni hébergement de packs. Un pack se partage sous forme d’archive `.mbfpack`, de dossier ou de fichiers `.mbf`, et chaque utilisateur l’importe sur son appareil. Pour diffuser une nouvelle version, augmentez `version` et partagez le nouveau fichier : son import propose la mise à jour du pack installé, en conservant l’activation et les préférences.
 
 ## 9. Pack officiel (mainteneurs)
 
@@ -252,21 +244,21 @@ Les chemins des ressources de ce pack sont relatifs à `app/networks/`.
 
   Le moteur ne nécessite aucune modification.
 - **Modifier un flux** : modifiez l’URL dans `network.mbf`. Les proxys la lisent via `app/networks/mbf-feed.php`.
+- `app/networks/pack.php` regroupe le manifeste et les documents pour le premier chargement : il n’y a rien à régénérer après une modification.
 - **Identifiants d’accès** (clé d’API, jeton) : ne les écrivez pas dans le document public. Placez-les dans `app/networks/mbf-secrets.php`, sous la forme `id réseau → flux → paramètres`. Le serveur les ajoute à l’URL et le navigateur ne les reçoit jamais.
 - **Ajouter des véhicules** : modifiez `{id}/vehicles.mbf` (et `vehicleDefinitions`).
 - Le pack officiel est livré et mis à jour avec l’application, sans compte ni téléchargement manuel. Il ne peut pas être désinstallé, mais chacun de ses réseaux peut être désactivé dans « Mes réseaux ». Les choix d’activation restent synchronisés avec BecabConnect, comme auparavant (`officialNetworkActivation`).
 
-## 10. BecabConnect, règles Firestore et exploitation
+## 10. Stockage et exploitation
 
-Les réseaux individuels utilisent toujours `mbfPluginAccounts/{uid}/networks/{0…19}`. Les packs utilisent la nouvelle collection `mbfPluginAccounts/{uid}/packs/{0…9}`.
-
-- **Avant de proposer les packs communautaires**, fusionnez le bloc de [firestore-packs.rules](firestore-packs.rules) dans le ruleset réel, puis testez-le en préproduction.
-- **Tant que ces règles ne sont pas déployées**, l’application l’indique (« Les règles BecabConnect n’autorisent pas encore les packs communautaires ») et les réseaux individuels continuent de fonctionner.
-- **Si la suppression de compte est implémentée**, elle doit inclure récursivement `mbfPluginAccounts/{uid}`.
+- Aucune règle Firestore ni aucun serveur n’est nécessaire pour les réseaux personnalisés et les packs communautaires : ils restent sur l’appareil.
+- **Migration** : les réseaux que les versions précédentes enregistraient sur BecabConnect (`mbfPluginAccounts/{uid}/networks`) sont copiés une fois sur l’appareil à la connexion, en lecture seule. Rien n’est modifié ni supprimé sur le compte ; l’import est retenté à la connexion suivante en cas d’échec.
+- Les choix d’activation des réseaux officiels restent des préférences de l’application, synchronisées comme auparavant (`officialNetworkActivation`).
 
 **Performances**
 
-- Seuls les documents `network` du pack officiel sont lus au démarrage. Ce sont de petits fichiers mis en cache HTTP, plus une copie de secours locale pour un démarrage hors connexion.
+- Démarrage : l’application utilise la copie du pack officiel validée lors de la visite précédente, sans aucune requête sur le chemin de démarrage, puis la revalide aussitôt en arrière-plan. Un document modifié remplace son réseau en direct. La copie n’est utilisée ainsi que par la version de l’application qui l’a écrite.
+- Premier lancement : `app/networks/pack.php` renvoie le manifeste et tous les documents `network` en une seule réponse préchargée par `index.html` (ETag, `Cache-Control: public, max-age=300`). Les fichiers restent séparés sur le disque. Si cette réponse n’arrive pas en 1,5 s ou échoue, les documents sont aussi demandés un par un et la première réponse complète l’emporte. Chaque requête est abandonnée après 8 s ; la copie locale sert alors de secours.
 - Les flux, le GTFS et les fichiers de véhicules sont chargés à la demande, uniquement pour les réseaux activés et visibles.
 - Un fichier de véhicules (une requête au lieu d’une par modèle) est indexé une fois. Chaque actualisation GTFS-RT y trouve un véhicule en temps constant.
 - Les fichiers de véhicules analysés sont partagés entre les demandes simultanées et les moins récents sont libérés.
@@ -287,4 +279,4 @@ MBF_BROWSER=/usr/bin/brave-browser node tests/multi-network-browser.cjs
 - les documents v1 et v2 ;
 - les véhicules ;
 - les packs, archives, conflits et dépendances ;
-- le stockage BecabConnect (Firestore simulé).
+- la bibliothèque locale (installation, activation, mise à jour, préférences, import depuis un ancien compte).
