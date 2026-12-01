@@ -2516,6 +2516,23 @@
     transform: scale(0.78);
 }
 /* ---------- Bottom sheet ---------- */
+#bs-drag-fill {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0;
+    z-index: 9998;
+    pointer-events: none;
+    background: rgb(0 0 0 / 35%);
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    transition: height 0.6s cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+#bs-drag-fill.bs-dragging {
+    transition: none;
+}
+
 #bs-scrim {
     position: fixed;
     inset: 0;
@@ -2575,7 +2592,7 @@
 #bottom-sheet[data-stop-view="true"] #bs-report-section {
     display: none;
 }
-body:has(> #menu:not(.hidden), > #update-popup.is-open) :is(#bs-scrim, #bottom-sheet) {
+body:has(> #menu:not(.hidden), > #update-popup.is-open) #bottom-sheet {
     visibility: hidden;
 }
 #bottom-sheet.bs-dragging {

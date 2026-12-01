@@ -256,14 +256,40 @@ async function run() {
     async function checkBottomSheetScroll(tab) {
         const { evaluate, expect } = tab;
         await evaluate(`(() => {
+            BottomSheet.collapse();
+            const tile = document.querySelector('#bs-navigation .bs-tile');
+            const rect = tile.getBoundingClientRect();
+            const startY = rect.top + rect.height / 2;
+            window.bottomMenuDragStartY = startY;
+            const pointer = (type, y) => new PointerEvent(type, {
+                bubbles: true, pointerId: 41, pointerType: 'touch',
+                clientX: rect.left + rect.width / 2, clientY: y
+            });
+            tile.dispatchEvent(pointer('pointerdown', startY));
+            window.dispatchEvent(pointer('pointermove', startY - 20));
+            window.dispatchEvent(pointer('pointermove', startY - 140));
+        })()`);
+        assert(await evaluate(`(() => {
+            const sheet = document.getElementById('bottom-sheet');
+            const fill = document.getElementById('bs-drag-fill');
+            const sheetRect = sheet.getBoundingClientRect();
+            const fillRect = fill.getBoundingClientRect();
+            return sheet.classList.contains('bs-dragging') &&
+                Math.abs(fillRect.top - sheetRect.bottom) <= 1 &&
+                Math.abs(fillRect.bottom - innerHeight) <= 1 &&
+                getComputedStyle(fill).pointerEvents === 'none';
+        })()`), 'The dragged bottom menu must have a continuous backdrop below it');
+        await evaluate(`window.dispatchEvent(new PointerEvent('pointerup', {
+            bubbles: true, pointerId: 41, pointerType: 'touch',
+            clientY: window.bottomMenuDragStartY - 140
+        })); delete window.bottomMenuDragStartY`);
+        await evaluate(`(() => {
             localStorage.setItem('favoriteSchedules_palmbus', JSON.stringify(Array.from({ length: 6 }, (_, i) => ({
                 routeId: 'R', stopId: 'B', destinationId: i === 0 ? 'C' : '',
                 destinationName: 'Terminus', directionId: '0', stopName: 'Favori ' + (i + 1)
             }))));
             BottomSheet.enterFullscreen();
         })()`);
-        assert(await evaluate("document.getElementById('bs-scrim')?.classList.contains('bs-visible')"),
-            'The map backdrop must remain visible behind the raised bottom menu');
         await expect("document.querySelectorAll('#bs-favorites-list .bs-departure-toggle:not([hidden])').length === 6");
         const before = await evaluate(`(() => {
             const content = document.getElementById('bs-content');
@@ -314,8 +340,6 @@ async function run() {
             _refreshBottomSheetFavorites();
             BottomSheet.collapse();
         })()`);
-        assert(await evaluate("!document.getElementById('bs-scrim')?.classList.contains('bs-visible')"),
-            'The map backdrop must clear when the bottom menu collapses');
     }
     async function metrics(browserTab, offset) {
         const { metrics: data } = await browserTab.send('Performance.getMetrics');

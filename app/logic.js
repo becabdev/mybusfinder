@@ -12496,7 +12496,7 @@ const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
     const DRAG_THRESHOLD = 10; 
 
-    let sheetEl, contentEl, handleZoneEl, handleBarEl, scrimEl;
+    let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl;
     let isExpanded   = false;
     let isFullscreen = false;
 
@@ -12586,6 +12586,11 @@ const BottomSheet = (() => {
         document.head.appendChild(style);
     }
 
+    function _resetDragTransform() {
+        sheetEl.style.transform = '';
+        if (dragFillEl) dragFillEl.style.height = '0px';
+    }
+
     function expand() {
         if (!sheetEl) return;
         _refreshBottomSheetFavorites();
@@ -12593,9 +12598,8 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
-        scrimEl?.classList.add('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'true');
-        sheetEl.style.transform = '';
+        _resetDragTransform();
         soundsUX('MBF_Popup');
         safeVibrate?.([20]);
     }
@@ -12606,9 +12610,8 @@ const BottomSheet = (() => {
         isFullscreen = false;
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
-        scrimEl?.classList.remove('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'false');
-        sheetEl.style.transform = '';
+        _resetDragTransform();
         sheetEl.style.height = '';
         if (sheetEl.dataset.stopView === 'true') _restoreBottomSheetTitle({ refresh: false });
         safeVibrate?.([15]);
@@ -12621,9 +12624,8 @@ const BottomSheet = (() => {
         isFullscreen = true;
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
-        scrimEl?.classList.add('bs-visible');
         handleBarEl.setAttribute('aria-expanded', 'true');
-        sheetEl.style.transform = '';
+        _resetDragTransform();
         if (contentEl) contentEl.style.overflowY = 'auto';
         soundsUX('MBF_Popup');
         safeVibrate?.([25]);
@@ -12634,7 +12636,7 @@ const BottomSheet = (() => {
         if (!sheetEl || !isFullscreen) return;
         isFullscreen = false;
         sheetEl.classList.remove('bs-fullscreen');
-        sheetEl.style.transform = '';
+        _resetDragTransform();
         safeVibrate?.([15]);
         if (window.matchMedia('(prefers-color-scheme: light)').matches) {
             setStatusBarColor('#ffffff');
@@ -12665,7 +12667,7 @@ const BottomSheet = (() => {
             if ((totalDelta > 80) || (fastSwipe && velocity > 0)) {
                 exitFullscreen();
             } else {
-                sheetEl.style.transform = '';
+                _resetDragTransform();
             }
             return;
         }
@@ -12701,6 +12703,10 @@ const BottomSheet = (() => {
             translateY = totalDelta / 6;
         }
         sheetEl.style.transform = `translate(-50%, ${translateY}px)`;
+        if (dragFillEl) {
+            const gap = Math.max(0, window.innerHeight - sheetEl.getBoundingClientRect().bottom);
+            dragFillEl.style.height = `${gap}px`;
+        }
     }
 
     function _onHandlePointerDown(e) {
@@ -12715,6 +12721,7 @@ const BottomSheet = (() => {
         lastTime = performance.now();
         velocity = 0;
         sheetEl.classList.add('bs-dragging');
+        dragFillEl.classList.add('bs-dragging');
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
     }
 
@@ -12733,13 +12740,14 @@ const BottomSheet = (() => {
     function _onHandlePointerUp(e) {
         if (dragMode !== 'handle') return;
         sheetEl.classList.remove('bs-dragging');
+        dragFillEl.classList.remove('bs-dragging');
         try { handleZoneEl.releasePointerCapture?.(e.pointerId); } catch (_) {}
 
         const dx = Math.abs(e.clientX - dragStartX);
         const dy = Math.abs(e.clientY - dragStartY);
 
         if (dx < 5 && dy < 5) {
-            sheetEl.style.transform = '';
+            _resetDragTransform();
             activateHandle();
         } else {
             _resolveDragEnd(e.clientY - dragStartY);
@@ -12784,6 +12792,7 @@ const BottomSheet = (() => {
             lastTime = performance.now();
             velocity = 0;
             sheetEl.classList.add('bs-dragging');
+            dragFillEl.classList.add('bs-dragging');
             try { sheetEl.setPointerCapture(e.pointerId); } catch (_) {}
 
             e.preventDefault?.();
@@ -12805,6 +12814,7 @@ const BottomSheet = (() => {
         if (dragMode === 'content-active') {
             if (activePointerId !== null && e.pointerId !== activePointerId) return;
             sheetEl.classList.remove('bs-dragging');
+            dragFillEl.classList.remove('bs-dragging');
             try { sheetEl.releasePointerCapture?.(e.pointerId); } catch (_) {}
             _resolveDragEnd(e.clientY - dragStartY);
         }
@@ -12814,15 +12824,20 @@ const BottomSheet = (() => {
 
     function init() {
         sheetEl      = document.getElementById('bottom-sheet');
-        scrimEl      = document.getElementById('bs-scrim');
+        dragFillEl   = document.getElementById('bs-drag-fill');
         contentEl    = document.getElementById('bs-content');
         handleZoneEl = document.getElementById('bs-handle-zone');
         handleBarEl  = handleZoneEl?.querySelector('.bs-handle-bar');
 
         if (!sheetEl || !handleBarEl) return;
+        if (!dragFillEl) {
+            dragFillEl = document.createElement('div');
+            dragFillEl.id = 'bs-drag-fill';
+            dragFillEl.setAttribute('aria-hidden', 'true');
+            sheetEl.before(dragFillEl);
+        }
 
         _injectFullscreenStyles();
-        scrimEl?.addEventListener('click', collapse);
         handleBarEl.addEventListener('click', event => {
             // Pointer activation is handled on pointerup.
             if (event.detail === 0) activateHandle();
