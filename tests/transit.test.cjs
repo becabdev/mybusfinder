@@ -285,6 +285,41 @@ test('les positions utilisent la mesure par véhicule et les omissions du flux c
     assert.throws(() => Transit.acceptVehiclePositions(next, { header: { incrementality: 1 }, entity: [] }, now), /différentiel/);
 });
 
+test('un en-tête ancien ne masque pas les mesures GPS récentes du même flux', () => {
+    const now = 1796034600;
+    const snapshot = (...entity) => ({ header: { timestamp: now - 120 }, entity });
+    const vehicle = (id, timestamp, latitude = 43.126) => ({ id, vehicle: {
+        vehicle: { id }, timestamp, position: { latitude, longitude: 5.93 }
+    } });
+    const first = Transit.acceptVehiclePositions(null, snapshot(
+        vehicle('fresh', now - 12), vehicle('stale', now - 91), vehicle('undated')
+    ), now);
+    assert.equal(first.order, now - 12);
+    assert.deepEqual([...first.vehicles.keys()], ['fresh']);
+    assert.equal(first.vehicles.get('fresh').feedTimestamp, now - 120);
+    const moved = Transit.acceptVehiclePositions(first, snapshot(
+        vehicle('fresh', now - 2, 43.128), vehicle('new', now - 3)
+    ), now);
+    assert.equal(moved.vehicles.get('fresh').latitude, 43.128);
+    assert(moved.vehicles.has('new'));
+    assert.throws(() => Transit.acceptVehiclePositions(moved, snapshot(vehicle('stale', now - 91)), now), /obsolète/);
+});
+
+test('les passages récents restent exploitables avec un en-tête ancien', () => {
+    const now = 1796034600;
+    const message = {
+        header: { timestamp: now - 120 }, entity: [
+            { tripUpdate: { timestamp: now - 5, trip: { tripId: 'live' } } },
+            { tripUpdate: { timestamp: now - 100, trip: { tripId: 'stale' } } },
+            { tripUpdate: { trip: { tripId: 'undated' } } }
+        ]
+    };
+    const accepted = Transit.acceptTripUpdates(null, Transit.normalizeFeed(message), now);
+    assert.equal(accepted.order, now - 5);
+    assert.deepEqual(Transit.liveUpdates(accepted, now).map(update => update.tripId), ['live']);
+    assert.deepEqual(Transit.liveUpdates(accepted, now + 86), []);
+});
+
 test('un en-tête répété laisse passer les nouvelles mesures GPS sans appliquer les omissions', () => {
     const vehicle = (id, timestamp) => ({ id, vehicle: { timestamp, position: { latitude: 43, longitude: 2 } } });
     const packet = (...entity) => ({ header: { timestamp: now }, entity });
@@ -293,6 +328,35 @@ test('un en-tête répété laisse passer les nouvelles mesures GPS sans appliqu
     assert.equal(second.vehicles.get('feed-entity:v1').measuredAt, now - 1);
     assert.equal(second.vehicles.get('feed-entity:v2'), first.vehicles.get('feed-entity:v2'));
     assert.equal(Transit.acceptVehiclePositions(second, packet(vehicle('v1', now - 2)), now + 3), second);
+});
+
+test('un GPS répété actualise l’état de la popup et garde la mesure originale', () => {
+    const snapshot = (time, currentStatus, longitude = 2) => ({
+        header: { timestamp: time },
+        entity: [{ id: 'one', vehicle: {
+            timestamp: now - 2, currentStatus, currentStopSequence: 2, stopId: 'B',
+            trip: { tripId: 'run', routeId: 'R' }, position: { latitude: 43, longitude, speed: currentStatus === 1 ? 0 : 7 }
+        } }]
+    });
+    const initial = Transit.acceptVehiclePositions(null, snapshot(now, 2), now);
+    const stopped = Transit.acceptVehiclePositions(initial, snapshot(now, 1), now + 1);
+    const original = initial.vehicles.get('feed-entity:one');
+    const record = stopped.vehicles.get('feed-entity:one');
+    assert.equal(record.vehicle.currentStatus, 1);
+    assert.equal(record.receivedAt, original.receivedAt);
+    assert.equal(record.measuredAt, original.measuredAt);
+    assert.equal(Transit.acceptVehiclePositions(stopped, snapshot(now, 2, 4), now + 1), stopped);
+    const nextHeader = Transit.acceptVehiclePositions(stopped, snapshot(now + 2, 1), now + 2);
+    assert.equal(nextHeader.vehicles.get('feed-entity:one'), record);
+});
+
+test('un en-tête horaire répété conserve les autres courses et accepte un nouvel horaire daté', () => {
+    const original = { key: 'A', timestamp: now - 5, stops: [{ departure: { time: now + 200 } }] };
+    const other = { key: 'B', timestamp: now - 5, stops: [] };
+    const next = { ...original, timestamp: now + 1, stops: [{ departure: { time: now + 300 } }] };
+    const first = Transit.acceptTripUpdates(null, { timestamp: now, updates: [original, other] }, now);
+    assert.deepEqual(Transit.acceptTripUpdates(first, { timestamp: now, updates: [next] }, now + 1).updates, [next, other]);
+    assert.equal(Transit.acceptTripUpdates(first, { timestamp: now, updates: [original] }, now + 1), first);
 });
 
 test('les flux officiels et combinés conservent la réception et les en-têtes sans requête supplémentaire', async t => {
@@ -312,7 +376,7 @@ test('les flux officiels et combinés conservent la réception et les en-têtes 
     };
     t.mock.method(globalThis, 'fetch', fetcher);
     const runtime = createContext({ AbortController, DOMException, URLSearchParams, Uint8Array, performance, setTimeout, clearTimeout,
-        fetch: fetcher, NetworkPlugins: require('../app/network-plugins.js'), PluginGTFS: require('../app/network-plugin-gtfs.js'),
+        fetch: fetcher, NetworkPlugins: require('../app/network-plugins.js'),
         protobuf: { load: async () => root } });
     runInContext(source('transit.js'), runtime);
     runInContext(source('network-plugin-source.js'), runtime);
@@ -414,6 +478,19 @@ test('la destruction d’un réseau annule ses requêtes, sans affecter le nouve
     assert.equal((await current.core()).timezone, zone);
 });
 
+test('les requêtes statiques en attente sont abandonnées au changement de réseau', async context => {
+    const fetch = context.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const source = Transit.createSource('palmbus');
+    const requests = Array.from({ length: 8 }, (_, i) => source.route('R' + i));
+    assert.equal(fetch.mock.callCount(), 3);
+    source.dispose();
+    for (const request of requests) await assert.rejects(request, { name: 'AbortError' });
+    await assert.rejects(source.route('new'), { name: 'AbortError' });
+    assert.equal(fetch.mock.callCount(), 3);
+});
+
 test('le terminus voyageurs précède le dernier arrêt technique sans dépose', () => {
     const partial = route([['partial', 'daily', [
         visit('A', 1, '20:05:00'), visit('B', 2, '20:10:00'), visit('D', 3, '20:15:00', { drop_off_type: '1' })
@@ -422,6 +499,20 @@ test('le terminus voyageurs précède le dernier arrêt technique sans dépose',
     assert.equal(journey.stops[Transit.lastPassengerStop(journey.stops)].stop_id, 'B');
     const list = Transit.collectDepartures(core(), [partial], ['A', 'B'], { now, destinationId: 'B' });
     assert.deepEqual(list.map(item => [item.stopId, item.destinationId]), [['A', 'B']]);
+});
+
+test('les horaires statiques partiels donnent les mêmes départs que la course entière', () => {
+    const looping = route([['frequency', 'daily', [
+        visit('A', 1, '20:00:00', { pickup_type: '1' }), visit('B', 2, '20:03:00'),
+        visit('A', 3, '20:06:00', { stop_headsign: 'Boucle' }), visit('C', 4, '20:10:00'),
+        visit('A', 5, '20:15:00', { drop_off_type: '1' })
+    ]]], { frequency: [{ exact_times: '1', start_time: '20:10:00', end_time: '20:30:00', headway_secs: '600' }] });
+    const metadata = core();
+    const full = Transit.collectDepartures(metadata, [looping], ['A', 'B', 'C'], { now, includeStops: true });
+    const short = Transit.collectDepartures(metadata, [looping], ['A', 'B', 'C'], { now });
+    assert.equal(full.length, 4);
+    assert(full.every(item => item.journeyStops.length === 5 && item.destinationId === 'C'));
+    assert.deepEqual(short, full.map(item => ({ ...item, journeyStops: undefined })));
 });
 
 test('les libellés répétés et les collisions entre types d’identifiants gardent des positions distinctes', () => {
@@ -462,4 +553,54 @@ test('le tracé de la course reste disponible si seul l’horaire absolu manque'
     const changed = feed([{ trip: descriptor('loop', { scheduleRelationship: 'REPLACEMENT' }) }]);
     const replacement = Transit.vehicleJourney(core(), journey, descriptor('loop'), new Map([['loop', changed.updates]]), now);
     assert.equal(replacement.shapeId, null);
+});
+
+test('les horaires temps réel expirent sans garder un index périmé', () => {
+    const feed = { timestamp: null, updates: [{ timestamp: 100 }, { timestamp: 220 }] };
+    const early = Transit.liveUpdates(feed, 188);
+    assert.deepEqual(early, [feed.updates[0]]);
+    assert.equal(Transit.liveUpdates(feed, 189), early);
+    assert.deepEqual(Transit.liveUpdates(feed, 190), feed.updates);
+    assert.deepEqual(Transit.liveUpdates(feed, 190.1), [feed.updates[1]]);
+    assert.deepEqual(Transit.liveUpdates(feed, 188), early);
+});
+
+test('la reprise du poll n’exécute qu’une actualisation', async t => {
+    let calls = 0;
+    let release;
+    const poll = Transit.createPoll(() => {
+        calls++;
+        return new Promise(resolve => { release = resolve; });
+    }, 60000);
+    t.after(() => poll.stop());
+    poll.setPaused(true);
+    assert.equal(poll.run(), undefined);
+    poll.setPaused(false);
+    const running = poll.run();
+    await Promise.resolve();
+    poll.setPaused(true);
+    poll.setPaused(false);
+    assert.equal(poll.run(), running);
+    assert.equal(calls, 1);
+    release();
+    await running;
+});
+
+test('les téléchargements de fiches laissent passer les requêtes des transports', async t => {
+    const started = [];
+    t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+        started.push(url);
+        if (url === '/positions') return Promise.resolve(new Response('{}'));
+        return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+    });
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const queued = Promise.allSettled(Array.from({ length: 12 }, (_, index) =>
+        Transit.limitedRequest('/model-' + index, { signal: controller.signal, background: true })));
+    await Transit.limitedRequest('/positions');
+    assert.deepEqual(started, ['/model-0', '/model-1', '/positions']);
+    controller.abort();
+    assert((await queued).every(result => result.status === 'rejected' && result.reason.name === 'AbortError'));
 });

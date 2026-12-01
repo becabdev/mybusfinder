@@ -27,14 +27,26 @@
 		})();
 	</script>
     <title>My Bus Finder App - Your bus in (real)time.</title>
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
+    <link rel="preconnect" href="https://www.gstatic.com">
+    <link rel="preload" href="networks-index.json" as="fetch" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <script defer src="../src/defer/protobuf.js"></script>
     <script defer src="../src/defer/leaflet.js"></script>
     <link rel="stylesheet" href="../src/defer/L.Control.Locate.min.css" />
     <script defer src="../src/defer/L.Control.Locate.min.js"></script>
     <script defer src="../src/defer/suncalc.min.js"></script>
+    <script defer src="welcome.js"></script>
+    <script defer src="../js/toastjs.js"></script>
+    <script defer src="../build.js"></script>
+    <script defer src="network-plugins.js?v=gtfs-20261130.5"></script>
+    <script defer src="transit.js?v=gtfs-20261130.6"></script>
+    <script defer src="multi-network.js?v=gtfs-20261130.6"></script>
+    <script defer src="network-plugin-source.js?v=gtfs-20261130.5"></script>
+    <script defer src="network-plugin-account.js"></script>
+    <script defer src="network-studio.js"></script>
+    <script defer src="vehicle-prediction.js"></script>
+    <script defer src="map-geometry.js?v=gtfs-20261201.1"></script>
+    <script defer src="logic.js?v=gtfs-20261130.6"></script>
     <script>
         (() => {
             function loadScript(src) {
@@ -50,17 +62,25 @@
             window.firebaseReady = loadScript(firebaseBase + 'firebase-app-compat.js')
                 .then(() => Promise.all(['auth', 'firestore'].map(part => loadScript(firebaseBase + 'firebase-' + part + '-compat.js'))))
                 .then(() => true, error => { console.warn(error.message); return false; });
-            window.vectorMapReady = new Promise(resolve => {
-                document.addEventListener('DOMContentLoaded', resolve, { once: true });
-            }).then(() => {
-                const stylesheet = document.createElement('link');
-                stylesheet.rel = 'stylesheet';
-                stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
-                document.head.appendChild(stylesheet);
-                return loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js');
-            })
-                .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
-                .then(() => true, error => { console.warn(error.message); return false; });
+            let vectorMapReady;
+            function loadVectorMap() {
+                if (!vectorMapReady) {
+                    const stylesheet = document.createElement('link');
+                    stylesheet.rel = 'stylesheet';
+                    stylesheet.href = 'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';
+                    document.head.appendChild(stylesheet);
+                    vectorMapReady = loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js')
+                        .then(() => loadScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'))
+                        .then(() => true, error => {
+                            stylesheet.remove();
+                            vectorMapReady = null;
+                            console.warn(error.message);
+                            return false;
+                        });
+                }
+                return vectorMapReady;
+            }
+            window.vectorMapReady = { then: (resolve, reject) => loadVectorMap().then(resolve, reject) };
         })();
     </script>
     <link rel="stylesheet" href="../src/defer/leaflet.css" />
@@ -146,6 +166,9 @@
   </div>
 </div>
 
+<div id="bs-drag-fill">
+  <span id="bs-drag-fill-hint" data-i18n="bottomMenuSwipeHint" dir="auto">Glisser vers le haut pour afficher Dynamic Sheet</span>
+</div>
 <div id="bottom-sheet" class="bs-collapsed">
 <div id="bs-handle-zone" class="bs-handle-zone">
   <button type="button" class="bs-handle-bar" aria-label="Panneau inférieur" aria-controls="bs-content" aria-expanded="false"></button>
@@ -158,10 +181,10 @@
       <button id="bs-settings-icon" class="bs-icon-btn" title="Paramètres" aria-label="Paramètres">
         <i class="ti ti-settings" aria-hidden="true"></i>
       </button>
-      <button id="bs-switch-network" class="bs-icon-btn" title="Changer de réseau" aria-label="Changer de réseau">
-        <i class="ti ti-arrows-exchange" aria-hidden="true"></i>
+      <button id="bs-switch-network" class="bs-icon-btn" title="Mes réseaux" aria-label="Mes réseaux" data-i18n-aria="myNetworks">
+        <i class="ti ti-map-2" aria-hidden="true"></i>
       </button>
-      <button onclick="window.location.href='https://www.buymeacoffee.com/mybusfinder'" id="bs-donate-icon" class="bs-icon-btn-ignoreboutonsimportants" title="Faire un don" aria-label="Faire un don">
+      <button onclick="window.location.href='https://www.buymeacoffee.com/becabdev'" id="bs-donate-icon" class="bs-icon-btn-ignoreboutonsimportants" title="Faire un don" aria-label="Faire un don">
         <i class="ti ti-heart" aria-hidden="true"></i>
       </button>
       <button id="bs-locateme" class="bs-icon-btn-ignoreboutonsimportants" title="Me localiser" aria-label="Me localiser" onclick="locateMe()">
@@ -181,15 +204,15 @@
     </button>
     <button type="button" id="bs-network-lines" class="bs-tile">
       <img src="src/bus.png" alt="" width="26" height="26">
-      <span data-i18n="network">Réseau</span>
+      <span data-i18n="vehiclesInService">Véhicules en service</span>
     </button>
     <button type="button" id="bs-service-alerts" class="bs-tile" onclick="showUpdatePopup('alerts.html')">
       <img src="src/newspaper.png" alt="" width="26" height="26">
       <span data-i18n="news">Actualités</span>
     </button>
-    <button type="button" id="bs-network-studio" class="bs-tile" onclick="NetworkStudio.open()">
+    <button type="button" id="bs-network-settings" class="bs-tile" onclick="openNetworkSwitcher()">
       <img src="src/locate.png" alt="" width="26" height="26">
-      <span>Studio</span>
+      <span data-i18n="networks">Réseaux</span>
     </button>
   </div>
 
@@ -247,7 +270,7 @@
                     <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                 </svg>
             </button>
-            <iframe id="webview-frame" src="" frameborder="0"></iframe>
+            <iframe id="webview-frame" src="" frameborder="0" title="My Bus Finder"></iframe>
         </div>
     </div>
                 
@@ -308,80 +331,16 @@
 
     <span id="loading-text" style="display: none; font-family: SegoeUIBoot; font-size: 14px; font-weight: 300;">status</span>
 
-    <img id="bottom-logo" class="logoscr logo-bottom" src="src/credits.png" />
+    <picture>
+        <source srcset="src/credits.webp" type="image/webp">
+        <img id="bottom-logo" class="logoscr logo-bottom" src="src/credits.png">
+    </picture>
 </div>
 
-<div id="network-switch-overlay" aria-hidden="true">
-    <div class="ns-card">
-        <div class="ns-progress"><span></span></div>
-    </div>
-</div>
-<style>
-    #network-switch-overlay {
-        position: fixed; inset: 0; z-index: 99999;
-        background: rgba(8,10,18,0.92);
-        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-        display: flex; align-items: center; justify-content: center;
-        opacity: 0; pointer-events: none;
-        transition: opacity 0.32s ease;
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-        color: white;
-    }
-    #network-switch-overlay.visible {
-        opacity: 1; pointer-events: auto;
-    }
-    #network-switch-overlay .ns-card {
-        display: flex; flex-direction: column; align-items: center; gap: 18px;
-        padding: 28px 32px;
-        transform: translateY(8px); opacity: 0;
-        transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.4s ease;
-    }
-    #network-switch-overlay.visible .ns-card {
-        transform: translateY(0); opacity: 1;
-    }
-    #network-switch-overlay .ns-card img {
-        width: 84px; height: 84px;
-        object-fit: contain;
-        border-radius: 18px;
-        background: rgba(255,255,255,0.06);
-        padding: 10px;
-        animation: ns-pulse 1.6s ease-in-out infinite;
-    }
-    #network-switch-overlay .ns-progress {
-        width: 200px; height: 3px;
-        background: rgba(255,255,255,0.08);
-        border-radius: 999px; overflow: hidden;
-    }
-    #network-switch-overlay .ns-progress span {
-        display: block; height: 100%; width: 40%;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.85), transparent);
-        animation: ns-slide 1.4s ease-in-out infinite;
-    }
-    #network-switch-overlay .ns-text {
-        font-size: 13px;
-        opacity: 0.7;
-        letter-spacing: 0.04em;
-    }
-    @keyframes ns-pulse {
-        0%, 100% { transform: scale(1); opacity: 1; }
-        50% { transform: scale(0.95); opacity: 0.85; }
-    }
-    @keyframes ns-slide {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(350%); }
-    }
-</style>
+<div id="map-network-status" role="status" hidden></div>
 
-<script src="welcome.js"></script>
-<script src="../js/toastjs.js"></script>
-<script src="../build.js"></script>
-<script src="network-plugins.js"></script>
-<script src="network-plugin-gtfs.js"></script>
-<script src="transit.js"></script>
-<script src="network-plugin-source.js"></script>
-<script src="network-plugin-account.js"></script>
-<script src="network-studio.js"></script>
-<script src="vehicle-prediction.js"></script>
-<script src="logic.js"></script>
+
+
+
 </html>
 

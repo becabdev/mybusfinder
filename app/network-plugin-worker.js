@@ -1,6 +1,8 @@
 'use strict';
 
-importScripts('network-plugins.js', 'network-plugin-gtfs.js', 'transit.js');
+// Keep the worker and the page on the same revision of the GTFS runtime.
+const version = self.location.search;
+importScripts('network-plugins.js' + version, 'network-plugin-gtfs.js' + version, 'transit.js' + version);
 
 let plugin;
 let data;
@@ -10,11 +12,11 @@ let request;
 
 async function refresh() {
     const { bytes, status } = await NetworkPlugins.publicFetch(plugin.feeds.gtfs.url, {
-        limit: PluginGTFS.ZIP_LIMIT, cache: 'no-cache', timeout: 40000
+        limit: PluginGTFS.ZIP_LIMIT, cache: 'no-cache', timeout: 40000, redirect: 'follow'
     });
     const hash = await crypto.subtle.digest('SHA-256', bytes);
     const next = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    if (next !== revision) data = await PluginGTFS.build(bytes, plugin, { ...Transit, readBytes: NetworkPlugins.readBytes });
+    if (next !== revision) data = await PluginGTFS.build(bytes, plugin, Transit);
     revision = next;
     refreshedAt = Date.now();
     data.summary.httpStatus = status;
@@ -25,7 +27,8 @@ async function query(action, input) {
         request ??= refresh().finally(() => { request = null; });
         await request;
     }
-    return { data: PluginGTFS.select(data, action, input), revision };
+    const unchanged = action === 'core' && input?.revision === revision;
+    return { data: unchanged ? null : PluginGTFS.select(data, action, input), revision };
 }
 
 self.onmessage = async ({ data: message }) => {

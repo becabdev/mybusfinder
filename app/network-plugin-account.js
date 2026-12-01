@@ -67,7 +67,7 @@
     }
 
     function create(onChange) {
-        let uid, db, timestamp, reference, unsubscribe, ready = Promise.resolve();
+        let uid, db, timestamp, reference, unsubscribe, finishSnapshotWait, ready = Promise.resolve();
         let state = { status: 'guest', entries: [], problems: [] };
         const pending = new Map();
 
@@ -78,8 +78,10 @@
         }
 
         function connect(userId, database, serverTimestamp) {
+            if (userId === uid && database === db && state.status !== 'error') return;
             unsubscribe?.();
             unsubscribe = null;
+            finishSnapshotWait?.();
             pending.clear();
             uid = userId;
             reference = null;
@@ -96,9 +98,14 @@
             ready = new Promise(resolve => {
                 const timer = setTimeout(() => {
                     if (reference === collection && state.status === 'loading') publish({ ...state, status: 'offline' });
-                    resolve();
+                    finish();
                 }, 3500);
-                const finish = () => { clearTimeout(timer); resolve(); };
+                const finish = () => {
+                    clearTimeout(timer);
+                    if (finishSnapshotWait === finish) finishSnapshotWait = null;
+                    resolve();
+                };
+                finishSnapshotWait = finish;
                 unsubscribe = collection.limit(MAX_PLUGINS).onSnapshot({ includeMetadataChanges: true }, snapshot => {
                     if (reference !== collection || uid !== userId || snapshot.metadata.hasPendingWrites) return;
                     if (snapshot.metadata.fromCache && state.status === 'loading' && snapshot.empty) return;
@@ -248,9 +255,8 @@
         return null;
     }
     function embeddedSource(id) {
-        if (!customId(id)) return scope.Transit.createSource(id);
         const shared = host()?.activeSource?.(id);
-        if (!shared) return null;
+        if (!shared) return customId(id) ? null : scope.Transit.createSource(id);
         // A timetable or alerts view can be closed independently of the shared network.
         const controller = new AbortController();
         const abort = () => {

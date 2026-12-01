@@ -8,9 +8,8 @@
     const TABLES = ['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies', 'shapes'];
     const REQUIRED = ['agency', 'routes', 'stops', 'trips', 'stop_times'];
     const dictionary = () => Object.create(null);
-    const safeId = value => typeof value === 'string' && /^[^\s<>"'&`\\]{1,160}$/u.test(value) &&
-        !/[\u0000-\u001f\u007f-\u009f]/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== 'prototype' ? value : '';
-    const cleanText = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim().slice(0, 500) : '';
+    const { safeId, cleanText } = typeof module !== 'undefined' && module.exports
+        ? require('./network-plugins.js') : scope.NetworkPlugins;
     const color = value => /^[0-9a-f]{6}$/i.test(value || '') ? value : '';
     const coordinate = (value, max) => value !== '' && value != null && Number.isFinite(+value) && Math.abs(+value) <= max;
     const index = value => /^\d{1,9}$/.test(value || '');
@@ -20,7 +19,13 @@
         const time = Date.parse(iso);
         return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === iso;
     };
-    const fields = (row, keys) => Object.fromEntries(keys.split(' ').map(key => [key, row[key] ?? '']));
+    const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date'];
+    const frequencyFields = ['start_time', 'end_time', 'headway_secs', 'exact_times'];
+    function fields(row, keys) {
+        const result = {};
+        for (const key of keys) result[key] = row[key] ?? '';
+        return result;
+    }
 
     function corrupt() { throw new Error('Archive ZIP GTFS invalide ou non prise en charge'); }
 
@@ -69,46 +74,64 @@
         return i;
     });
 
-    async function unzip(entry, readBytes) {
-        let bytes = entry.data;
-        if (entry.method === 8) {
-            let inflate;
-            try { inflate = new DecompressionStream('deflate-raw'); }
-            catch { throw new Error('Ce navigateur ne prend pas en charge la décompression ZIP GTFS'); }
-            bytes = await readBytes(new Blob([bytes]).stream().pipeThrough(inflate), entry.size);
+    const chunkSize = 65536;
+    function* slices(bytes) {
+        for (let position = 0; position < bytes.length; position += chunkSize) {
+            yield bytes.subarray(position, position + chunkSize);
         }
-        if (bytes.length !== entry.size) corrupt();
-        let crc = 0xffffffff;
-        for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
-        if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) corrupt();
-        return bytes;
     }
 
-    function* csv(text, required, name) {
-        let row = [], field = '', quoted = false, closed = false, header;
-        let count = 0;
-        for (let i = 0; i <= text.length; i++) {
+    async function* inflated(bytes) {
+        let inflate;
+        try { inflate = new DecompressionStream('deflate-raw'); }
+        catch { throw new Error('Ce navigateur ne prend pas en charge la décompression ZIP GTFS'); }
+        const iterator = slices(bytes);
+        const stream = new ReadableStream({
+            pull(controller) {
+                const { value, done } = iterator.next();
+                if (done) controller.close();
+                else controller.enqueue(value);
+            }
+        });
+        const reader = stream.pipeThrough(inflate).getReader();
+        let finished = false;
+        try {
+            while (!finished) {
+                const { value, done } = await reader.read();
+                finished = done;
+                if (!done) yield value;
+            }
+        } finally {
+            if (!finished) void reader.cancel().catch(() => {});
+            reader.releaseLock();
+        }
+    }
+
+    function* csvRows(text, parser, final) {
+        let { row, field, quoted, closed, header, count } = parser;
+        let i = 0;
+        for (; i < text.length - 1 || (final && i <= text.length); i++) {
             const ch = text[i];
             if (quoted) {
                 if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
                 else if (ch === '"') { quoted = false; closed = true; }
-                else if (ch === undefined) throw new Error(name + '.txt - champ entre guillemets incomplet');
+                else if (ch === undefined) throw new Error(parser.name + '.txt - champ entre guillemets incomplet');
                 else field += ch;
             } else if (ch === ',' || ch === '\n' || ch === '\r' || ch === undefined) {
                 row.push(field);
                 field = '';
                 closed = false;
-                if (row.length > 128) throw new Error(name + '.txt - trop de colonnes');
+                if (row.length > 128) throw new Error(parser.name + '.txt - trop de colonnes');
                 if (ch === ',') continue;
                 if (ch === '\r' && text[i + 1] === '\n') i++;
                 if (row.some(Boolean)) {
                     if (!header) {
                         header = row.map(value => value.trim());
-                        if (new Set(header).size !== header.length || required.some(key => !header.includes(key))) {
-                            throw new Error(name + '.txt - colonnes obligatoires manquantes ou répétées');
+                        if (new Set(header).size !== header.length || parser.required.some(key => !header.includes(key))) {
+                            throw new Error(parser.name + '.txt - colonnes obligatoires manquantes ou répétées');
                         }
                     } else {
-                        if (++count > 450000 || row.length !== header.length) throw new Error(name + '.txt - taille ou ligne CSV invalide');
+                        if (++count > 450000 || row.length !== header.length) throw new Error(parser.name + '.txt - taille ou ligne CSV invalide');
                         const result = dictionary();
                         for (let j = 0; j < header.length; j++) result[header[j]] = row[j];
                         yield result;
@@ -116,11 +139,31 @@
                 }
                 row = [];
             } else if (ch === '"' && !field && !closed) quoted = true;
-            else if (closed || ch === '"') throw new Error(name + '.txt - syntaxe CSV invalide');
+            else if (closed || ch === '"') throw new Error(parser.name + '.txt - syntaxe CSV invalide');
             else field += ch;
-            if (field.length > 8192) throw new Error(name + '.txt - champ CSV trop volumineux');
+            if (field.length > 8192) throw new Error(parser.name + '.txt - champ CSV trop volumineux');
         }
-        if (!header) throw new Error(name + '.txt est vide');
+        if (final && !header) throw new Error(parser.name + '.txt est vide');
+        Object.assign(parser, { row, field, quoted, closed, header, count, pending: text.slice(i) });
+    }
+
+    const parserFor = (required, name) => ({ required, name, row: [], field: '', quoted: false, closed: false, count: 0, pending: '' });
+    function* csv(text, required, name) {
+        yield* csvRows(text, parserFor(required, name), true);
+    }
+
+    async function readTable(entry, decoder, required, collect) {
+        const parser = parserFor(required, entry.name);
+        let size = 0, crc = 0xffffffff;
+        const chunks = entry.method === 8 ? inflated(entry.data) : slices(entry.data);
+        for await (const bytes of chunks) {
+            size += bytes.length;
+            if (size > entry.size) throw new Error('Limite de taille dépassée');
+            for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+            for (const row of csvRows(parser.pending + decoder.decode(bytes, { stream: true }), parser, false)) collect(row);
+        }
+        if (size !== entry.size || ((crc ^ 0xffffffff) >>> 0) !== entry.crc) corrupt();
+        for (const row of csvRows(parser.pending + decoder.decode(), parser, true)) collect(row);
     }
 
     async function build(bytes, plugin, deps) {
@@ -136,8 +179,7 @@
         const decoder = new TextDecoder(plugin.feeds.gtfs.encoding, { fatal: true });
         async function rows(name, columns, collect) {
             if (!files.has(name)) return;
-            const buffer = await unzip(files.get(name), deps.readBytes);
-            for (const row of csv(decoder.decode(buffer), columns.split(' '), name)) collect(row);
+            await readTable(files.get(name), decoder, columns.split(' '), collect);
         }
 
         const routes = dictionary(), stops = dictionary(), calendar = dictionary(), calendarDates = dictionary();
@@ -210,7 +252,7 @@
         await rows('calendar', 'service_id monday tuesday wednesday thursday friday saturday sunday start_date end_date', row => {
             const id = safeId(row.service_id);
             if (!id || !date(row.start_date) || !date(row.end_date) || row.start_date > row.end_date) { skipped++; return; }
-            calendar[id] = fields(row, 'monday tuesday wednesday thursday friday saturday sunday start_date end_date');
+            calendar[id] = fields(row, weekdays);
             period(row.start_date, row.end_date);
         });
         await rows('calendar_dates', 'service_id date exception_type', row => {
@@ -223,12 +265,14 @@
         await rows('stop_times', 'trip_id stop_id stop_sequence arrival_time departure_time', row => {
             const journey = journeys.get(row.trip_id);
             if (!journey || !stops[row.stop_id] || !index(row.stop_sequence)) { skipped++; return; }
-            for (const key of ['arrival_time', 'departure_time']) {
-                if (row[key] && deps.timeSeconds(row[key]) === null) { skipped++; return; }
-                maxStopTime = Math.max(maxStopTime, deps.timeSeconds(row[key]) ?? 0);
-            }
-            journey.stops.push({ ...fields(row, 'stop_id arrival_time departure_time pickup_type drop_off_type shape_dist_traveled'),
-                stop_sequence: +row.stop_sequence, stop_headsign: cleanText(row.stop_headsign) });
+            const arrival = deps.timeSeconds(row.arrival_time), departure = deps.timeSeconds(row.departure_time);
+            if ((row.arrival_time && arrival === null) || (row.departure_time && departure === null)) { skipped++; return; }
+            maxStopTime = Math.max(maxStopTime, arrival ?? 0, departure ?? 0);
+            journey.stops.push({
+                stop_id: row.stop_id, arrival_time: row.arrival_time, departure_time: row.departure_time,
+                pickup_type: row.pickup_type ?? '', drop_off_type: row.drop_off_type ?? '', shape_dist_traveled: row.shape_dist_traveled ?? '',
+                stop_sequence: +row.stop_sequence, stop_headsign: cleanText(row.stop_headsign)
+            });
         });
         await rows('frequencies', 'trip_id start_time end_time headway_secs', row => {
             const journey = journeys.get(row.trip_id);
@@ -239,7 +283,7 @@
                 throw new Error('GTFS - trop de départs générés par les fréquences');
             }
             maxFrequencyTime = Math.max(maxFrequencyTime, end);
-            journey.frequencies.push(fields(row, 'start_time end_time headway_secs exact_times'));
+            journey.frequencies.push(fields(row, frequencyFields));
         });
         await rows('shapes', 'shape_id shape_pt_lat shape_pt_lon shape_pt_sequence', row => {
             const id = safeId(row.shape_id);

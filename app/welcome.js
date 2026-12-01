@@ -1368,7 +1368,7 @@ function applyWelcomeMode() {
     });
     els.overlay.querySelector("#mbf-btn-skip").addEventListener("click", close);
     els.overlay.querySelector("#mbf-btn-donate").addEventListener("click", function () {
-      window.open("https://buymeacoffee.com/mybusfinder", "_blank", "noopener");
+      window.open("https://buymeacoffee.com/becabdev", "_blank", "noopener");
     });
 
     els.authTabs.forEach(function (tab) {

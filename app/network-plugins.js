@@ -13,6 +13,10 @@
     const LOCAL = /\.(?:localhost|local|localdomain|lan|internal|home|corp|arpa|test|invalid|onion|example)$/;
     const has = (value, key) => Object.hasOwn(value, key);
 
+    const safeId = value => typeof value === 'string' && /^[^\s<>"'&`\\]{1,160}$/u.test(value) &&
+        !/[\u0000-\u001f\u007f-\u009f]/u.test(value) && !Object.hasOwn(Object.prototype, value) && value !== 'prototype' ? value : '';
+    const cleanText = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim().slice(0, 500) : '';
+
     function fail(field, message) {
         throw new Error(field + ' - ' + message);
     }
@@ -41,12 +45,12 @@
         const source = string(value, 400, field);
         let url;
         try { url = new URL(source); } catch { fail(field, 'URL HTTPS absolue attendue'); }
-        if (!/^https:\/\/[a-z0-9.-]+(?:\/|$)/i.test(source) || /[\\?#\s]/u.test(source) ||
+        if (!/^https:\/\/[a-z0-9.-]+(?:[/?]|$)/i.test(source) || /[\\#\s]/u.test(source) ||
             url.protocol !== 'https:' || url.username || url.password || url.port ||
             !HOST.test(url.hostname) || LOCAL.test(url.hostname) ||
             /^(?:localhost|metadata|instance-data)(?:\.|$)/.test(url.hostname) ||
             (scope.location?.origin === url.origin && field !== 'metadata.website' && field !== 'metadata.dataLicense')) {
-            fail(field, 'utilisez une URL HTTPS publique, sans port, identifiants, paramètres ni fragment');
+            fail(field, 'utilisez une URL HTTPS publique, sans port, identifiants ni fragment');
         }
         return url.href;
     }
@@ -172,7 +176,8 @@
         return bytes;
     }
 
-    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store', withTiming = false }) {
+    async function publicFetch(url, { signal, limit, timeout = 20000, cache = 'no-store', withTiming = false, redirect = 'error' }) {
+        if (!['error', 'follow'].includes(redirect)) fail('Source', 'politique de redirection invalide');
         const controller = new AbortController();
         const abort = () => controller.abort();
         if (signal?.aborted) abort();
@@ -181,10 +186,11 @@
         const start = withTiming ? performance.now() : null;
         try {
             const response = await fetch(publicURL(url, 'Source'), {
-                mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+                mode: 'cors', credentials: 'omit', redirect, referrerPolicy: 'no-referrer',
                 cache, signal: controller.signal
             });
             if (!response.ok) throw new Error('HTTP ' + response.status);
+            if (response.url) publicURL(response.url, 'Destination de la source');
             if (Number(response.headers.get('content-length')) > limit) {
                 void response.body?.cancel().catch(() => {});
                 throw new Error('Réponse trop volumineuse');
@@ -207,7 +213,7 @@
         }
     }
 
-    const api = { FORMAT, MIME, MAX_FILE, MAX_PLUGINS, FEEDS, validate, parse, feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes };
+    const api = { FORMAT, MIME, MAX_FILE, MAX_PLUGINS, FEEDS, validate, parse, feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes, safeId, cleanText };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else scope.NetworkPlugins = api;
 })(globalThis);

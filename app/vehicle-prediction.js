@@ -117,23 +117,29 @@
         return result;
     }
 
-    function unambiguous(ranked, minGap) {
-        const best = ranked[0];
+    function unambiguous(options, minGap) {
+        let best = options[0];
         if (!best) return null;
-        const alternative = ranked.find(item => Math.abs(item.progress - best.progress) > 75);
-        return alternative && alternative.score - best.score < minGap ? null : best;
+        for (const option of options) if (option.score < best.score) best = option;
+        for (const option of options) {
+            if (option.score - best.score < minGap && Math.abs(option.progress - best.progress) > 75) return null;
+        }
+        return best;
     }
 
     function locateStops(shape, rawStops, stops) {
         const locations = new Map();
         const sequencesByStopId = new Map();
+        const commercial = [];
         const { points } = shape;
         let floor = -Infinity;
         let terminalSequence;
         rawStops.forEach((stop, i) => {
             const sequence = Number(stop.stop_sequence);
             sequencesByStopId.set(stop.stop_id, sequencesByStopId.has(stop.stop_id) ? null : sequence);
-            if (String(stop.drop_off_type) !== '1') terminalSequence = sequence;
+            const dropOff = String(stop.drop_off_type) !== '1';
+            if (dropOff) terminalSequence = sequence;
+            if (dropOff || String(stop.pickup_type) !== '1') commercial.push({ stopId: stop.stop_id, sequence: stop.stop_sequence });
             if (!Object.hasOwn(stops, stop.stop_id)) return;
             const coordinates = stops[stop.stop_id];
             const point = { latitude: number(coordinates.lat), longitude: number(coordinates.lon) };
@@ -153,15 +159,12 @@
                     option.score = option.residual;
                     if (endpoint !== null) option.score += Math.min(30, Math.abs(endpoint - option.progress) * 0.06);
                 }
-                options.sort((a, b) => a.score - b.score);
                 progress = unambiguous(options, 10)?.progress;
             }
             if (progress === undefined) return;
             floor = Math.max(floor, progress);
             locations.set(sequence, { stopId: stop.stop_id, progress: floor });
         });
-        const commercial = rawStops.filter(stop => String(stop.pickup_type) !== '1' || String(stop.drop_off_type) !== '1')
-            .map(stop => ({ stopId: stop.stop_id, sequence: stop.stop_sequence }));
         return { locations, sequencesByStopId, commercial, terminal: locations.get(terminalSequence)?.progress ?? shape.length };
     }
 
@@ -185,11 +188,11 @@
         }
         const ranked = candidates(shape, sample, MATCH_RADIUS);
         const useBearing = bearing !== null && (sample.reportedSpeed >= 1.5 || (continuity !== null && distance(sample, prior) > 12));
+        const projected = Math.max(0, speed || 0) * dt;
         for (const option of ranked) {
             let score = option.residual;
             if (continuity !== null) {
                 const delta = option.progress - continuity;
-                const projected = Math.max(0, speed || 0) * dt;
                 score += Math.min(65, Math.abs(delta - projected) * 0.08);
                 score += clamp((-delta - 15) * 0.6, 0, 85) + clamp((delta - MAX_SPEED * dt - 25) * 0.6, 0, 120);
             }
@@ -205,7 +208,6 @@
             }
             option.score = score;
         }
-        ranked.sort((a, b) => a.score - b.score);
         const match = unambiguous(ranked, 13);
         if (!match || match.residual > (priorMatch ? MATCH_RADIUS : 48)) return null;
         if (continuity === null && sample.reportedSpeed >= 2 && bearing !== null && angleError(bearing, match.bearing) > 105) return null;
