@@ -911,9 +911,9 @@ body::before {
 
 <div class="toast-container" id="toast-container"></div>
 
-<script src="network-plugins.js?v=gtfs-20261130.5"></script>
-<script src="transit.js?v=gtfs-20261201.5"></script>
-<script src="network-plugin-account.js"></script>
+<script src="network-plugins.js?v=mbf2-20261201.2"></script>
+<script src="transit.js?v=mbf2-20261201.2"></script>
+<script src="network-plugin-account.js?v=mbf2-20261201.2"></script>
 <script>
 
         const i18n = {
@@ -998,8 +998,8 @@ body::before {
     window.t = (key, params) => i18n.t(key, params);
 
 const query = new URLSearchParams(location.search);
-const chosenNetwork = query.get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
-const __ACTIVE_NETWORK = NetworkPlugins.networkId(chosenNetwork) ? chosenNetwork : 'palmbus';
+const chosenNetwork = query.get('network') || localStorage.getItem('activeNetwork') || NetworkPlugins.DEFAULT_NETWORK;
+const __ACTIVE_NETWORK = NetworkPlugins.networkId(chosenNetwork) ? chosenNetwork : NetworkPlugins.DEFAULT_NETWORK;
 const customNetwork = NetworkPlugins.customId(__ACTIVE_NETWORK);
 const source = PluginAccounts.embeddedSource(__ACTIVE_NETWORK);
 const state = {

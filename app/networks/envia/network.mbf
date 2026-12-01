@@ -1,0 +1,61 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "envia",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Envia"
+  },
+  "network": {
+    "code": "ENVIA",
+    "area": "ACCM Arles Crau Camargue Montagnette",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#9b0000ff",
+    "logo": "envia/src/logo.png",
+    "logoWhite": "envia/src/whitelogo.png",
+    "map": {
+      "latitude": 43.676489,
+      "longitude": 4.627713,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        43.32,
+        4.42,
+        43.93,
+        5.03
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/52216d2f-072e-4b7d-af0c-15d8d4e98b09"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://accm.plateforme-2cloud.com/api/gtfsrt/2.0/vehiclepositions/ACCM-RSUD-4552-8552-5459/bin",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://accm.plateforme-2cloud.com/api/gtfsrt/2.0/tripupdates/ACCM-RSUD-4552-8552-5459/bin",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/82662/GeoJSON"
+    }
+  },
+  "links": {
+    "ticketShop": "https://carto.palmdeplacements.fr/fr/billetterie"
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "118"
+    },
+    "database": {
+      "networkId": "ENVIA"
+    }
+  }
+}

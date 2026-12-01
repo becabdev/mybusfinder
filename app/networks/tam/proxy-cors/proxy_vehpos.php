@@ -1,3 +1,4 @@
 <?php
-$url = 'https://data.montpellier3m.fr/TAM_MMM_GTFSRT/VehiclePosition.pb';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'vehiclePositions');
 require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

@@ -312,8 +312,8 @@
             } catch (_) {  }
         })();
 
-        const storedNetwork = localStorage.getItem('activeNetwork') || 'palmbus';
-        window.ACTIVE_NETWORK = NetworkPlugins.networkId(storedNetwork) ? storedNetwork : 'palmbus';
+        const storedNetwork = localStorage.getItem('activeNetwork') || NetworkPlugins.DEFAULT_NETWORK;
+        window.ACTIVE_NETWORK = NetworkPlugins.networkId(storedNetwork) ? storedNetwork : NetworkPlugins.DEFAULT_NETWORK;
         let runningPlugin;
         let requestedPlugin = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? window.ACTIVE_NETWORK : null;
         let pluginMapWrite;
@@ -337,7 +337,8 @@
         }
         window.PluginAccount = PluginAccounts.create((state, previous) => {
             window.dispatchEvent(new CustomEvent('mbf-plugins-changed', { detail: { state, previous } }));
-            if (!map) return;
+            // Before main() the network manager does not exist yet; main() registers the current library itself.
+            if (!map || !networkManager) return;
             registerMapNetworks();
             loadFavoriteLines();
             _refreshBottomSheetFavorites();
@@ -348,14 +349,16 @@
             }
         });
         window.PluginAccount.activeSource = id => networkManager?.entries.get(id)?.source ?? null;
-        let pluginAuthReady;
-        const firstPluginAuth = new Promise(resolve => { pluginAuthReady = resolve; });
+        // A timetable or alerts window opened on its own builds the official source with the network's settings.
+        window.PluginAccount.officialFeeds = id => officialEntry(id)?.feeds ?? null;
+        // Custom networks and community packs live in a local library on this device; no account is needed.
+        void window.PluginAccount.open();
+        // Networks that earlier versions kept on BecabConnect are copied once to this device (read only).
         window.addEventListener('mbf-auth-state-changed', ({ detail: { uid } }) => {
-            window.PluginAccount.connect(uid, uid ? firebase.firestore() : null,
-                () => firebase.firestore.FieldValue.serverTimestamp());
-            pluginAuthReady();
+            if (uid) void window.PluginAccount.importFromAccount(uid, firebase.firestore()).catch(error => {
+                console.warn('Import des réseaux du compte impossible', error);
+            });
         });
-        window.firebaseReady.then(ready => { if (!ready) pluginAuthReady(); });
         window.NETWORK_BASE = NetworkPlugins.customId(window.ACTIVE_NETWORK) ? '' : 'networks/' + window.ACTIVE_NETWORK;
 
         window.netPath = function netPath(rel) {
@@ -1045,7 +1048,7 @@
                 icon: "🗺️", label: networkText('myNetworks'), onclick: openNetworkSwitcher
             });
             FluentSettingsMenu.addSubmenu("general", "customNetworks", {
-                icon: "🚌", label: "Mes réseaux personnalisés", description: "Network Studio et fichiers .mbf",
+                icon: "🚌", label: "Mes packs et réseaux personnalisés", description: "Packs, Network Studio et fichiers .mbf",
                 onclick: () => NetworkStudio.open()
             });
 
@@ -1385,10 +1388,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
 let networkEpoch = 0;
 let globalSettings = {};
-let settingsCache = null;
-let settingsRequest = null;
-const CACHE_DURATION = 5 * 60 * 1000;
-
 function getSetvar() {
     if (runningPlugin) {
         const { network, metadata } = runningPlugin;
@@ -1400,44 +1399,21 @@ function getSetvar() {
         };
         return Promise.resolve(globalSettings);
     }
-    const catalogSettings = __networksIndexCache?.groups.flatMap(group => group.networks)
-        .find(network => network.id === window.ACTIVE_NETWORK)?.settings;
-    if (catalogSettings) {
-        globalSettings = { colorbkg: catalogSettings.theme?.maincolor, view: catalogSettings.map?.defaultzoom,
-            nomdureseau: catalogSettings.networkname, boutique: catalogSettings.linkboutique || '' };
-        window.boutiqueAvailable = /^https?:\/\//i.test(globalSettings.boutique);
-        return Promise.resolve(globalSettings);
+    // Official networks: every setting comes from the network document of the official pack.
+    const official = officialEntry(window.ACTIVE_NETWORK)?.document;
+    if (official) {
+        const { network, links } = official;
+        const position = network.map;
+        globalSettings = {
+            colorbkg: network.defaultColor, nomdureseau: network.code || official.id, boutique: links?.ticketShop || '',
+            view: position ? '[' + position.latitude + ', ' + position.longitude + '], ' + position.zoom : ''
+        };
+    } else {
+        // No readable official pack (first start without connection): the map keeps its neutral defaults.
+        globalSettings = { colorbkg: globalSettings.colorbkg || '', nomdureseau: globalSettings.nomdureseau || '', boutique: '', view: '' };
     }
-    if (settingsCache?.until > Date.now()) return Promise.resolve(settingsCache.data);
-    if (settingsRequest) return settingsRequest;
-    const epoch = networkEpoch;
-    const files = {
-        colorbkg: 'theme/maincolor.txt', view: 'map/defaultzoom.txt',
-        nomdureseau: 'networkname.txt', boutique: 'linkboutique.txt'
-    };
-    settingsRequest = Promise.all(Object.entries(files).map(async ([key, file]) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6000);
-        try {
-            const response = await fetch(netPath('setvar/settings/' + file), { signal: controller.signal });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return [key, (await response.text()).trim()];
-        } catch (error) {
-            console.warn('Paramètre réseau indisponible', key, error);
-            return [key, globalSettings[key] || ''];
-        } finally {
-            clearTimeout(timer);
-        }
-    })).then(entries => {
-        const data = Object.fromEntries(entries);
-        if (epoch === networkEpoch) {
-            globalSettings = data;
-            window.boutiqueAvailable = /^https?:\/\//i.test(data.boutique);
-            settingsCache = { data, until: Date.now() + (data.view && data.nomdureseau ? CACHE_DURATION : 30000) };
-        }
-        return data;
-    }).finally(() => { if (epoch === networkEpoch) settingsRequest = null; });
-    return settingsRequest;
+    window.boutiqueAvailable = /^https?:\/\//i.test(globalSettings.boutique);
+    return Promise.resolve(globalSettings);
 }
 
 let map;
@@ -4464,263 +4440,45 @@ function closePopup() {
 
 
 
+// Vehicle properties come from the MBF `vehicles` documents of the network's pack. They are loaded when the
+// network first displays vehicles and indexed once, so every GTFS-RT update looks a vehicle up in constant time.
 async function loadVehicleModels(entry) {
-    const network = entry.id;
     const signal = entry.source.signal;
-    const vehicleModels = entry.models = {};
-    const vehicleTypes = entry.vehicleTypes = Object.fromEntries(['elec', 'hybrid', 'gnv', 'usb', 'clim'].map(type => [type, new Set()]));
-    const key = 'vehicleData_' + network;
+    const pending = entry.models = { pending: true };
     try {
-        const cached = await CacheManager.get(key);
-        if (signal.aborted) return;
-        if (cached) {
-            Object.assign(vehicleModels, cached.models);
-            Object.assign(vehicleTypes, cached.types);
-            entry.modelLookups?.clear();
-            scheduleTransportRender(network);
-        }
-        const { data } = await Transit.limitedRequest(networkAsset(network, 'setvar/vehicules/index.php'), { signal, background: true }, 8000);
-        const files = Array.isArray(data) ? data.filter(file => typeof file === 'string' && /^[a-z0-9_-]+\.txt$/i.test(file)) : [];
-        if (cached && files.length === Object.keys(cached.models).length &&
-            files.every(file => Object.hasOwn(cached.models, file.slice(0, -4)))) return;
-        if (signal.aborted) return;
-        for (const key of Object.keys(vehicleModels)) delete vehicleModels[key];
-        for (const vehicles of Object.values(vehicleTypes)) vehicles.clear();
-        for (let offset = 0; offset < files.length && !signal.aborted; offset += 8) {
-            const batch = files.slice(offset, offset + 8);
-            await Promise.allSettled(batch.map(file => loadVehicleModelFileOptimized(entry, file, signal)));
-        }
-        if (!signal.aborted) {
-            entry.modelLookups?.clear();
-            scheduleTransportRender(network);
-            if (files.length === Object.keys(vehicleModels).length) {
-                await CacheManager.set(key, { models: vehicleModels, types: vehicleTypes });
-            }
-        }
+        const index = await NetworkPacks.loadVehicleIndex(entry.packSource, entry.document, { signal });
+        if (signal.aborted || entry.models !== pending) return;
+        entry.models = index || { size: 0 };
+        entry.vehicleIndex = index;
+        entry.vehicleTypes = index?.types || null;
+        if (index?.size) scheduleTransportRender(entry.id);
     } catch (error) {
         if (!signal.aborted) console.warn('Modèles de véhicules indisponibles', error);
     }
 }
 
-async function loadVehicleModelFileOptimized(entry, fileName, signal) {
-    try {
-        const { data: content } = await Transit.limitedRequest(networkAsset(entry.id, `setvar/vehicules/${fileName}`), { signal, text: true, background: true }, 8000);
-        if (signal.aborted) return;
-        const lines = content.split('\n')
-            .map(line => line.trim())
-            .filter(line => line !== '');
-        
-        if (lines.length < 8) {
-            throw new Error(`Format invalide - ${lines.length} lignes trouvées, 8 minimum requis`);
-        }
-        
-        const [modelName, thumbnailPath, ...paramLines] = lines;
-        const vehicleIds = lines.slice(8);
-        
-        const params = {
-            isElectric: parseParamValueFast(paramLines[0]),       
-            isHybrid: parseParamValueFast(paramLines[1]),       
-            isGnv: parseParamValueFast(paramLines[2]),     
-            isUsbPlugs: parseParamValueFast(paramLines[3]),  
-            isAirConditioned: parseParamValueFast(paramLines[4]), 
-            isHeatingUnit: parseParamValueFast(paramLines[5])
-        };
-        
-        const modelKey = fileName.slice(0, -4); // Plus rapide que replace
-        
-        entry.models[modelKey] = {
-            name: modelName,
-            thumbnail: networkAsset(entry.id, thumbnailPath),
-            params: params,
-            vehicles: new Set(vehicleIds)
-        };
-        
-        // Mise à jour des types de véhicules en une seule passe
-        updateVehicleTypes(entry.vehicleTypes, vehicleIds, params);
-        
-    } catch (error) {
-        if (!signal.aborted) console.warn(`Modèle de véhicule indisponible ${fileName}`, error);
-        throw error; // Re-lancer pour Promise.allSettled
-    }
-}
-
-// Version optimisée du parsing des paramètres
-function parseParamValueFast(paramLine) {
-    const equalIndex = paramLine.indexOf('=');
-    if (equalIndex === -1) return false;
-    
-    const value = paramLine.slice(equalIndex + 1);
-    return value === 'true'; // Plus rapide que toLowerCase()
-}
-
-// Mise à jour optimisée des types de véhicules
-function updateVehicleTypes(vehicleTypes, vehicleIds, params) {
-    if (params.isElectric) {
-        vehicleIds.forEach(id => vehicleTypes['elec'].add(id));
-    }
-    if (params.isHybrid) {
-        vehicleIds.forEach(id => vehicleTypes['hybrid'].add(id));
-    }
-    if (params.isGnv) {
-        vehicleIds.forEach(id => vehicleTypes['gnv'].add(id));
-    }
-    if (params.isUsbPlugs) {
-        vehicleIds.forEach(id => vehicleTypes['usb'].add(id));
-    }
-    if (params.isAirConditioned || params.isHeatingUnit) {
-        vehicleIds.forEach(id => vehicleTypes['clim'].add(id));
-    }
-}
-
-// ==================== CACHE OPTIMISÉ ====================
+// ==================== CACHE DES ANCIENS MODÈLES ====================
+// The text vehicle models of earlier versions were cached in IndexedDB. The MBF vehicles documents use the HTTP
+// cache instead; this database is only deleted.
 const CacheManager = {
     dbName: 'MyBusFinderCache',
-    version: 1,
-    
-    openDB() {
-        if (this.connection) return this.connection;
-        this.connection = new Promise((resolve, reject) => {
-            const request = indexedDB.open(this.dbName, this.version);
-            
-            request.onerror = () => reject(request.error);
-            request.onsuccess = () => {
-                const db = request.result;
-                db.onversionchange = () => {
-                    db.close();
-                    this.connection = null;
-                };
-                resolve(db);
-            };
-            
-            request.onupgradeneeded = (event) => {
-                const db = event.target.result;
-                if (!db.objectStoreNames.contains('vehicles')) {
-                    db.createObjectStore('vehicles');
-                }
-            };
-        }).catch(error => {
-            this.connection = null;
-            throw error;
-        });
-        return this.connection;
-    },
-    
-    async get(key) {
-        try {
-            const db = await this.openDB();
-            return await new Promise((resolve, reject) => {
-                const transaction = db.transaction(['vehicles'], 'readonly');
-                const store = transaction.objectStore('vehicles');
-                const request = store.get(key);
-                
-                request.onsuccess = () => {
-                    const result = request.result;
-                    if (result && Date.now() - result.timestamp < 24 * 60 * 60 * 1000) {
-                        resolve(this.deserialize(result.data));
-                    } else {
-                        resolve(null);
-                    }
-                };
-                request.onerror = () => reject(request.error);
-            });
-        } catch (error) {
-            console.warn('Cache read error:', error);
-            return null;
-        }
-    },
-    
-    async set(key, data) {
-        try {
-            const serialized = this.serialize(data);
-            const db = await this.openDB();
-            
-            return await new Promise((resolve, reject) => {
-                const transaction = db.transaction(['vehicles'], 'readwrite');
-                const store = transaction.objectStore('vehicles');
-                const request = store.put({
-                    data: serialized,
-                    timestamp: Date.now()
-                }, key);
-                
-                request.onsuccess = () => resolve();
-                request.onerror = () => reject(request.error);
-            });
-        } catch (error) {
-            console.warn('Cache write error:', error);
-        }
-    },
-    
-    serialize(data) {
-        const result = {
-            models: {},
-            types: {}
-        };
-        
-        for (const [key, model] of Object.entries(data.models)) {
-            result.models[key] = {
-                ...model,
-                vehicles: Array.from(model.vehicles)
-            };
-        }
-        
-        for (const [type, vehicles] of Object.entries(data.types)) {
-            result.types[type] = Array.from(vehicles);
-        }
-        
-        return result;
-    },
-    
-    deserialize(data) {
-        const models = {};
-        const types = {
-            elec: new Set(),
-            hybrid: new Set(),
-            gnv: new Set(),
-            usb: new Set(),
-            clim: new Set()
-        };
-        
-        for (const [key, model] of Object.entries(data.models)) {
-            models[key] = {
-                ...model,
-                vehicles: new Set(model.vehicles)
-            };
-        }
-        
-        for (const [type, vehicles] of Object.entries(data.types)) {
-            types[type] = new Set(vehicles);
-        }
-        
-        return { models, types };
-    },
-    
-    async clear() {
-        const db = await this.openDB();
-        return new Promise((resolve, reject) => {
-            const transaction = db.transaction(['vehicles'], 'readwrite');
-            const store = transaction.objectStore('vehicles');
-            const request = store.clear();
-            
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
+    clear() {
+        return new Promise(resolve => {
+            try {
+                const request = indexedDB.deleteDatabase(this.dbName);
+                request.onsuccess = request.onerror = request.onblocked = () => resolve();
+            } catch {
+                resolve();
+            }
         });
     }
 };
 
-function getVehicleModel(parkNumber, network) {
-    const entry = networkManager?.entries.get(network);
-    if (!entry?.models) return null;
-    const cache = entry.modelLookups ||= new Map();
-    const id = String(parkNumber);
-    if (cache.has(id)) return cache.get(id);
-    if (cache.size >= 4096) cache.delete(cache.keys().next().value);
-    const model = Object.values(entry.models).find(model => model.vehicles.has(id)) || null;
-    cache.set(id, model);
-    return model;
+function getVehicleModel(parkNumber, network, vehicleId) {
+    return networkManager?.entries.get(network)?.vehicleIndex?.model(parkNumber, vehicleId) ?? null;
 }
 
 async function clearVehicleCache() {
-    for (const entry of networkManager?.entries.values() || []) entry.modelLookups?.clear();
     try {
         await CacheManager.clear();
     } catch (error) {
@@ -4772,7 +4530,7 @@ function getVehicleOptionsBadges(model) {
         if (model != null) {
             badges += `<span style="${badgeStyle}">
                 <svg class="${svgStyle}" width="17" version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"> <path d="M10.5026 5.01692L9.96661 3.65785C9.62068 2.78072 8.37933 2.78072 8.03339 3.65784L6.96137 6.37599C6.85576 6.64378 6.64378 6.85575 6.37599 6.96137L3.65785 8.03339C2.78072 8.37932 2.78072 9.62067 3.65784 9.96661L6.37599 11.0386C6.64378 11.1442 6.85575 11.3562 6.96137 11.624L8.03339 14.3422C8.37932 15.2193 9.62067 15.2193 9.96661 14.3422L11.0386 11.624C11.1442 11.3562 11.3562 11.1442 11.624 11.0386L14.3422 9.96661C15.2193 9.62068 15.2193 8.37933 14.3422 8.03339L12.9831 7.49738" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path> <path d="M16.4885 13.3481C16.6715 12.884 17.3285 12.884 17.5115 13.3481L18.3121 15.3781C18.368 15.5198 18.4802 15.632 18.6219 15.6879L20.6519 16.4885C21.116 16.6715 21.116 17.3285 20.6519 17.5115L18.6219 18.3121C18.4802 18.368 18.368 18.4802 18.3121 18.6219L17.5115 20.6519C17.3285 21.116 16.6715 21.116 16.4885 20.6519L15.6879 18.6219C15.632 18.4802 15.5198 18.368 15.3781 18.3121L13.3481 17.5115C12.884 17.3285 12.884 16.6715 13.3481 16.4885L15.3781 15.6879C15.5198 15.632 15.632 15.5198 15.6879 15.3781L16.4885 13.3481Z" stroke="currentColor" stroke-width="1.5"></path> </g></svg>
-                <span style="${textStyle}">${model.name}</span>
+                <span style="${textStyle}">${escapeTransitHtml(model.name)}</span>
             </span> `;
         }
 
@@ -4818,13 +4576,13 @@ function getVehicleOptionsBadges(model) {
 }
 
 function getVehicleBrandHtml(model) {
-    if (model) {
+    if (model?.thumbnail) {
         return `
             <div class="vehicle-model">
 
-                <img src="${model.thumbnail}" 
+                <img src="${escapeTransitHtml(model.thumbnail)}" referrerpolicy="no-referrer" 
                      onerror="this.style.display='none';" 
-                     alt="${model.name}" 
+                     alt="${escapeTransitHtml(model.name)}" 
                      class="vehicle-thumbnail"  />
             </div>
         `;
@@ -4835,13 +4593,12 @@ function getVehicleBrandHtml(model) {
 
 function getVehicleBrandHtmlLight(parkNumber, network) {
     const model = getVehicleModel(parkNumber, network);
-    const defaultImagePath = "src/generic.png";
     
-    if (model) {
+    if (model?.thumbnail) {
         return `
-            <img src="${model.thumbnail}" 
+            <img src="${escapeTransitHtml(model.thumbnail)}" referrerpolicy="no-referrer" 
                 onerror="this.style.display='none';" 
-                alt="Thumbnail ${model.name}" 
+                alt="Thumbnail ${escapeTransitHtml(model.name)}" 
                 class="vehicle-thumbnaill"  />
         `;
     }
@@ -8129,9 +7886,12 @@ function updateMenu() {
 
 
 const favoriteLines = new Set();
+// Migration adapter: before the multi-network version, favourites had no network suffix and belonged to Palm Bus.
+// They are still read for that network only and are never rewritten.
+const LEGACY_UNSCOPED_NETWORK = 'palmbus';
 function readFavoriteList(key, id) {
     try {
-        const legacy = id === 'palmbus' && key !== 'favoriteStops' ? localStorage.getItem(key) : null;
+        const legacy = id === LEGACY_UNSCOPED_NETWORK && key !== 'favoriteStops' ? localStorage.getItem(key) : null;
         const values = JSON.parse(readNetworkPreference(key, id) ?? legacy ?? '[]');
         return Array.isArray(values) ? values : [];
     } catch { return []; }
@@ -10229,7 +9989,7 @@ function startRenderPass(entry) {
     const now = Date.now() / 1000;
     const updates = vehicleTripUpdates(entry.trips, now);
     void loadCurrentVehicleJourneys(entry, updates);
-    const core = entry.core || (entry.fallbackCore ||= { stops: Object.create(null), timezone: Transit.timezone(null, entry.id) });
+    const core = entry.core || (entry.fallbackCore ||= { stops: Object.create(null), timezone: Transit.timezone(null, entry.feeds?.timezone || entry.plugin?.network.timezone) });
     const prediction = entry.plugin?.options.positionPrediction === false ? null : vehiclePrediction;
     const geometry = prediction ? predictionGeometry(entry) : null;
     // Vehicles inside the viewport come first so that they are the first to appear.
@@ -11530,8 +11290,7 @@ window.addEventListener('message', function(event) {
 
     if (event.data.type === 'boutique') {
         const id = openVehicleMarker?._network || reportNetworkId;
-        const boutiqueLink = id ? __networksIndexCache?.groups?.flatMap(group => group.networks)
-            .find(network => network.id === id)?.settings?.linkboutique : globalSettings.boutique;
+        const boutiqueLink = id ? networkManager?.entries.get(id)?.document?.links?.ticketShop : globalSettings.boutique;
         if (!/^https?:\/\//i.test(boutiqueLink || '')) {
             showFluentPopup({
                 title: t('noboutique'),
@@ -11825,11 +11584,12 @@ async function _performLogout() {
 
 window.logoutUser = logoutUser;
 
+// Every network comes from a pack (the official packs shipped with the application, the community packs of the
+// account) or is an individual network of the account; the engine treats them alike.
 function registerMapNetworks() {
-    const official = MultiNetwork.officialEntries(__networksIndexCache);
-    if (!official.length) official.push({ id: 'palmbus', name: 'Palm Bus', region: 'Cannes Pays de Lérins',
-        location: MultiNetwork.mapPosition(globalSettings.view), alerts: true });
-    networkManager.register([...official, ...MultiNetwork.customEntries(window.PluginAccount.state.entries, NetworkPlugins)]);
+    const { packs, entries } = window.PluginAccount.state;
+    networkManager.register([...officialPacksState.entries, ...NetworkPacks.communityEntries(packs),
+        ...NetworkPacks.individualEntries(entries)]);
 }
 
 function updateMapNetworkContext() {
@@ -11859,7 +11619,7 @@ function updateNetworkContext(context) {
         if (!entry.live) continue;
         mountNetworkStatic(entry);
         if (entry.id === explicitNetwork && entry.clusters?.length) queueMicrotask(() => centerDiscoveredNetwork(entry));
-        if (!entry.plugin && entry.positions && !entry.models) void loadVehicleModels(entry);
+        if (entry.packSource && entry.positions && !entry.models) void loadVehicleModels(entry);
     }
     window._stopClusters = context.networks.flatMap(entry => entry.clusters || []);
     _refreshBottomSheetGreeting();
@@ -11876,7 +11636,8 @@ function updateNetworkContext(context) {
     const nearbyReports = context.networks.filter(entry => !entry.plugin && entry.location)
         .sort((a, b) => distanceToNetwork(a) - distanceToNetwork(b));
     reportNetworkId = nearbyReports[0]?.id;
-    document.getElementById('bs-report-section').hidden = !reportNetworkId;
+    const reportSection = document.getElementById('bs-report-section');
+    if (reportSection) reportSection.hidden = !reportNetworkId;
     const reportedNetworks = new Set(nearbyReports.map(entry => entry.id));
     if (reportNetworks.size !== reportedNetworks.size || [...reportedNetworks].some(id => !reportNetworks.has(id))) {
         reportNetworks = reportedNetworks;
@@ -11937,7 +11698,7 @@ function networkDataChanged(kind, entry) {
         removeRouteGeometry(entry);
         entry.geometryRequest = entry.serviceRequest = entry.journeyRequest = null;
         entry.departureRequests?.clear();
-        entry.journeys = entry.models = entry.vehicleTypes = entry.modelLookups = null;
+        entry.journeys = entry.models = entry.vehicleTypes = entry.vehicleIndex = null;
         entry.journeyRetryAt = entry.geometryRetryAt = 0;
         entry.predictionGeometry?.request?.abort();
         entry.predictionGeometry = null;
@@ -12000,7 +11761,7 @@ function networkDataChanged(kind, entry) {
             void trackVehicleService(entry, ids);
             entry.nextServiceUpdate = time + 30000;
         }
-        if (!entry.plugin && !entry.models) void loadVehicleModels(entry);
+        if (entry.packSource && !entry.models) void loadVehicleModels(entry);
     } else if (kind === 'trips') {
         updateTripExpiry(Date.now() / 1000);
         refreshVisiblePassages();
@@ -12014,6 +11775,19 @@ function networkDataChanged(kind, entry) {
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
     MenuManager.container && MenuManager._updateContextMessage();
+}
+
+// Data written by earlier versions that the pack architecture no longer uses. Identifiers, favourites, activation
+// choices and map positions are unchanged and need no migration. The step is idempotent and only marked as done
+// once it has completed, so an interrupted run is simply repeated.
+const USER_DATA_VERSION = '2';
+function migrateUserData() {
+    if (localStorage.getItem('mbfUserDataVersion') === USER_DATA_VERSION) return;
+    requestIdleCallback(() => {
+        void CacheManager.clear().then(() => {
+            try { localStorage.setItem('mbfUserDataVersion', USER_DATA_VERSION); } catch { /* Retried at the next start. */ }
+        });
+    }, { timeout: 10000 });
 }
 
 function main() {
@@ -12030,6 +11804,7 @@ function main() {
     });
     registerMapNetworks();
     _refreshBottomSheetFavorites();
+    migrateUserData();
     void Transit.request('networks/coverage.php', { cache: 'default' }, 6000)
         .then(({ data }) => networkManager.applyCoverage(data)).catch(() => {});
     loadFavoriteLines();
@@ -12109,13 +11884,11 @@ window.addEventListener('pagehide', event => {
 let startingNetwork = true;
 document.addEventListener('DOMContentLoaded', async () => {
     try {
-        // The built-in default is safe to start while the catalogue loads.
-        const index = await loadNetworksIndex().catch(error => {
-            console.warn('Sélecteur de réseaux indisponible', error);
-            return null;
-        });
+        const official = await loadOfficialPacks();
+        // The official packs usually come from the local copy at once: let the other start-up handlers (bottom sheet,
+        // report section…) run first, as they did while the catalogue was downloaded.
+        await new Promise(resolve => setTimeout(resolve));
         if (requestedPlugin) {
-            await Promise.race([firstPluginAuth, new Promise(resolve => setTimeout(resolve, 3000))]);
             await window.PluginAccount.ready;
             const record = window.PluginAccount.find(requestedPlugin);
             if (record?.enabled) {
@@ -12126,8 +11899,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
         if (!runningPlugin && (NetworkPlugins.customId(window.ACTIVE_NETWORK) ||
-            (index && !index.groups.some(group => group.networks.some(network => network.id === window.ACTIVE_NETWORK))))) {
-            const fallback = index?.default || 'palmbus';
+            (official.entries.length && !officialEntry(window.ACTIVE_NETWORK)))) {
+            const fallback = official.defaultNetwork;
             window.ACTIVE_NETWORK = fallback;
             window.NETWORK_BASE = 'networks/' + fallback;
             localStorage.setItem('activeNetwork', fallback);
@@ -12176,21 +11949,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-let __networksIndexCache = null;
-let __networksIndexRequest;
-
-async function loadNetworksIndex() {
-    if (__networksIndexCache) return __networksIndexCache;
-    if (!__networksIndexRequest) {
-        __networksIndexRequest = Transit.request('networks-index.json', { cache: 'default' }, 6000)
-            .then(({ data }) => {
-                if (!Array.isArray(data?.groups)) throw new Error('Catalogue réseaux invalide');
-                __networksIndexCache = data;
-                return data;
-            }).finally(() => { __networksIndexRequest = null; });
+// Official networks: the packs shipped with the application. The start uses the copy validated during the previous
+// visit (no request on the start path); the packs are revalidated a few seconds later in the background (single
+// low-priority request) and a changed network document replaces its network live. Without a copy (first start),
+// the packs are requested at once, through the bundle preloaded by index.html.
+const officialNetworks = new Map();
+let officialPacksState = { packs: [], entries: [], defaultNetwork: NetworkPlugins.DEFAULT_NETWORK };
+function applyOfficialPacks(packs) {
+    const entries = NetworkPacks.officialEntries(packs);
+    officialNetworks.clear();
+    for (const entry of entries) officialNetworks.set(entry.id, entry);
+    for (const pack of packs) {
+        for (const problem of pack.problems) console.warn('Pack ' + pack.id + ' - ' + problem.path + ' : ' + problem.message);
     }
-    return __networksIndexRequest;
+    const preferred = packs.map(pack => pack.defaultNetwork).find(id => officialNetworks.has(id));
+    officialPacksState = { packs, entries, defaultNetwork: preferred || entries[0]?.id || NetworkPlugins.DEFAULT_NETWORK };
+    return officialPacksState;
 }
+const officialPacksRequest = NetworkPacks.loadOfficial({ preferSnapshot: true }).then(({ packs, fromSnapshot, refresh }) => {
+    if (fromSnapshot && !refresh) console.warn('Réseaux officiels lus depuis la dernière copie valide');
+    applyOfficialPacks(packs);
+    // The revalidation waits until the first vehicles had time to load: it never competes with them.
+    if (refresh) setTimeout(() => requestIdleCallback(() => refresh().then(({ packs: fresh, changed }) => {
+        if (!changed) return;
+        applyOfficialPacks(fresh);
+        if (networkManager) registerMapNetworks();
+    }).catch(error => console.warn('Revalidation des réseaux officiels impossible', error)), { timeout: 5000 }), 4000);
+    return officialPacksState;
+}).catch(error => {
+    console.warn('Réseaux officiels indisponibles', error);
+    return officialPacksState;
+});
+
+function loadOfficialPacks() {
+    return officialPacksRequest;
+}
+
+function officialEntry(id) {
+    return officialNetworks.get(id) || null;
+}
+// Used by the pack installation screen to point out community networks that reuse an official identifier.
+window.officialNetworkIds = () => [...officialNetworks.keys()];
 
 function selectNetwork(networkId) {
     requestedPlugin = null;
@@ -12202,14 +12001,15 @@ let queuedNetworkSwitch;
 function _updateNetworkChromeForSwitch(newId) {
     // Update favicon / apple-touch-icon to new network's logo
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
-    const logo = NetworkPlugins.customId(newId) ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png';
+    const official = officialEntry(newId);
+    const logo = official?.logo || (NetworkPlugins.customId(newId) ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png');
     if (apple) apple.href = logo;
     const favicon = document.querySelector('link[rel="icon"]');
     if (favicon) favicon.href = logo;
 
     // Refresh the loading-screen logo.
     const logoscr = document.getElementById('logoscr');
-    if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
+    if (logoscr) logoscr.src = official?.logoWhite || (NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png');
 }
 
 async function softSwitchNetwork(id, fromHistory = false, refresh = false) {
@@ -12386,19 +12186,32 @@ const changingPlugins = new Set();
 async function setNetworkActivation(entries, value) {
     networkManager.setOfficial(entries.filter(entry => !entry.plugin).map(entry => entry.id), value);
     const account = window.PluginAccount;
-    const changes = entries.filter(entry => entry.record && account.state.status === 'synced' &&
+    const synced = () => account.state.status === 'ready';
+    const changes = entries.filter(entry => entry.record && synced(entry) &&
         !changingPlugins.has(entry.id) && networkManager.enabled(entry) !== value);
     for (const entry of changes) {
         changingPlugins.add(entry.id);
         networkManager.setCustom(entry.id, value);
     }
-    await Promise.all(changes.map(async entry => {
-        try { await account.change(entry.record, value); }
+    // The networks of one community pack change in a single account transaction.
+    const operations = [];
+    const packs = new Map();
+    for (const entry of changes) {
+        const pack = entry.record.pack;
+        if (!pack) operations.push([[entry], () => account.change(entry.record, value)]);
+        else if (packs.has(pack)) packs.get(pack).push(entry);
+        else packs.set(pack, [entry]);
+    }
+    for (const [pack, group] of packs) {
+        operations.push([group, () => account.setPackNetworks(pack, group.map(entry => entry.plugin.id), value)]);
+    }
+    await Promise.all(operations.map(async ([group, run]) => {
+        try { await run(); }
         catch (error) {
-            networkManager.setCustom(entry.id, undefined);
+            for (const entry of group) networkManager.setCustom(entry.id, undefined);
             toastBottomRight?.error?.(error.message);
         } finally {
-            changingPlugins.delete(entry.id);
+            for (const entry of group) changingPlugins.delete(entry.id);
             networkSettingsView?.();
         }
     }));
@@ -12434,7 +12247,7 @@ function openNetworkSwitcher() {
 
     const search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = 'Rechercher un réseau ou une zone';
+    search.placeholder = 'Rechercher un réseau ou un pack';
     search.setAttribute('aria-label', search.placeholder);
 
     const actions = document.createElement('div');
@@ -12452,11 +12265,27 @@ function openNetworkSwitcher() {
 
     const footer = document.createElement('footer');
     footer.className = 'network-settings-footer';
-    footer.append(button('Gérer les réseaux personnalisés', async () => {
+    footer.append(button('Gérer les packs et réseaux personnalisés', async () => {
         await closeNetworkSwitcher();
         NetworkStudio.open();
     }));
     dialog.append(header, body, footer);
+
+    function createSwitch(label, onChange, tristate = false) {
+        const switchControl = document.createElement('label');
+        switchControl.className = 'network-settings-switch';
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        // A pack can be partly enabled: it keeps the native checkbox role, which exposes the mixed state.
+        if (!tristate) toggle.setAttribute('role', 'switch');
+        toggle.setAttribute('aria-label', label);
+        toggle.onchange = onChange;
+        const track = document.createElement('span');
+        track.className = 'network-settings-switch-track';
+        track.setAttribute('aria-hidden', 'true');
+        switchControl.append(toggle, track);
+        return { switchControl, toggle };
+    }
 
     function createRow(entry) {
         const row = document.createElement('div');
@@ -12486,67 +12315,199 @@ function openNetworkSwitcher() {
         const center = button('Centrer', () => selectNetwork(entry.id));
         center.setAttribute('aria-label', 'Centrer sur ' + entry.name);
 
-        const switchControl = document.createElement('label');
-        switchControl.className = 'network-settings-switch';
-        const toggle = document.createElement('input');
-        toggle.type = 'checkbox';
-        toggle.setAttribute('role', 'switch');
-        toggle.setAttribute('aria-label', 'Afficher ' + entry.name);
-        toggle.dataset.network = entry.id;
-        toggle.onchange = () => {
+        const { switchControl, toggle } = createSwitch('Afficher ' + entry.name, () => {
             const current = networkManager.entries.get(entry.id);
             if (current) void setNetworkActivation([current], toggle.checked);
-        };
-        const track = document.createElement('span');
-        track.className = 'network-settings-switch-track';
-        track.setAttribute('aria-hidden', 'true');
-        switchControl.append(toggle, track);
+        });
+        toggle.dataset.network = entry.id;
         row.append(identity, center, switchControl);
-        return { row, center, toggle, text: normalizedSearch(entry.name + ' ' + (entry.region || '')) };
+        const network = entry.document?.network || {};
+        return { row, center, toggle, text: normalizedSearch([entry.name, entry.region, network.city, network.area, network.region].join(' ')) };
+    }
+
+    // Packs are folded by default; the networks a user unfolds stay unfolded on this device.
+    const expandedKey = 'mbfExpandedPacks';
+    let expanded;
+    try { expanded = new Set(JSON.parse(localStorage.getItem(expandedKey) || '[]')); } catch { expanded = new Set(); }
+    const saveExpanded = () => {
+        try { localStorage.setItem(expandedKey, JSON.stringify([...expanded])); } catch { /* Kept for this window only. */ }
+    };
+    function createPack(pack, entries) {
+        const section = document.createElement('section');
+        section.className = 'network-pack';
+        section.dataset.pack = pack.key;
+        const headerRow = document.createElement('div');
+        headerRow.className = 'network-pack-header';
+        const expander = document.createElement('button');
+        expander.type = 'button';
+        expander.className = 'network-pack-expander ripple-container';
+        const list = document.createElement('div');
+        list.className = 'network-pack-networks';
+        list.id = 'network-pack-' + Math.random().toString(36).slice(2);
+        expander.setAttribute('aria-controls', list.id);
+        const chevron = document.createElement('span');
+        chevron.className = 'network-pack-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+        chevron.textContent = '▶';
+        const identity = document.createElement('span');
+        identity.className = 'network-settings-identity';
+        const nameRow = document.createElement('span');
+        nameRow.className = 'network-pack-name';
+        const name = document.createElement('strong');
+        name.textContent = pack.name;
+        const badge = document.createElement('span');
+        badge.className = 'network-pack-badge';
+        badge.dataset.official = String(pack.official);
+        badge.textContent = pack.official ? 'Officiel' : 'Communautaire';
+        nameRow.append(name, badge);
+        const count = document.createElement('small');
+        identity.append(nameRow, count);
+        expander.append(chevron);
+        if (pack.icon) {
+            const icon = document.createElement('img');
+            icon.className = 'network-settings-logo';
+            icon.alt = '';
+            icon.width = icon.height = 34;
+            icon.loading = 'lazy';
+            icon.referrerPolicy = 'no-referrer';
+            icon.src = pack.icon;
+            icon.onerror = () => { icon.hidden = true; };
+            expander.append(icon);
+        }
+        expander.append(identity);
+        expander.onclick = () => {
+            if (search.value.trim()) return;
+            if (expanded.has(pack.key)) expanded.delete(pack.key); else expanded.add(pack.key);
+            saveExpanded();
+            networkSettingsView();
+        };
+
+        const info = document.createElement('div');
+        info.className = 'network-pack-info';
+        info.hidden = true;
+        info.id = list.id + '-info';
+        const details = [
+            pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
+            pack.description, pack.author && 'Auteur déclaré · ' + pack.author, pack.version && 'Version ' + pack.version,
+            pack.license && 'Licence · ' + pack.license, entries.length + ' réseau' + (entries.length > 1 ? 'x' : '')
+        ].filter(Boolean);
+        for (const text of details) {
+            const line = document.createElement('p');
+            line.textContent = text;
+            info.append(line);
+        }
+        if (pack.homepage) {
+            const link = document.createElement('a');
+            link.href = pack.homepage;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.referrerPolicy = 'no-referrer';
+            link.textContent = 'Site du pack';
+            info.append(link);
+        }
+        const infoButton = button('i', () => {
+            info.hidden = !info.hidden;
+            infoButton.setAttribute('aria-expanded', String(!info.hidden));
+        });
+        infoButton.setAttribute('aria-expanded', 'false');
+        infoButton.setAttribute('aria-controls', info.id);
+        infoButton.setAttribute('aria-label', 'Informations sur ' + pack.name);
+        infoButton.title = 'Informations';
+        infoButton.classList.add('network-pack-info-button');
+        const { switchControl, toggle } = createSwitch('Activer le pack ' + pack.name, () => {
+            const current = entries.map(entry => networkManager.entries.get(entry.id)).filter(Boolean);
+            // From a partial state the pack switch turns every network on, as the checkbox becomes checked.
+            void setNetworkActivation(current, toggle.checked);
+        }, true);
+        headerRow.append(expander, infoButton, switchControl);
+        const rows = entries.map(entry => createRow(entry));
+        for (const { row } of rows) list.append(row);
+        section.append(headerRow, info, list);
+        return { section, pack, rows, expander, count, toggle, text: normalizedSearch(pack.name), list };
     }
 
     let catalogue;
     let sections = [];
     networkSettingsView = () => {
         const entries = [...networkManager.entries.values()];
-        const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin }) =>
+        const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin, pack }) =>
             [id, name, region, logo, plugin?.network.logo, plugin?.network.shortName,
-                plugin?.network.defaultColor, plugin?.network.defaultTextColor]));
+                plugin?.network.defaultColor, plugin?.network.defaultTextColor, pack?.key, pack?.name, pack?.version, pack?.description]));
         if (signature !== catalogue) {
             const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
             catalogue = signature;
             sections = [];
             body.replaceChildren();
-            for (const custom of [false, true]) {
-                const group = entries.filter(entry => !!entry.plugin === custom);
+            const groups = [
+                ['Packs officiels', entries.filter(entry => entry.pack?.official)],
+                ['Packs communautaires', entries.filter(entry => entry.pack && !entry.pack.official)],
+                ['Réseaux individuels', entries.filter(entry => !entry.pack)]
+            ];
+            for (const [label, group] of groups) {
                 if (!group.length) continue;
                 const section = document.createElement('section');
                 const title = document.createElement('h3');
-                title.textContent = custom ? 'Réseaux personnalisés' : 'Réseaux officiels';
+                title.textContent = label;
                 section.append(title);
-                const rows = group.map(entry => createRow(entry));
+                const packs = [];
+                const loose = [];
+                const byPack = new Map();
+                for (const entry of group) {
+                    if (!entry.pack) { loose.push(entry); continue; }
+                    if (!byPack.has(entry.pack.key)) byPack.set(entry.pack.key, { pack: entry.pack, entries: [] });
+                    byPack.get(entry.pack.key).entries.push(entry);
+                }
+                for (const { pack, entries: members } of byPack.values()) {
+                    const item = createPack(pack, members);
+                    section.append(item.section);
+                    packs.push(item);
+                }
+                const rows = loose.map(entry => createRow(entry));
                 for (const { row } of rows) section.append(row);
                 body.append(section);
-                sections.push({ section, rows });
+                sections.push({ section, packs, rows });
             }
             body.append(empty);
             if (focused) body.querySelector(`[data-network="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
 
         const query = normalizedSearch(search.value);
-        const canManagePlugins = window.PluginAccount.state.status === 'synced';
+        const account = window.PluginAccount.state;
         let hasMatch = false;
-        for (const { section, rows } of sections) {
+        const updateRow = ({ row, center, toggle, text }, forced) => {
+            const entry = networkManager.entries.get(toggle.dataset.network);
+            const match = forced || text.includes(query);
+            row.hidden = !match;
+            toggle.checked = networkManager.enabled(entry);
+            const synced = account.status === 'ready';
+            toggle.disabled = !!entry.record && (!synced || changingPlugins.has(entry.id));
+            center.disabled = !toggle.checked;
+            return { match, enabled: toggle.checked, disabled: toggle.disabled };
+        };
+        for (const { section, packs, rows } of sections) {
             let groupMatches = false;
-            for (const { row, center, toggle, text } of rows) {
-                const entry = networkManager.entries.get(toggle.dataset.network);
-                const match = text.includes(query);
-                row.hidden = !match;
-                toggle.checked = networkManager.enabled(entry);
-                toggle.disabled = !!entry.record && (!canManagePlugins || changingPlugins.has(entry.id));
-                center.disabled = !toggle.checked;
-                groupMatches ||= match;
+            for (const item of packs) {
+                const packMatches = !!query && item.text.includes(query);
+                let enabled = 0, disabled = false, matches = false;
+                for (const row of item.rows) {
+                    const state = updateRow(row, packMatches || !query);
+                    matches ||= state.match;
+                    disabled ||= state.disabled;
+                    if (state.enabled) enabled++;
+                }
+                const total = item.rows.length;
+                item.section.hidden = !matches;
+                const open = query ? matches : expanded.has(item.pack.key);
+                item.expander.setAttribute('aria-expanded', String(open));
+                item.list.hidden = !open;
+                const label = enabled + ' réseau' + (enabled > 1 ? 'x' : '') + ' activé' + (enabled > 1 ? 's' : '') + ' sur ' + total;
+                if (item.count.textContent !== label) item.count.textContent = label;
+                item.toggle.checked = enabled === total;
+                item.toggle.indeterminate = enabled > 0 && enabled < total;
+                item.toggle.disabled = disabled;
+                groupMatches ||= matches;
             }
+            for (const row of rows) groupMatches = updateRow(row, false).match || groupMatches;
             section.hidden = !groupMatches;
             hasMatch ||= groupMatches;
         }

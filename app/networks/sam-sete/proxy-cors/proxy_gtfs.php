@@ -1,4 +1,5 @@
 <?php
-$url = 'https://drive.google.com/uc?export=download&id=1PUISUlg0tpVFTdr7NOzJ2w9KthNXpQNn';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'gtfs');
 $networkProxyDir = __DIR__;
 require dirname(__DIR__, 2) . '/gtfs-proxy.php';

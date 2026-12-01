@@ -1,0 +1,62 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "sam-sete",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "SAM"
+  },
+  "network": {
+    "code": "SAM",
+    "area": "Sète Agglopôle Méditerranée",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#91009bff",
+    "logo": "sam-sete/src/logo.png",
+    "logoWhite": "sam-sete/src/whitelogo.png",
+    "map": {
+      "latitude": 43.407634,
+      "longitude": 3.700813,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        43.25,
+        3.42,
+        43.61,
+        3.96
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://drive.google.com/uc?export=download&id=1PUISUlg0tpVFTdr7NOzJ2w9KthNXpQNn"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://sete.ceccli.com/gtfs/VehiclePositions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://sete.ceccli.com/gtfs/TripUpdates.pb",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://transport.data.gouv.fr/resources/81578/download",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/81575/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "76"
+    },
+    "database": {
+      "networkId": "SAM"
+    }
+  }
+}

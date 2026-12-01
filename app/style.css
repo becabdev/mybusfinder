@@ -2541,7 +2541,7 @@
     position: fixed;
     left: 50%;
     bottom: var(--bs-drag-footer-height);
-    width: 100%;
+    width: 32%;
     z-index: 9999;
     display: flex;
     flex-direction: column;
@@ -3838,6 +3838,10 @@ button.bs-departure-pill:focus-visible {
 .mbf-map-picker { height: min(35vh, 260px); border-radius: 12px; }
 .mbf-status[data-error="true"], .mbf-studio .mbf-invalid { color: light-dark(#ab2133, #ffadb7); }
 .mbf-warnings { color: light-dark(#765400, #ffce71); }
+.mbf-section-title { margin: 18px 2px 8px; color: var(--mbf-muted); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+.mbf-tag { padding: 1px 8px; border: 1px solid var(--mbf-border); border-radius: 10px; color: var(--mbf-muted); font-size: 12px; }
+.mbf-pack-item { padding-block: 8px; border-top: 1px solid var(--mbf-border); }
+.mbf-pack-item:first-of-type { border-top: 0; }
 #bs-service-alerts[hidden], #bs-report-section[hidden] { display: none !important; }
 @media (max-width: 550px) {
     .mbf-studio { width: calc(100% - 16px); max-height: calc(100% - 16px); }
@@ -4002,7 +4006,7 @@ button.bs-departure-pill:focus-visible {
     letter-spacing: 0.09em;
     text-transform: uppercase;
 }
-.network-setting-row {
+.network-setting-row, .network-pack-header {
     display: flex;
     align-items: center;
     gap: clamp(6px, 2vw, 12px);
@@ -4029,7 +4033,7 @@ button.bs-departure-pill:focus-visible {
     font-size: 13px;
     line-height: 1.15;
 }
-.network-setting-row button { flex: none; padding-inline: 8px; font-size: 14px; }
+.network-setting-row button, .network-pack-header > .network-settings-button { flex: none; padding-inline: 8px; font-size: 14px; }
 
 .network-settings-switch {
     position: relative;
@@ -4083,6 +4087,86 @@ button.bs-departure-pill:focus-visible {
 }
 .network-settings-empty { margin: 20px 4px 6px; color: var(--network-settings-muted); }
 .network-settings [hidden] { display: none !important; }
+.network-settings-switch input:indeterminate + .network-settings-switch-track {
+    background: color-mix(in srgb, var(--ns-accent) 40%, rgb(255 255 255 / 15%));
+}
+.network-settings-switch input:indeterminate + .network-settings-switch-track::before { transform: translateX(9px); }
+
+/* Networks grouped by pack */
+.network-pack-header { gap: clamp(4px, 1.5vw, 8px); padding-inline-start: 4px; }
+.network-pack-header > .network-pack-info-button {
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 16px;
+    font-weight: 700;
+}
+.network-pack-expander {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: clamp(6px, 2vw, 12px);
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.network-pack-chevron {
+    flex: none;
+    width: 16px;
+    color: var(--network-settings-muted);
+    font-size: 11px;
+    text-align: center;
+    transition: transform 0.25s cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+.network-pack-expander[aria-expanded="true"] .network-pack-chevron { transform: rotate(90deg); }
+.network-pack-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.network-pack-name strong { min-width: 0; overflow-wrap: anywhere; }
+.network-pack-badge {
+    flex: none;
+    padding: 1px 7px;
+    white-space: nowrap;
+    border: 1px solid var(--network-settings-edge);
+    border-radius: 10px;
+    background: var(--network-settings-surface);
+    color: var(--network-settings-muted);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+}
+.network-pack-badge[data-official="true"] {
+    border-color: transparent;
+    background: var(--ns-accent-soft);
+    color: var(--network-settings-highlight);
+}
+.network-pack-info {
+    margin: -2px 4px 8px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: rgb(0 0 0 / 18%);
+    color: var(--network-settings-muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.network-pack-info p { margin: 3px 0; }
+.network-pack-info a { color: var(--network-settings-highlight); }
+.network-pack-networks { padding-inline-start: clamp(6px, 2.5vw, 18px); }
+@media (max-width: 420px) {
+    .network-pack-header .network-settings-logo { width: 30px; height: 30px; }
+    .network-pack-badge { font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .network-pack-chevron { transition: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
     .network-settings,

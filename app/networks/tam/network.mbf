@@ -1,0 +1,62 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "tam",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TAM"
+  },
+  "network": {
+    "code": "TAM",
+    "area": "Métropole Montpellier Méditerranée",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#7f9b00ff",
+    "logo": "tam/src/logo.png",
+    "logoWhite": "tam/src/whitelogo.png",
+    "map": {
+      "latitude": 43.610771,
+      "longitude": 3.876494,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        43.44,
+        3.68,
+        43.79,
+        4.13
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/GTFS.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/VehiclePosition.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/TripUpdate.pb",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/Alert.pb",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/81754/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "19"
+    },
+    "database": {
+      "networkId": "TAM"
+    }
+  }
+}

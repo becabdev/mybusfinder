@@ -1,0 +1,54 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "tango",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Tango"
+  },
+  "network": {
+    "code": "TANGO",
+    "area": "Nîmes Métropole",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#750000",
+    "logo": "tango/src/logo.png",
+    "logoWhite": "tango/src/whitelogo.png",
+    "map": {
+      "latitude": 43.832385,
+      "longitude": 4.359494,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/fr/datasets/r/15aeb8a5-1cca-4bb9-ae5f-b6e67e4ff2ab"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://transport.data.gouv.fr/resources/80732/download",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://transport.data.gouv.fr/resources/80731/download",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://transport.data.gouv.fr/resources/80730/download",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/82911/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "70"
+    },
+    "database": {
+      "networkId": "TANGO"
+    }
+  }
+}

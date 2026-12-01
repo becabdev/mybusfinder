@@ -1,0 +1,57 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "reseaumistral",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Réseau Mistral"
+  },
+  "network": {
+    "code": "RM",
+    "area": "Toulon Provence Méditerranée",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#0F056B",
+    "logo": "reseaumistral/src/logo.png",
+    "logoWhite": "reseaumistral/src/whitelogo.png",
+    "map": {
+      "latitude": 43.125463,
+      "longitude": 5.930077,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/rd-toulon/exports/gtfs-complet.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://feed-rdtpm-toulon.ratpdev.com/VehiclePosition/GTFS-RT",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://feed-rdtpm-toulon.ratpdev.com/TripUpdate/GTFS-RT",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://notify.ratpdev.com/api/networks/RD%20TPM/alerts/gtfsrt",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/79560/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "75"
+    },
+    "database": {
+      "networkId": "RM"
+    }
+  },
+  "vehicleDefinitions": [
+    "reseaumistral/vehicles.mbf"
+  ]
+}

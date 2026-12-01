@@ -1,0 +1,58 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "sankeo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Sankeo"
+  },
+  "network": {
+    "code": "SANK",
+    "area": "Agglomération de Perpignan",
+    "region": "Languedoc-Roussillon",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#009b8eff",
+    "logo": "sankeo/src/logo.png",
+    "logoWhite": "sankeo/src/whitelogo.png",
+    "map": {
+      "latitude": 42.688845,
+      "longitude": 2.900381,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        42.55,
+        2.59,
+        42.91,
+        3.15
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://eur.mecatran.com/utw/ws/gtfsfeed/static/perpignan"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://mybusfinder.fr/gtfsrt/sankeo/vehicle_positions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://transport.data.gouv.fr/resources/82901/download",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/82900/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "115"
+    },
+    "database": {
+      "networkId": "SANK"
+    }
+  }
+}

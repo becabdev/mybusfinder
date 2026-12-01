@@ -1,0 +1,968 @@
+{
+  "formatVersion": 2,
+  "type": "vehicles",
+  "id": "mybusfinder.palmbus.vehicles",
+  "version": "1.0.0",
+  "name": "Véhicules Palm Bus",
+  "networks": [
+    "palmbus"
+  ],
+  "profiles": {
+    "117": {
+      "name": "HeuliezBus GX 117",
+      "thumbnail": "palmbus/src/thumbnail/gx117.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "127": {
+      "name": "HeuliezBus GX 127",
+      "thumbnail": "palmbus/src/thumbnail/gx127.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137": {
+      "name": "HeuliezBus GX 137",
+      "thumbnail": "palmbus/src/thumbnail/gx137.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "327": {
+      "name": "HeuliezBus GX 327",
+      "thumbnail": "palmbus/src/thumbnail/gx327.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337": {
+      "name": "HeuliezBus GX 337",
+      "thumbnail": "palmbus/src/thumbnail/gx337.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "427": {
+      "name": "HeuliezBus GX 427",
+      "thumbnail": "palmbus/src/thumbnail/gx427.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437": {
+      "name": "HeuliezBus GX 437",
+      "thumbnail": "palmbus/src/thumbnail/gx437.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "127l": {
+      "name": "HeuliezBus GX 127 Long",
+      "thumbnail": "palmbus/src/thumbnail/gx127l.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137e": {
+      "name": "HeuliezBus GX 137e - Butterflies",
+      "thumbnail": "palmbus/src/thumbnail/gx137e.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137l": {
+      "name": "HeuliezBus GX 137 Long",
+      "thumbnail": "palmbus/src/thumbnail/gx137l.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137le": {
+      "name": "HeuliezBus GX 137Le - Butterflies",
+      "thumbnail": "palmbus/src/thumbnail/gx137le.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "137sanschargeur": {
+      "name": "HeuliezBus GX 137",
+      "thumbnail": "palmbus/src/thumbnail/gx137.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "327bhns": {
+      "name": "HeuliezBus GX 327 BHNS",
+      "thumbnail": "palmbus/src/thumbnail/gx327bhns.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337bhns": {
+      "name": "HeuliezBus GX 337 BHNS",
+      "thumbnail": "palmbus/src/thumbnail/gx337bhns.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337bhnspe": {
+      "name": "HeuliezBus GX 337 BHNS - Palm Express 2015",
+      "thumbnail": "palmbus/src/thumbnail/gx337bhnspe.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337e": {
+      "name": "HeuliezBus GX 337 Elec",
+      "thumbnail": "palmbus/src/thumbnail/gx337e.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337h": {
+      "name": "HeuliezBus GX 337 Hybride",
+      "thumbnail": "palmbus/src/thumbnail/gx337h.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337linium": {
+      "name": "HeuliezBus GX 337 Linium - Fluent Waves Light",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumfwl.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniume": {
+      "name": "HeuliezBus GX337 Linium Elec - Fluent Waves",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniume.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniumfw": {
+      "name": "HeuliezBus GX337 Linium - Fluent Waves",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumfw.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniumgnv": {
+      "name": "HeuliezBus GX 337 Linium GNV",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumgnv.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniumh": {
+      "name": "HeuliezBus GX 337 Linium Hybride",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "337liniump": {
+      "name": "HeuliezBus GX 337 Linium \"prototype\"",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumfwl.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "427hyb": {
+      "name": "HeuliezBus GX 427 Hybride",
+      "thumbnail": "palmbus/src/thumbnail/gx427hyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437linium": {
+      "name": "HeuliezBus GX 437 Linium - Fluent Waves",
+      "thumbnail": "palmbus/src/thumbnail/gx437linium.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "437liniumh": {
+      "name": "HeuliezBus GX 437 Linium Hybride",
+      "thumbnail": "palmbus/src/thumbnail/gx437liniumhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "agoral": {
+      "name": "Irisbus/Iveco Agora L",
+      "thumbnail": "palmbus/src/thumbnail/gx437liniumhyb.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "bluebus": {
+      "name": "Bluebus 6M - Butterflies",
+      "thumbnail": "palmbus/src/thumbnail/bluebus.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "citarog": {
+      "name": "Mercedes-Benz O530 \"Citaro Gelenk Facelift\"",
+      "thumbnail": "palmbus/src/thumbnail/o530gfl.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "city23": {
+      "name": "Mercedes-Benz Sprinter - Dietrich City 23",
+      "thumbnail": "palmbus/src/thumbnail/city29.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "ecitaroh2": {
+      "name": "Mercedes-Benz eCitaro \"Gelenk Fuel Cell Hydrogen\"",
+      "thumbnail": "palmbus/src/thumbnail/ecitarofc.png",
+      "features": {
+        "electric": true,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "imperial": {
+      "name": "bus à impériale - Unvi Urbis B9TL",
+      "thumbnail": "palmbus/src/thumbnail/imperial.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "liniumh2std": {
+      "name": "HeuliezBus GX 337 Linium H2 - Fluent Waves",
+      "thumbnail": "palmbus/src/thumbnail/gx337liniumfwH2.png",
+      "features": {
+        "electric": true,
+        "hybrid": true,
+        "naturalGas": false,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    },
+    "microbus": {
+      "name": "Microbus - City Palm",
+      "thumbnail": "palmbus/src/thumbnail/bluebusold.png",
+      "features": {
+        "electric": true,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": false,
+        "heating": false
+      }
+    },
+    "sae": {
+      "name": "ESSAIS SAE NAVINEO SYSTRANS",
+      "thumbnail": "palmbus/src/thumbnail/navineo.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": false,
+        "usbChargers": false,
+        "airConditioning": false,
+        "heating": false
+      }
+    },
+    "urbanway12": {
+      "name": "Iveco Urbanway 12",
+      "thumbnail": "palmbus/src/thumbnail/urbanway12.png",
+      "features": {
+        "electric": false,
+        "hybrid": false,
+        "naturalGas": true,
+        "usbChargers": true,
+        "airConditioning": true,
+        "heating": true
+      }
+    }
+  },
+  "vehicles": {
+    "5": {
+      "profile": "imperial"
+    },
+    "6": {
+      "profile": "imperial"
+    },
+    "7": {
+      "profile": "imperial"
+    },
+    "8": {
+      "profile": "imperial"
+    },
+    "30": {
+      "profile": "127"
+    },
+    "31": {
+      "profile": "127"
+    },
+    "32": {
+      "profile": "127"
+    },
+    "33": {
+      "profile": "127"
+    },
+    "34": {
+      "profile": "127"
+    },
+    "35": {
+      "profile": "127"
+    },
+    "36": {
+      "profile": "137sanschargeur"
+    },
+    "37": {
+      "profile": "137sanschargeur"
+    },
+    "38": {
+      "profile": "137sanschargeur"
+    },
+    "39": {
+      "profile": "137"
+    },
+    "40": {
+      "profile": "137"
+    },
+    "41": {
+      "profile": "137"
+    },
+    "42": {
+      "profile": "137"
+    },
+    "43": {
+      "profile": "137"
+    },
+    "44": {
+      "profile": "137"
+    },
+    "45": {
+      "profile": "137"
+    },
+    "50": {
+      "profile": "137le"
+    },
+    "51": {
+      "profile": "137le"
+    },
+    "52": {
+      "profile": "137e"
+    },
+    "53": {
+      "profile": "137e"
+    },
+    "54": {
+      "profile": "137e"
+    },
+    "55": {
+      "profile": "137le"
+    },
+    "56": {
+      "profile": "137le"
+    },
+    "57": {
+      "profile": "137le"
+    },
+    "58": {
+      "profile": "137le"
+    },
+    "59": {
+      "profile": "137le"
+    },
+    "60": {
+      "profile": "137e"
+    },
+    "61": {
+      "profile": "137le"
+    },
+    "352": {
+      "profile": "327"
+    },
+    "354": {
+      "profile": "327"
+    },
+    "355": {
+      "profile": "327"
+    },
+    "357": {
+      "profile": "327"
+    },
+    "358": {
+      "profile": "337"
+    },
+    "360": {
+      "profile": "337"
+    },
+    "361": {
+      "profile": "337bhns"
+    },
+    "362": {
+      "profile": "337bhns"
+    },
+    "363": {
+      "profile": "337bhns"
+    },
+    "410": {
+      "profile": "327bhns"
+    },
+    "411": {
+      "profile": "327bhns"
+    },
+    "412": {
+      "profile": "327bhns"
+    },
+    "413": {
+      "profile": "327bhns"
+    },
+    "414": {
+      "profile": "327bhns"
+    },
+    "415": {
+      "profile": "327bhns"
+    },
+    "416": {
+      "profile": "327bhns"
+    },
+    "417": {
+      "profile": "327bhns"
+    },
+    "418": {
+      "profile": "327bhns"
+    },
+    "419": {
+      "profile": "327bhns"
+    },
+    "420": {
+      "profile": "327bhns"
+    },
+    "421": {
+      "profile": "337bhns"
+    },
+    "422": {
+      "profile": "337bhns"
+    },
+    "423": {
+      "profile": "337bhns"
+    },
+    "424": {
+      "profile": "337bhns"
+    },
+    "425": {
+      "profile": "337bhns"
+    },
+    "426": {
+      "profile": "337bhns"
+    },
+    "427": {
+      "profile": "337bhnspe"
+    },
+    "428": {
+      "profile": "337liniump"
+    },
+    "429": {
+      "profile": "337linium"
+    },
+    "430": {
+      "profile": "337linium"
+    },
+    "431": {
+      "profile": "337linium"
+    },
+    "432": {
+      "profile": "337linium"
+    },
+    "433": {
+      "profile": "337linium"
+    },
+    "434": {
+      "profile": "337linium"
+    },
+    "435": {
+      "profile": "337liniumfw"
+    },
+    "436": {
+      "profile": "337liniumfw"
+    },
+    "437": {
+      "profile": "337liniumfw"
+    },
+    "438": {
+      "profile": "337liniumfw"
+    },
+    "439": {
+      "profile": "337liniumfw"
+    },
+    "450": {
+      "profile": "337liniume"
+    },
+    "451": {
+      "profile": "337liniume"
+    },
+    "452": {
+      "profile": "337liniume"
+    },
+    "453": {
+      "profile": "337liniume"
+    },
+    "454": {
+      "profile": "337liniume"
+    },
+    "455": {
+      "profile": "337liniume"
+    },
+    "456": {
+      "profile": "337liniume"
+    },
+    "457": {
+      "profile": "337liniume"
+    },
+    "458": {
+      "profile": "337liniume"
+    },
+    "459": {
+      "profile": "337liniume"
+    },
+    "460": {
+      "profile": "337liniume"
+    },
+    "461": {
+      "profile": "337liniume"
+    },
+    "462": {
+      "profile": "337liniume"
+    },
+    "463": {
+      "profile": "337liniume"
+    },
+    "464": {
+      "profile": "337liniume"
+    },
+    "465": {
+      "profile": "337liniume"
+    },
+    "466": {
+      "profile": "337liniume"
+    },
+    "467": {
+      "profile": "337liniume"
+    },
+    "468": {
+      "profile": "337liniume"
+    },
+    "469": {
+      "profile": "337liniume"
+    },
+    "470": {
+      "profile": "337liniume"
+    },
+    "471": {
+      "profile": "337liniume"
+    },
+    "472": {
+      "profile": "337liniume"
+    },
+    "500": {
+      "profile": "liniumh2std"
+    },
+    "501": {
+      "profile": "liniumh2std"
+    },
+    "502": {
+      "profile": "liniumh2std"
+    },
+    "503": {
+      "profile": "liniumh2std"
+    },
+    "504": {
+      "profile": "liniumh2std"
+    },
+    "505": {
+      "profile": "liniumh2std"
+    },
+    "506": {
+      "profile": "liniumh2std"
+    },
+    "507": {
+      "profile": "liniumh2std"
+    },
+    "508": {
+      "profile": "liniumh2std"
+    },
+    "509": {
+      "profile": "liniumh2std"
+    },
+    "510": {
+      "profile": "liniumh2std"
+    },
+    "511": {
+      "profile": "liniumh2std"
+    },
+    "512": {
+      "profile": "liniumh2std"
+    },
+    "513": {
+      "profile": "liniumh2std"
+    },
+    "514": {
+      "profile": "liniumh2std"
+    },
+    "515": {
+      "profile": "liniumh2std"
+    },
+    "516": {
+      "profile": "liniumh2std"
+    },
+    "517": {
+      "profile": "liniumh2std"
+    },
+    "518": {
+      "profile": "liniumh2std"
+    },
+    "519": {
+      "profile": "liniumh2std"
+    },
+    "520": {
+      "profile": "liniumh2std"
+    },
+    "521": {
+      "profile": "liniumh2std"
+    },
+    "522": {
+      "profile": "liniumh2std"
+    },
+    "523": {
+      "profile": "liniumh2std"
+    },
+    "524": {
+      "profile": "liniumh2std"
+    },
+    "525": {
+      "profile": "liniumh2std"
+    },
+    "526": {
+      "profile": "liniumh2std"
+    },
+    "527": {
+      "profile": "liniumh2std"
+    },
+    "528": {
+      "profile": "liniumh2std"
+    },
+    "529": {
+      "profile": "liniumh2std"
+    },
+    "530": {
+      "profile": "liniumh2std"
+    },
+    "531": {
+      "profile": "liniumh2std"
+    },
+    "532": {
+      "profile": "liniumh2std"
+    },
+    "533": {
+      "profile": "liniumh2std"
+    },
+    "534": {
+      "profile": "liniumh2std"
+    },
+    "535": {
+      "profile": "liniumh2std"
+    },
+    "536": {
+      "profile": "liniumh2std"
+    },
+    "537": {
+      "profile": "liniumh2std"
+    },
+    "538": {
+      "profile": "liniumh2std"
+    },
+    "539": {
+      "profile": "liniumh2std"
+    },
+    "540": {
+      "profile": "liniumh2std"
+    },
+    "557": {
+      "profile": "city23"
+    },
+    "558": {
+      "profile": "city23"
+    },
+    "559": {
+      "profile": "city23"
+    },
+    "560": {
+      "profile": "city23"
+    },
+    "561": {
+      "profile": "city23"
+    },
+    "562": {
+      "profile": "city23"
+    },
+    "563": {
+      "profile": "city23"
+    },
+    "564": {
+      "profile": "city23"
+    },
+    "700": {
+      "profile": "microbus"
+    },
+    "701": {
+      "profile": "microbus"
+    },
+    "702": {
+      "profile": "microbus"
+    },
+    "703": {
+      "profile": "microbus"
+    },
+    "704": {
+      "profile": "microbus"
+    },
+    "710": {
+      "profile": "bluebus"
+    },
+    "800": {
+      "profile": "437linium"
+    },
+    "801": {
+      "profile": "437linium"
+    },
+    "802": {
+      "profile": "437linium"
+    },
+    "803": {
+      "profile": "citarog"
+    },
+    "804": {
+      "profile": "citarog"
+    },
+    "805": {
+      "profile": "citarog"
+    },
+    "806": {
+      "profile": "citarog"
+    },
+    "807": {
+      "profile": "citarog"
+    },
+    "810": {
+      "profile": "ecitaroh2"
+    },
+    "811": {
+      "profile": "ecitaroh2"
+    },
+    "812": {
+      "profile": "ecitaroh2"
+    },
+    "813": {
+      "profile": "ecitaroh2"
+    },
+    "814": {
+      "profile": "ecitaroh2"
+    },
+    "815": {
+      "profile": "ecitaroh2"
+    },
+    "816": {
+      "profile": "ecitaroh2"
+    },
+    "817": {
+      "profile": "ecitaroh2"
+    },
+    "818": {
+      "profile": "ecitaroh2"
+    },
+    "819": {
+      "profile": "ecitaroh2"
+    },
+    "820": {
+      "profile": "ecitaroh2"
+    },
+    "821": {
+      "profile": "ecitaroh2"
+    },
+    "822": {
+      "profile": "ecitaroh2"
+    },
+    "823": {
+      "profile": "ecitaroh2"
+    },
+    "824": {
+      "profile": "ecitaroh2"
+    },
+    "825": {
+      "profile": "ecitaroh2"
+    },
+    "9999": {
+      "profile": "sae"
+    }
+  }
+}

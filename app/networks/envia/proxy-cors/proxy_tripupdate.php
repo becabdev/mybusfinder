@@ -1,3 +1,4 @@
 <?php
-$url = 'https://accm.plateforme-2cloud.com/api/gtfsrt/2.0/tripupdates/ACCM-RSUD-4552-8552-5459/bin';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'tripUpdates');
 require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

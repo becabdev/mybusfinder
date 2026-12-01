@@ -11,6 +11,7 @@ const protobuf = require('../src/defer/protobuf.js');
 const MultiNetwork = require('../app/multi-network.js');
 
 const root = path.resolve(__dirname, '..');
+const buildVersion = /'([^']+)'/.exec(fs.readFileSync(path.join(root, 'build.js'), 'utf8'))[1];
 const baseline = process.env.MBF_BASELINE_ROOT;
 const type = protobuf.parse(fs.readFileSync(path.join(root, 'app/gtfs-realtime.proto'), 'utf8')).root.lookupType('transit_realtime.FeedMessage');
 const fixtureRows = [
@@ -96,9 +97,23 @@ function loadFixture() {
         }
         networks.push({ id, name, region: name, settings: { networkname: id, theme: { maincolor: '#' + color },
             map: { defaultzoom: '[' + lat + ', ' + lon + '], 14' }, proxy: feeds } });
+        // MBF format 2: the same fixture as a network document of the official pack.
+        replies.set(base + '/network.mbf', () => [200, { formatVersion: 2, type: 'network', id, version: '1.0.0',
+            metadata: { name }, network: { code: id, area: name, defaultColor: '#' + color, timezone: 'Europe/Paris',
+                map: { latitude: lat, longitude: lon, zoom: 14 } },
+            feeds: { gtfs: { url: 'https://example.org/' + id + '/gtfs.zip' }, gtfsRealtime: {
+                vehiclePositions: { url: feeds.vehpos, refreshInterval: 4 }, tripUpdates: { url: feeds.tripupdate, refreshInterval: 4 },
+                serviceAlerts: { url: feeds.servicealerts, refreshInterval: 60 } } } }]);
     }
     configuration = { default: 'palmbus', groups: [{ label: 'Réseaux de test', networks }] };
+    // Former catalogue, still served for runs against a baseline tree (MBF_BASELINE_ROOT).
     replies.set('/app/networks-index.json', () => [200, configuration]);
+    const pack = { formatVersion: 2, type: 'pack', id: 'mybusfinder.base', name: 'Réseaux de test',
+        version: '1.0.0', networks: fixtureRows.map(([id]) => id + '/network.mbf') };
+    replies.set('/app/networks/pack.mbf', () => [200, pack]);
+    // Single-request bundle served by networks/pack.php in production.
+    replies.set('/app/networks/pack.php', () => [200, { pack, documents: Object.fromEntries(pack.networks.map(item =>
+        [item, replies.get('/app/networks/' + item)()[1]])) }]);
     replies.set('/app/networks/coverage.php', () => [200, {}]);
 }
 loadFixture();
@@ -229,7 +244,7 @@ async function run() {
         }
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `
             const params = new URLSearchParams(location.search);
-            localStorage.setItem('termsconds20261130.1', 'true');
+            localStorage.setItem('termsconds' + ${JSON.stringify(buildVersion)}, 'true');
             localStorage.setItem('premiereUtilisation', 'true');
             localStorage.setItem('isStandardView', 'true');
             localStorage.setItem('preferredLanguage', 'fr');
@@ -683,6 +698,9 @@ async function run() {
 
         const mobile = await tab('', true);
         await mobile.expect('markerPool.active.size === ' + fleetSize * 2);
+        // Warm start (official packs from the local copy): the whole start-up must run, bottom sheet included.
+        assert(await mobile.evaluate(`!document.querySelector('.fluent-popup-content')?.textContent.includes('INIT_LOGIC_ERROR') &&
+            !!document.getElementById('bs-report-section') && !!localStorage.getItem('mbfOfficialPacksV2')`));
         await mobile.evaluate("changeColorBkg('barbie')");
         await mobile.evaluate('openNetworkSwitcher()');
         await mobile.expect("document.querySelector('.network-settings.is-visible')?.getBoundingClientRect().width < 390");
@@ -705,7 +723,7 @@ async function run() {
         await mobile.close();
 
         const account = await tab('', false, '&account-fixture');
-        await account.expect("MBF_Auth.isLoggedIn && PluginAccount.state.status === 'synced' && networkManager");
+        await account.expect("MBF_Auth.isLoggedIn && PluginAccount.state.status === 'ready' && networkManager");
         await account.evaluate("networkManager.setOfficial(['palmbus'], false)");
         await account.expect("accountWrites.some(write => JSON.parse(write.settings.officialNetworkActivation || '{}').palmbus === false)");
         await account.evaluate("applyAccountSettings({officialNetworkActivation: JSON.stringify({ lignesdazur: false })})");

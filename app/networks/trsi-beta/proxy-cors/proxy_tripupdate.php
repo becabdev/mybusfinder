@@ -1,3 +1,4 @@
 <?php
-$url = 'https://www.data.gouv.fr/api/1/datasets/r/74db080b-3d7c-4f30-8811-b344e79f4092';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'tripUpdates');
 require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

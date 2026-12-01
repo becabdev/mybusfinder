@@ -1278,15 +1278,15 @@ body {
     </button>
 
     <script src="../src/defer/protobuf.js"></script>
-    <script src="network-plugins.js?v=gtfs-20261130.5"></script>
-    <script src="transit.js?v=gtfs-20261201.5"></script>
-    <script src="network-plugin-account.js"></script>
+    <script src="network-plugins.js?v=mbf2-20261201.2"></script>
+    <script src="transit.js?v=mbf2-20261201.2"></script>
+    <script src="network-plugin-account.js?v=mbf2-20261201.2"></script>
     <script>
         let currentAlerts = [];
         let currentFilter = 'all';
         let alertRequest;
-        const networkId = new URLSearchParams(location.search).get('network') || localStorage.getItem('activeNetwork') || 'palmbus';
-        const alertSource = PluginAccounts.embeddedSource(NetworkPlugins.networkId(networkId) ? networkId : 'palmbus');
+        const networkId = new URLSearchParams(location.search).get('network') || localStorage.getItem('activeNetwork') || NetworkPlugins.DEFAULT_NETWORK;
+        const alertSource = PluginAccounts.embeddedSource(NetworkPlugins.networkId(networkId) ? networkId : NetworkPlugins.DEFAULT_NETWORK);
         let hasAlertSnapshot = false;
         let alertSnapshot;
         let alertError;

@@ -1,3 +1,4 @@
 <?php
-$url = 'https://ara-api.enroute.mobi/rla/gtfs/trip-updates';
+// Upstream URL read from ../network.mbf (official pack); see ../../mbf-feed.php.
+$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'tripUpdates');
 require dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';

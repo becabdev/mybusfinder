@@ -1,0 +1,54 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "tedbus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TedBus"
+  },
+  "network": {
+    "code": "TED",
+    "area": "Agglomération de Draguignan",
+    "region": "Provence-Alpes-Côte d’Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#6b0505",
+    "logo": "tedbus/src/logo.png",
+    "logoWhite": "tedbus/src/whitelogo.png",
+    "map": {
+      "latitude": 43.537926,
+      "longitude": 6.464512,
+      "zoom": 13
+    }
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/1760/resource/2210/download/"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://pysae.com/api/v2/groups/draguignan/gtfs-rt",
+        "refreshInterval": 4,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/81907/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "211"
+    },
+    "database": {
+      "networkId": "TED"
+    }
+  },
+  "vehicleDefinitions": [
+    "tedbus/vehicles.mbf"
+  ]
+}

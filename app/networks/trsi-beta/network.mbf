@@ -1,0 +1,67 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "trsi-beta",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Transdev Sud Rail Intermétropole"
+  },
+  "network": {
+    "code": "TRSI",
+    "area": "Intercités Nice–Marseille",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#616161ff",
+    "logo": "trsi-beta/src/logo.png",
+    "logoWhite": "trsi-beta/src/whitelogo.png",
+    "map": {
+      "latitude": 43.552259,
+      "longitude": 7.001413,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        43.19,
+        5.25,
+        43.5,
+        6.18
+      ],
+      [
+        43.08,
+        5.86,
+        43.62,
+        7.06
+      ],
+      [
+        43.44,
+        6.72,
+        43.82,
+        7.52
+      ]
+    ],
+    "nightly": true
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/fr/datasets/r/30782be6-90aa-40bb-940a-cb881a95ad26"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://mybusfinder.fr/gtfsrt/trsi/vehicle_positions.pb",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://www.data.gouv.fr/api/1/datasets/r/74db080b-3d7c-4f30-8811-b344e79f4092",
+        "refreshInterval": 4
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/83448/GeoJSON"
+    }
+  },
+  "integrations": {
+    "database": {
+      "networkId": "TRSI"
+    }
+  }
+}

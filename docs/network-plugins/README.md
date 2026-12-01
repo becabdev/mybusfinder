@@ -1,80 +1,282 @@
-# My Bus Finder Network Plugins
+# Format MBF 2 — réseaux, véhicules et packs My Bus Finder
 
-Un fichier `.mbf` est un manifeste JSON UTF‑8 partageable, de 16 Kio au maximum. Le Studio le télécharge sous le type MIME `application/vnd.mybusfinder.network+json`. L’import se fonde sur l’extension, le décodage UTF‑8, la signature logique et la version du format. Le type MIME déclaré par le navigateur peut varier selon le système.
+My Bus Finder fonctionne comme un moteur universel : il ne connaît aucun réseau à l’avance. Chaque réseau est décrit par un document `.mbf` (JSON UTF‑8). Plusieurs documents sont regroupés dans un **pack** installable en une seule opération. Les réseaux livrés avec l’application forment le pack officiel **My Bus Finder Base**. Ils passent par le même chargeur et les mêmes validateurs que les packs communautaires.
 
-- [Schéma JSON v1](mbf-v1.schema.json)
-- [Exemple statique](statique.mbf)
-- [Exemple GTFS et GTFS-RT](temps-reel.mbf)
+- [Exemples réutilisables](exemples/) : réseau, véhicules, pack sous forme de dossier et archive `.mbfpack`
+- [Schéma JSON v2](mbf-v2.schema.json) (aide à la saisie ; le validateur de l’application fait foi)
+- [Schéma JSON v1](mbf-v1.schema.json) et exemples v1 ([statique](statique.mbf), [temps réel](temps-reel.mbf)), toujours acceptés
 
-Les URL des exemples sont fictives. Remplacez-les par les URL directes des fichiers de votre opérateur avant de tester ou d’installer le plugin.
+Les URL des exemples sont fictives.
 
-## Manifeste v1
+## 1. Vue d’ensemble
 
-| Propriété | Type et contraintes | Valeur par défaut |
+| Type | Rôle | Taille maximale |
 |---|---|---|
-| `format` | **Obligatoire**, chaîne exacte `MyBusFinderNetworkPlugin` | |
-| `formatVersion` | **Obligatoire**, entier `1` | |
-| `pluginVersion` | **Obligatoire**, trois entiers décimaux sans zéros initiaux, 24 caractères au plus | |
-| `id` | **Obligatoire**, identifiant de type DNS inversé en minuscules, 80 caractères au plus. Il reste fixe après installation. | |
-| `metadata.name` | **Obligatoire**, 100 caractères au plus | |
-| `metadata.description`, `author`, `license`, `attribution` | Texte, respectivement 600, 100, 80 et 300 caractères maximum | Facultatif |
-| `metadata.website`, `dataLicense` | URL du site officiel et de la licence des données | Facultatif |
-| `network` | **Obligatoire**, objet. Un objet vide est accepté. | |
-| `network.shortName`, `city`, `region` | Texte, respectivement 20, 100 et 100 caractères maximum | Facultatif |
-| `network.country`, `language`, `timezone` | Code pays de deux lettres majuscules, étiquette de langue, nom de fuseau IANA | Fuseau de l’agence GTFS, ou fuseau à renseigner si les agences diffèrent |
-| `network.defaultColor`, `defaultTextColor`, `routeColor` | Couleurs hexadécimales `#RRGGBB` | `#2563EB`, `#FFFFFF`, couleur principale |
-| `network.logo` | URL directe d’un PNG de 256 Kio maximum et de 512 × 512 pixels maximum | Monogramme |
-| `network.map` | Objet avec `latitude` de −85 à 85, `longitude` de −180 à 180, `zoom` entier de 6 à 19 | Cadrage sur les arrêts si le centre est omis. Zoom 12 si seul le zoom est omis. |
-| `feeds.gtfs.url` | **Obligatoire**, URL directe du ZIP statique | |
-| `feeds.gtfs.refreshInterval`, `encoding` | Entier de 1 800 à 86 400 secondes, `utf-8` ou `windows-1252` | 3 600, UTF‑8 |
-| `feeds.gtfsRealtime` | Objet avec `vehiclePositions`, `tripUpdates`, `serviceAlerts` ou `combined` au choix | Facultatif |
-| `feeds.gtfsRealtime.*` | `enabled` booléen, `url` requise si actif, `refreshInterval` entier de 15 à 300 secondes. `combined.entities` est une liste unique et non vide parmi les trois types. | Actif pour une entrée déclarée. 30 secondes, ou 60 pour les alertes dédiées. |
-| `options.positionPrediction`, `routeShapes`, `preferGtfsColors` | Booléens. Les options de prédiction et de tracés s’appliquent lorsque les données correspondantes existent. | `true` |
-| `options.tripIdPrefix`, `routeIdPrefix`, `stopIdPrefix`, `vehicleIdPrefix` | Préfixes littéraux de 32 caractères maximum (`A–Z a–z 0–9 : . _ -`). Le préfixe est retiré des identifiants temps réel avant l’appariement. | Facultatif |
-| `compatibility.minimumPluginFormatVersion` | Entier `1` en v1 | `1` |
+| `network` | Configuration d’un réseau : identité, apparence, flux GTFS et GTFS-RT, options | 16 Kio |
+| `vehicles` | Propriétés des véhicules d’un ou plusieurs réseaux | 512 Kio, 500 profils, 5 000 véhicules |
+| `pack` | Manifeste qui référence des documents `network` et `vehicles` | 32 Kio, 64 réseaux, 64 fichiers de véhicules |
 
-Les champs inconnus et les types inattendus sont refusés. Le validateur vérifie aussi les fuseaux disponibles dans le navigateur, les caractères de contrôle et les restrictions d’URL. Les manifestes exportés incluent les valeurs par défaut. `pluginVersion` correspond à la révision publiée par l’auteur. `formatVersion` identifie le schéma. La lecture d’une future version devra commencer par son propre validateur avant toute migration vers la représentation interne. Une version inconnue produit une erreur explicite. L’identifiant et l’auteur déclaré ne prouvent pas la provenance du fichier.
+Tous les documents version 2 partagent l’enveloppe suivante.
 
-## Créer, installer et mettre à jour
+| Propriété | Contrainte |
+|---|---|
+| `formatVersion` | **Obligatoire**, entier `2` |
+| `type` | **Obligatoire**, `network`, `vehicles` ou `pack` |
+| `id` | **Obligatoire**, identifiant stable de type DNS inversé en minuscules (`org.exemple.reseau`), 80 caractères au plus. Les espaces `mybusfinder.*` et `becab.*` sont réservés. |
+| `version` | **Obligatoire**, `MAJEUR.MINEUR.CORRECTIF` (version publiée par l’auteur) |
+| `compatibility.minimumPluginFormatVersion` | Facultatif, `1` ou `2` (défaut `2`) |
+| `compatibility.minimumAppVersion` | Facultatif, version minimale de My Bus Finder au format `AAAAMMJJ.N` (voir `build.js`). Un document trop récent est refusé avec un message explicite. |
 
-Dans **Paramètres → Mes réseaux personnalisés**, ouvrez **Créer un réseau** ou importez un fichier `.mbf`. Vous pouvez aussi déposer le fichier sur la fenêtre du gestionnaire. Pour créer manuellement un plugin, copiez l’exemple statique, choisissez un nouvel identifiant, remplacez les URL et enregistrez le JSON avec l’extension `.mbf`.
+Les propriétés inconnues, les types inattendus, les caractères de contrôle et de direction de texte sont refusés. Un `formatVersion` supérieur à 2 produit l’erreur « ce fichier nécessite une version plus récente de My Bus Finder ». Aucun champ n’est interprété comme du code : il n’existe ni script, ni HTML, ni expression régulière définie par l’utilisateur.
 
-Le Studio permet de choisir le centre sur la carte ou de reprendre les informations du GTFS. **Vérifier les sources** affiche les agences, fuseaux, périodes de service, tracés, statistiques, types de véhicules GTFS, couleurs, horodatages et résultats d’appariement statique/temps réel. Les erreurs du GTFS statique bloquent l’installation. Les problèmes temporaires du temps réel sont signalés séparément. Un instantané vide et frais peut être opérationnel.
+## 2. Document `network`
 
-L’export fonctionne à partir d’un manifeste structurellement valide. L’installation nécessite BecabConnect, la validation du ZIP de la configuration affichée et une confirmation. Une nouvelle version portant le même identifiant affiche les changements à confirmer, y compris une éventuelle modification d’auteur. Une réimportation identique ne crée pas de doublon. Les plugins installés apparaissent dans « Mes réseaux ». Leurs véhicules, arrêts et horaires sont proposés dans les zones qu’ils desservent lorsqu’ils sont activés. La désactivation conserve les préférences. La désinstallation du réseau supprime aussi ses préférences et favoris sur le compte.
+Le format reprend la structure de la version 1. Un fichier v1 se convertit en v2 en remplaçant `format`/`pluginVersion` par `type: "network"`/`version`.
 
-## Sources, restrictions et compatibilité
+| Propriété | Contrainte | Défaut |
+|---|---|---|
+| `metadata.name` | **Obligatoire**, 100 caractères | |
+| `metadata.description`, `author`, `license`, `attribution` | 600, 100, 80 et 300 caractères | |
+| `metadata.website`, `dataLicense` | URL HTTPS | |
+| `network.shortName` | 20 caractères (monogramme) | Nom |
+| `network.city`, `area`, `region` | Ville, zone géographique, région (100 caractères) | |
+| `network.country`, `language`, `timezone` | Code pays ISO à deux lettres, étiquette de langue, fuseau IANA | Fuseau de l’agence GTFS |
+| `network.defaultColor`, `defaultTextColor`, `routeColor` | `#RRGGBB` ou `#RRGGBBAA` | `#2563EB`, `#FFFFFF` |
+| `network.logo` | URL HTTPS d’un PNG de 256 Kio et 512 × 512 pixels au plus | Monogramme |
+| `network.map` | `latitude` −85…85, `longitude` −180…180, `zoom` entier 6…19 | Cadrage sur les arrêts |
+| `network.coverage` | Jusqu’à 16 zones `[sud, ouest, nord, est]` utilisées pour découvrir le réseau avant le chargement de ses arrêts | Calculée à partir des arrêts |
+| `network.nightly` | Booléen, réseau en préversion | `false` |
+| `feeds.gtfs.url` | **Obligatoire**, URL du ZIP GTFS | |
+| `feeds.gtfs.refreshInterval`, `encoding` | 1 800…86 400 s ; `utf-8` ou `windows-1252` | 3 600, `utf-8` |
+| `feeds.gtfsRealtime.vehiclePositions`, `tripUpdates`, `serviceAlerts` | `{ "enabled", "url", "refreshInterval" }`, actualisation 15…300 s | 30 s, 60 s pour les alertes |
+| `feeds.gtfsRealtime.combined` | Un seul flux qui transporte plusieurs types ; `entities` liste les types fournis | |
+| `options.positionPrediction`, `routeShapes`, `preferGtfsColors` | Booléens | `true` |
+| `options.tripIdPrefix`, `routeIdPrefix`, `stopIdPrefix`, `vehicleIdPrefix` | Préfixe littéral (32 caractères `A–Z a–z 0–9 : . _ -`) retiré des identifiants temps réel avant l’appariement avec le GTFS | |
+| `links.ticketShop` | URL HTTPS de la billetterie (bouton « Boutique ») | |
+| `vehicleDefinitions` | Chemins, dans le pack, des fichiers `vehicles` du réseau (8 au plus) | |
 
-- Les sources sont des URL **HTTPS publiques et directes** sur un nom DNS, sans port explicite, identifiants ni fragment. Le navigateur exige CORS et refuse les redirections. Les requêtes sont envoyées sans cookies, en-tête d’authentification ni référent HTTP. Les proxys PHP des réseaux officiels conservent leurs URL fixes.
-- Le GTFS travaille avec `agency.txt`, `routes.txt`, `stops.txt`, `trips.txt`, `stop_times.txt` et `calendar.txt` ou `calendar_dates.txt`. Les fichiers pourront être à la racine ou dans un dossier unique. Les formes et fréquences sont facultatives. Plusieurs agences peuvent partager un même fuseau horaire de service. Un seul fuseau s’applique à l’ensemble des horaires.
-- Le ZIP peut utiliser les méthodes stockée ou DEFLATE. Le worker vérifie la taille déclarée et réelle, le CRC, les colonnes nécessaires et les références GTFS. Il traite au plus 256 entrées d’archive, 32 Mio compressés, 40 Mio par fichier décompressé, 64 Mio au total pour les tables reconnues, 450 000 lignes par table et 100 000 courses. Les fréquences sont limitées à 96 plages par course et à 200 000 départs générés sur l’ensemble du flux. Le navigateur doit prendre en charge `DecompressionStream('deflate-raw')` pour les ZIP compressés.
-- Le GTFS-RT utilise le schéma Protocol Buffers embarqué, en instantané complet, jusqu’à 2 Mio et 12 000 entités par réponse. Le type dédié actif a priorité sur le flux combiné pour la même capacité. Les règles existantes de fraîcheur (90 secondes pour les positions et les courses et 600 pour les alertes) et l’animation TimeFeels s’appliquent. Les tracés affichés et les tracés par course sont plafonnés pour préserver les performances.
-- Les URL peuvent inclure des paramètres de requête comme `?api_key=…`. Le navigateur les transmet à la source et le manifeste `.mbf` exporté contient l’URL complète.
-- Les configurations MBF ne contiennent ni script, HTML exécutable ni expression régulière définie par l’utilisateur. Le navigateur charge les réseaux actifs à la demande selon la zone visible. Il détermine la couverture d’un plugin à partir de ses arrêts GTFS, y compris si le manifeste ne précise pas de centre de carte. L’état d’un réseau communautaire est séparé du catalogue officiel par le préfixe interne `mbf:`. Les flux GTFS ne sont jamais transférés vers BecabConnect.
-- Les horaires et alertes d’un réseau privé s’ouvrent depuis l’application, en conservant le contexte de compte et la source du réseau actif. La base officielle des modèles de véhicules, le suivi des services et les signalements publics ne s’appliquent pas aux plugins.
+Propriétés réservées au pack officiel, refusées dans un fichier externe :
 
-## BecabConnect et exploitation
+| Propriété | Rôle |
+|---|---|
+| `network.code` | Code interne historique (nom des bases locales de l’appareil) |
+| `network.logoWhite`, `network.logo` en chemin relatif | Ressources servies par l’application |
+| `feeds.geojson` | Tracés préparés par le proxy de l’application |
+| `integrations.busTracker.networkId`, `integrations.database.networkId` | Identifiants des services liés (historique des véhicules) |
+| Actualisation temps réel inférieure à 15 s | Flux servis par les proxys de l’application |
 
-Firebase Auth fournit l’UID. Firestore conserve jusqu’à 20 documents par compte, aux emplacements `mbfPluginAccounts/{uid}/networks/{0...19}`. Un document contient un manifeste validé, l’état d’activation, une identité d’installation, une révision, la date de modification et les préférences. La position de carte et les catégories de favoris sont privées. Les favoris sont plafonnés à 100 par catégorie et à 24 000 caractères par valeur stockée. Le Studio conserve un brouillon par compte ou pour le mode invité, dans le stockage local de cet appareil.
+Les réseaux communautaires sont interrogés directement par le navigateur. Les sources doivent donc être des URL **HTTPS publiques** sur un nom DNS, sans port, identifiants ni fragment, avec CORS et sans redirection. Les requêtes partent sans cookie, en-tête d’authentification ni référent. Les limites du GTFS (ZIP de 32 Mio, tables bornées) et du GTFS-RT (2 Mio, 12 000 entités, instantané complet) restent celles de la version 1.
 
-Une seule écoute par compte synchronise la liste. Une installation lit les 20 emplacements en transaction pour choisir une place libre et éviter une double installation concurrente. Les modifications et suppressions vérifient l’identité et la révision du document. Une préférence modifie uniquement sa catégorie. Une écriture concurrente sur la même catégorie est refusée si sa valeur a changé. Les opérations du compte requièrent une connexion. Une session ouverte peut conserver les derniers manifestes en mémoire pendant une coupure, et le formulaire reste ouvert après un échec. Le ZIP bénéficie du cache HTTP du fournisseur et son index est conservé en mémoire tant que le réseau reste actif. La carte, les horaires et les alertes partagent cette source dans la session. Il n’y a aucun stockage mutualisé côté serveur.
+## 3. Document `vehicles`
 
-Avant activation sur BecabConnect, fusionnez le bloc `match /mbfPluginAccounts/{uid}/networks/{slot}` de l’[exemple de règles](firestore.rules) dans le ruleset réel. Vérifiez l’absence de règles générales qui accorderaient un droit plus large sur le même chemin, puis testez les règles combinées sur un projet de préproduction. Le fichier fourni seul est adapté à l’émulateur des plugins. Il ne contient pas les droits des collections existantes. Si BecabConnect implémente la suppression d’un compte, incluez la suppression récursive de `mbfPluginAccounts/{uid}` dans ce flux, y compris les sous-collections.
+Un fichier de véhicules enrichit un ou plusieurs réseaux sans modifier leur document `network`. Il peut être mis à jour indépendamment.
 
-Un catalogue public, des signatures, des mises à jour automatiques ou des liens d’installation exigeraient un protocole de confiance et de publication indépendant des installations privées v1.
+```json
+{
+  "formatVersion": 2,
+  "type": "vehicles",
+  "id": "org.example.citybus.vehicles",
+  "version": "1.0.0",
+  "networks": ["org.example.citybus"],
+  "profiles": {
+    "citaro-gnv": { "name": "Mercedes-Benz Citaro NGT", "manufacturer": "Mercedes-Benz", "model": "Citaro NGT",
+      "propulsion": "cng", "features": { "naturalGas": true, "airConditioning": true } }
+  },
+  "vehicles": {
+    "101": { "profile": "citaro-gnv", "commissioningYear": 2021, "aliases": ["CB-4101"] },
+    "301": { "name": "Véhicule de réserve" }
+  }
+}
+```
 
-## Tests locaux
+- `networks` (ou `networkId` pour un seul réseau) indique les réseaux décrits. Ce sont les identifiants des documents `network`, sans le préfixe interne `mbf:`.
+- `profiles` regroupe les propriétés communes à une série. Un véhicule les reçoit par `profile` et peut en surcharger certaines.
+- `vehicles` est indexé par l’identifiant attendu dans le flux temps réel : le **numéro de parc** (`vehicle.label`), à défaut l’identifiant du véhicule (`vehicle.id`). `aliases` liste les autres identifiants transmis par les flux (16 au plus). Un alias ne peut désigner qu’un seul véhicule.
 
-Lancez les tests Node avec Node.js 24 ou ultérieur.
+Propriétés disponibles pour un profil ou un véhicule (toutes facultatives) :
+
+| Propriété | Contrainte |
+|---|---|
+| `name` | Nom affiché (100) |
+| `manufacturer`, `model` | Constructeur et modèle (80) |
+| `propulsion` | `diesel`, `electric`, `hybrid`, `cng`, `hydrogen`, `biofuel`, `trolley`, `other` |
+| `vehicleType` | `bus`, `minibus`, `midibus`, `articulated-bus`, `double-decker`, `coach`, `tram`, `trolleybus`, `train`, `metro`, `ferry`, `other` |
+| `commissioningYear`, `length` | Année 1900…2100 ; longueur 2…40 m |
+| `operator`, `depot` | Exploitant et dépôt (100) |
+| `registration` | Immatriculation (20), uniquement si elle est publique et appropriée |
+| `accessibility` | Booléens `wheelchair`, `ramp`, `lowFloor`, `audioAnnouncements`, `visualAnnouncements` |
+| `features` | Booléens `electric`, `hybrid`, `naturalGas`, `usbChargers`, `airConditioning`, `heating` (badges de la fiche véhicule) |
+| `livery` | `name`, `primaryColor`, `secondaryColor` (`#RRGGBB`) |
+| `icon`, `thumbnail` | URL HTTPS d’une image |
+| `photo` | `{ "url", "author", "license" }`, uniquement si la diffusion est autorisée |
+| `properties` | Jusqu’à 32 propriétés libres (`nom`: texte, nombre ou booléen) |
+| `fleetNumber` | Numéro de parc, s’il diffère de la clé |
+
+**Aucune caractéristique inconnue ne doit être inventée.** Une propriété absente reste inconnue et n’est pas affichée. Un `false` explicite signifie « non ».
+
+### Priorité entre données statiques et temps réel
+
+| Information | Priorité |
+|---|---|
+| Numéro de parc | `vehicle.label` du flux, puis `fleetNumber`, puis la clé du véhicule trouvé par alias, puis `vehicle.id` |
+| Immatriculation | `vehicle.license_plate` du flux s’il est présent, sinon `registration` |
+| Accessibilité fauteuil | `wheelchair_accessible` du flux s’il est connu (accessible ou non accessible), sinon `accessibility.wheelchair` |
+| Position, course, ligne, occupation, retards | Exclusivement temps réel |
+| Modèle, motorisation, équipements, livrée, dépôt | Exclusivement statiques |
+
+Une donnée statique ne remplace jamais une valeur temps réel valide.
+
+Lorsque plusieurs fichiers décrivent le même réseau, le premier fichier listé fournit la valeur et les suivants complètent seulement les propriétés encore inconnues. Les index sont propres à chaque réseau : un même numéro dans deux réseaux ne crée pas de collision.
+
+## 4. Document `pack`
+
+```json
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "org.example.exempleville",
+  "name": "Exempleville",
+  "description": "Bus et tramway d’Exempleville.",
+  "author": "Équipe CityBus",
+  "version": "1.0.0",
+  "license": "CC-BY-4.0",
+  "icon": "https://example.org/exempleville/icone.png",
+  "homepage": "https://example.org/exempleville",
+  "networks": ["networks/org.example.citybus.mbf", "networks/org.example.citytram.mbf"],
+  "vehicleDefinitions": [
+    { "path": "vehicles/org.example.citybus.vehicles.mbf", "networks": ["org.example.citybus"] }
+  ],
+  "dependencies": [{ "id": "org.example.autrepack", "minimumVersion": "1.2.0" }],
+  "compatibility": { "minimumPluginFormatVersion": 2, "minimumAppVersion": "20261201.1" }
+}
+```
+
+| Propriété | Contrainte |
+|---|---|
+| `name` | **Obligatoire**, 100 caractères |
+| `networks` | **Obligatoire**, 1 à 64 chemins de documents `network` |
+| `vehicleDefinitions` | Chemins de documents `vehicles`, ou objets `{ "path", "networks" }` qui associent le fichier à des réseaux sans modifier leurs documents |
+| `description`, `author`, `license` | 600, 100 et 80 caractères |
+| `icon`, `homepage` | URL HTTPS |
+| `dependencies` | 8 au plus : `id` d’un autre pack, `minimumVersion` facultative. Les dépendances manquantes ou circulaires bloquent l’installation. |
+
+### Structure des fichiers et chemins
+
+Les chemins sont **relatifs à la racine du pack**, avec au plus quatre niveaux. Chaque segment commence par une lettre ou un chiffre, et seuls `A–Z a–z 0–9 _ - .` sont admis. Les chemins absolus, `..`, `.`, `\` et les doublons sont donc impossibles. Un pack ne peut référencer que des documents `network` et `vehicles` : un pack imbriqué ou une auto-référence est refusé, ce qui exclut les références circulaires.
+
+```text
+exempleville/
+├── pack.mbf
+├── networks/
+│   ├── org.example.citybus.mbf
+│   └── org.example.citytram.mbf
+└── vehicles/
+    └── org.example.citybus.vehicles.mbf
+```
+
+### Distribution
+
+Un pack se distribue de trois façons, importables en une seule opération depuis **Mes réseaux → Gérer les packs et réseaux personnalisés** :
+
+1. L’archive `.mbfpack` : un ZIP qui contient `pack.mbf` à la racine ou dans un dossier unique, avec ses documents. C’est le format exporté par le Studio.
+2. Le dossier du pack (« Importer un dossier de pack »).
+3. Plusieurs fichiers `.mbf` sélectionnés ensemble, dont `pack.mbf`. Les noms de fichiers doivent alors être uniques.
+
+Pour une archive, l’application vérifie : 2 Mio au plus, 160 entrées, 6 Mio décompressés, méthodes « stockée » ou DEFLATE uniquement, aucun chiffrement, tailles et CRC exacts, chemins sûrs, noms en double refusés. Les fichiers qui ne sont pas `.mbf` sont ignorés et signalés.
+
+## 5. Validation, sécurité et installation
+
+- **Validation stricte et transactionnelle.** Le manifeste et chaque document référencé sont validés avant toute écriture. Un fichier manquant ou invalide refuse le pack entier.
+- **Identifiants.** Les réseaux communautaires vivent dans l’espace interne `mbf:`. Ils ne peuvent donc jamais remplacer un réseau officiel, même avec le même identifiant. Avant l’installation, l’application liste les réseaux inclus et les conflits avec les réseaux individuels ou les autres packs installés ; ces conflits bloquent l’installation.
+- **Statut officiel.** Il est déterminé uniquement par le registre interne de l’application (`NetworkPacks.OFFICIAL`). Aucune propriété JSON ne peut rendre un pack officiel, et les identifiants `mybusfinder.*` sont refusés.
+- **Données affichées.** Tous les textes sont insérés comme du texte, jamais comme du HTML. Les URL sont validées : HTTPS public uniquement, sans adresse locale ni identifiant. Le serveur n’utilise jamais une URL provenant d’un pack communautaire : seuls les réseaux du pack officiel passent par les proxys de l’application, et ceux-ci lisent l’URL dans le document de leur propre dossier.
+- **Isolation des erreurs.** Un document illisible, un réseau mal configuré ou une source en panne n’affectent que ce réseau ; le reste de l’application continue de fonctionner.
+- **Stockage local.** Les réseaux individuels et les packs communautaires sont enregistrés uniquement sur l’appareil (IndexedDB, base `MyBusFinderLocalNetworks`), avec l’état d’activation et les préférences de chaque réseau. Aucun compte n’est nécessaire et rien n’est hébergé. Chaque modification est atomique et les onglets ouverts se mettent à jour entre eux. Limites : 20 réseaux individuels, 10 packs de 900 Kio. En navigation privée sans IndexedDB, la bibliothèque ne dure que le temps de l’onglet et l’application l’indique.
+- **Mises à jour.** Installer une nouvelle version d’un pack conserve l’activation et les préférences des réseaux qui restent. Un réseau désactivé reste désactivé. Un nouveau réseau suit l’état du pack : il est désactivé si tous les réseaux du pack l’étaient. Les réseaux retirés sont listés avant confirmation.
+
+## 6. Versions et compatibilité
+
+- Les fichiers v1 (`"format": "MyBusFinderNetworkPlugin", "formatVersion": 1`) restent acceptés à l’import. Ils sont convertis en mémoire, sans modification du fichier ; la conversion est idempotente.
+- Le Studio exporte au format 2.
+- `formatVersion` identifie le schéma, `version` la révision publiée par l’auteur.
+
+## 7. Créer un réseau, un pack et des propriétés de véhicules
+
+**Sans écrire de JSON.** Dans **Mes réseaux → Gérer les packs et réseaux personnalisés** :
+
+- **Créer un réseau** ouvre le Studio : formulaire, choix du centre sur la carte, vérification des sources (GTFS, GTFS-RT, appariement), puis export `.mbf` ou installation sur l’appareil.
+- **Créer un pack** ouvre l’éditeur de pack, qui permet de :
+  - renseigner les informations du pack ;
+  - ajouter, modifier, retirer ou importer des réseaux ;
+  - ajouter des propriétés de véhicules : modèles, cases d’équipements et listes de numéros, associés aux réseaux voulus ;
+  - vérifier le pack, l’exporter en `.mbfpack` ou l’installer.
+- **Importer un fichier** accepte un réseau `.mbf`, une archive `.mbfpack` ou plusieurs fichiers à la fois. Un fichier de véhicules isolé ouvre un nouveau brouillon de pack.
+- Les utilisateurs avancés peuvent coller une configuration JSON, ou modifier le JSON d’un fichier de véhicules depuis son éditeur.
+
+**À la main.** Partez des [exemples](exemples/) :
+
+1. Copiez `exemples/pack-exemple/`.
+2. Choisissez des identifiants uniques.
+3. Remplacez les URL.
+4. Ajoutez vos documents et listez-les dans `pack.mbf`.
+5. Importez le dossier, ou compressez-le en ZIP et renommez-le en `.mbfpack`.
+
+## 8. Partage
+
+Il n’existe ni catalogue ni hébergement de packs. Un pack se partage sous forme d’archive `.mbfpack`, de dossier ou de fichiers `.mbf`, et chaque utilisateur l’importe sur son appareil. Pour diffuser une nouvelle version, augmentez `version` et partagez le nouveau fichier : son import propose la mise à jour du pack installé, en conservant l’activation et les préférences.
+
+## 9. Pack officiel (mainteneurs)
+
+Le pack **My Bus Finder Base** se trouve dans `app/networks/` :
+
+- `pack.mbf` : le manifeste ;
+- `{id}/network.mbf` : un document par réseau ;
+- `{id}/vehicles.mbf` : les propriétés des véhicules ;
+- `{id}/src/` : les logos et vignettes ;
+- `{id}/proxy-cors/` : les proxys PHP.
+
+Les chemins des ressources de ce pack sont relatifs à `app/networks/`.
+
+- **Ajouter un réseau officiel** :
+  1. Créez `app/networks/{id}/network.mbf` et listez-le dans `pack.mbf`.
+  2. Copiez les cinq proxys `proxy_*.php` d’un autre réseau, ainsi que `track_vehicule.php` et `update_vehicle_service.php`.
+  3. Ajoutez les logos dans `{id}/src/`.
+
+  Le moteur ne nécessite aucune modification.
+- **Modifier un flux** : modifiez l’URL dans `network.mbf`. Les proxys la lisent via `app/networks/mbf-feed.php`.
+- `app/networks/pack.php` regroupe le manifeste et les documents pour le premier chargement : il n’y a rien à régénérer après une modification.
+- **Identifiants d’accès** (clé d’API, jeton) : ne les écrivez pas dans le document public. Placez-les dans `app/networks/mbf-secrets.php`, sous la forme `id réseau → flux → paramètres`. Le serveur les ajoute à l’URL et le navigateur ne les reçoit jamais.
+- **Ajouter des véhicules** : modifiez `{id}/vehicles.mbf` (et `vehicleDefinitions`).
+- Le pack officiel est livré et mis à jour avec l’application, sans compte ni téléchargement manuel. Il ne peut pas être désinstallé, mais chacun de ses réseaux peut être désactivé dans « Mes réseaux ». Les choix d’activation restent synchronisés avec BecabConnect, comme auparavant (`officialNetworkActivation`).
+
+## 10. Stockage et exploitation
+
+- Aucune règle Firestore ni aucun serveur n’est nécessaire pour les réseaux personnalisés et les packs communautaires : ils restent sur l’appareil.
+- **Migration** : les réseaux que les versions précédentes enregistraient sur BecabConnect (`mbfPluginAccounts/{uid}/networks`) sont copiés une fois sur l’appareil à la connexion, en lecture seule. Rien n’est modifié ni supprimé sur le compte ; l’import est retenté à la connexion suivante en cas d’échec.
+- Les choix d’activation des réseaux officiels restent des préférences de l’application, synchronisées comme auparavant (`officialNetworkActivation`).
+
+**Performances**
+
+- Démarrage : l’application utilise la copie du pack officiel validée lors de la visite précédente, sans aucune requête sur le chemin de démarrage, puis la revalide aussitôt en arrière-plan. Un document modifié remplace son réseau en direct. La copie n’est utilisée ainsi que par la version de l’application qui l’a écrite.
+- Premier lancement : `app/networks/pack.php` renvoie le manifeste et tous les documents `network` en une seule réponse préchargée par `index.html` (ETag, `Cache-Control: public, max-age=300`). Les fichiers restent séparés sur le disque. Si cette réponse n’arrive pas en 1,5 s ou échoue, les documents sont aussi demandés un par un et la première réponse complète l’emporte. Chaque requête est abandonnée après 8 s ; la copie locale sert alors de secours.
+- Les flux, le GTFS et les fichiers de véhicules sont chargés à la demande, uniquement pour les réseaux activés et visibles.
+- Un fichier de véhicules (une requête au lieu d’une par modèle) est indexé une fois. Chaque actualisation GTFS-RT y trouve un véhicule en temps constant.
+- Les fichiers de véhicules analysés sont partagés entre les demandes simultanées et les moins récents sont libérés.
+
+## 11. Tests
+
+Avec Node.js 24 ou ultérieur :
 
 ```sh
 node --test --test-isolation=none tests/*.test.cjs
+MBF_BROWSER=/usr/bin/brave-browser node tests/multi-network-browser.cjs
 ```
 
-Le test navigateur utilise Brave ou Chromium, Python avec `websocket-client`, OpenSSL et les SDK Firebase compat de la version chargée par `app/index.html`. Démarrez les émulateurs Auth sur `127.0.0.1:19014` et Firestore sur `127.0.0.1:19015` avec le projet fictif `demo-mbf-plugins`. Le test charge les règles de cette page dans l’émulateur Firestore et intercepte l’initialisation Firebase de l’application pour la brancher sur les deux émulateurs. Les ports locaux 19018 et 19019 doivent être libres.
+`tests/mbf-packs.test.cjs` couvre :
 
-```sh
-MBF_FIREBASE_SDK=/chemin/vers/les-trois-scripts-compat python3 tests/network-plugins-browser.py
-```
-
-Le test sert les flux GTFS et GTFS-RT depuis un hôte HTTPS de test redirigé vers la boucle locale du navigateur. Il vérifie la création, l’import invalide et incompatible, l’export, la réimportation, la confirmation, les horaires, la prédiction, le scénario statique, les changements rapides de réseau, la synchronisation, la coupure réseau, les conflits entre sessions et l’isolation entre comptes. Les identifiants de compte sont générés pour les tests et restent dans l’émulateur.
+- le pack de base ;
+- la migration comparée à la configuration historique (commit `101e60a6`) ;
+- les documents v1 et v2 ;
+- les véhicules ;
+- les packs, archives, conflits et dépendances ;
+- la bibliothèque locale (installation, activation, mise à jour, préférences, import depuis un ancien compte).

@@ -1,0 +1,62 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "reseauastuce",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Réseau Astuce"
+  },
+  "network": {
+    "code": "RESAST",
+    "area": "Métropole de Rouen",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#6a009bff",
+    "logo": "reseauastuce/src/logo.png",
+    "logoWhite": "reseauastuce/src/whitelogo.png",
+    "map": {
+      "latitude": 49.442871,
+      "longitude": 1.09821,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        49.18,
+        0.79,
+        49.66,
+        1.34
+      ]
+    ],
+    "nightly": true
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://gtfs.bus-tracker.fr/astuce-global.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://api.mrn.cityway.fr/dataflow/vehicle-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt",
+        "refreshInterval": 4
+      },
+      "tripUpdates": {
+        "url": "https://api.mrn.cityway.fr/dataflow/horaire-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt",
+        "refreshInterval": 4
+      },
+      "serviceAlerts": {
+        "url": "https://hexatransit.fr/datasets/services_rt/astuce/service_alerts.pb",
+        "refreshInterval": 60
+      }
+    },
+    "geojson": {
+      "url": "https://transport.data.gouv.fr/resources/conversions/64973/GeoJSON"
+    }
+  },
+  "integrations": {
+    "busTracker": {
+      "networkId": "1"
+    },
+    "database": {
+      "networkId": "RESAST"
+    }
+  }
+}
