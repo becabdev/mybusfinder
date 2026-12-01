@@ -1199,8 +1199,11 @@
                 });
         }
         function geometry() {
+            // Not a background request: those only start below six active requests, which never happens while a few
+            // visible networks poll their feeds, and the lines waited for seconds behind them. The low fetch priority
+            // still lets the vehicle positions go first on the wire.
             return adapter ? adapter.query('geometry') : limitedRequest(base + 'proxy_geojson.php', {
-                cache: 'default', signal: controller.signal, background: true, priority: 'low', text: true
+                cache: 'default', signal: controller.signal, priority: 'low', text: true
             });
         }
         return { core, route, forStops, realtime, tripUpdates, preloadPositions, batch, geometry, available, interval,

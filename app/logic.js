@@ -5200,7 +5200,10 @@ function applyMapView(activeMap = map) {
             paint: { 'fill-extrusion-color': '#cccccc', 'fill-extrusion-height': ['get', 'height'],
                 'fill-extrusion-base': ['get', 'min_height'], 'fill-extrusion-opacity': 0.7 }
         });
-        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19 }));
+        // MapLibre keeps the tiles of five zoom levels around the view by default: flying to a vehicle (three or four
+        // levels crossed) leaves hundreds of MB of parsed tiles and GPU buffers behind. One level is what a pan needs;
+        // anything else comes back from the HTTP cache.
+        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19, maxTileCacheZoomLevels: 1 }));
     }).catch(error => { if (current()) console.warn('Fond de carte vectoriel indisponible', error); });
 }
 
