@@ -2117,7 +2117,11 @@ function showLoadingScreen() {
     const loadingScreen = document.getElementById('loading-screen');
     loadingScreen.style.display = 'flex';
 }
-		
+
+let loadingScreenAppReady = false;
+let loadingScreenMapReady = false;
+let loadingScreenDismissed = false;
+const LOADING_SCREEN_EXTRA_DELAY_MS = 2000;
 
 let globalStopSpinner = null;
 let HorairesCharges = false;
@@ -2406,6 +2410,12 @@ function hideLoadingScreen() {
     setTimeout(() => {
         loadingScreen.style.display = 'none';
     }, 300);
+}
+
+function maybeHideLoadingScreen() {
+    if (!loadingScreenAppReady || !loadingScreenMapReady || loadingScreenDismissed) return;
+    loadingScreenDismissed = true;
+    setTimeout(hideLoadingScreen, LOADING_SCREEN_EXTRA_DELAY_MS);
 }
 
 
@@ -5151,6 +5161,14 @@ function applyMapView(activeMap = map) {
     const current = () => activeMap === window.mapInstance && !controller.signal.aborted;
     function useLayer(layer) {
         if (!current()) return;
+        if (!loadingScreenMapReady) {
+            layer.once('load', () => {
+                if (current() && activeMap._basemap === layer) {
+                    loadingScreenMapReady = true;
+                    maybeHideLoadingScreen();
+                }
+            });
+        }
         layer.addTo(activeMap);
         if (activeMap._basemap) activeMap.removeLayer(activeMap._basemap);
         activeMap._basemap = layer;
@@ -11941,7 +11959,6 @@ function main() {
     setupVehicleControls();
     modeSombre();
     apparaitrelelogo();
-    hideLoadingScreen();
     networkManager = MultiNetwork.create({
         transport: Transit, storage: localStorage, onData: networkDataChanged, onContext: updateNetworkContext,
         persistPreferences: value => window.MBF_Auth.saveSetting(MultiNetwork.preferencesKey, value)
@@ -11970,6 +11987,8 @@ function main() {
     updateMapNetworkContext();
     if (!document.hidden) transportClock ??= setInterval(tickTransportClock, 1000);
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
+    loadingScreenAppReady = true;
+    maybeHideLoadingScreen();
 }
 
 window.addEventListener('mbf-remote-setting-changed', ({ detail: { key } }) => {
@@ -12495,6 +12514,7 @@ window.selectNetwork        = selectNetwork;
 const BottomSheet = (() => {
     const COLLAPSE_VEL   = 0.45;
     const DRAG_THRESHOLD = 10; 
+    const HINT_SWIPE_ZONE_HEIGHT = 44;
 
     let sheetEl, contentEl, handleZoneEl, handleBarEl, dragFillEl, dragFillHintEl;
     let fillMotionFrame = null;
@@ -12520,6 +12540,8 @@ const BottomSheet = (() => {
                             opacity 0.4s ease,
                             filter 0.45s ease,
                             background 0.5s ease,
+                            backdrop-filter 0.6s ease,
+                            -webkit-backdrop-filter 0.6s ease,
                             max-height 0.6s cubic-bezier(0.25, 1.5, 0.5, 1),
                             width 0.5s cubic-bezier(0.32, 0.72, 0, 1),
                             max-width 0.5s cubic-bezier(0.32, 0.72, 0, 1),
@@ -12533,7 +12555,9 @@ const BottomSheet = (() => {
                 height: 100%;
                 max-height: 100%;
                 border-radius: 0;
-                background: #252525;
+                background: rgba(37, 37, 37, 0.72);
+                backdrop-filter: blur(18px) saturate(160%);
+                -webkit-backdrop-filter: blur(18px) saturate(160%);
                 bottom: 0px;
                 left: 50%;
                 transform: translate(-50%, 0);
@@ -12609,9 +12633,10 @@ const BottomSheet = (() => {
         if (isExpanded || isFullscreen || dragMode ||
             (e.pointerType === 'mouse' && e.button !== 0)) return;
 
-        const rect = dragFillEl.getBoundingClientRect();
-        if (e.clientX < rect.left || e.clientX > rect.right ||
-            e.clientY < rect.top || e.clientY > rect.bottom) return;
+        const sheetRect = sheetEl.getBoundingClientRect();
+        const gestureZoneTop = sheetRect.bottom - Math.min(HINT_SWIPE_ZONE_HEIGHT, sheetRect.height);
+        if (e.clientX < sheetRect.left || e.clientX > sheetRect.right ||
+            e.clientY < gestureZoneTop) return;
 
         hintPointerId = e.pointerId;
         hintStartX = e.clientX;
@@ -12625,12 +12650,21 @@ const BottomSheet = (() => {
         const dy = e.clientY - hintStartY;
         if (dy <= -DRAG_THRESHOLD && Math.abs(dy) > Math.abs(dx)) {
             dragFillEl.classList.add('bs-show-hint');
-            hintPointerId = null;
+            sheetEl.classList.add('bs-hint-active');
         }
     }
 
     function _onDragFillPointerEnd(e) {
-        if (hintPointerId === e.pointerId) hintPointerId = null;
+        if (hintPointerId !== e.pointerId) return;
+        hintPointerId = null;
+        dragFillEl.classList.remove('bs-show-hint');
+        sheetEl.classList.remove('bs-hint-active');
+    }
+
+    function _clearDragFillHint() {
+        hintPointerId = null;
+        dragFillEl.classList.remove('bs-show-hint');
+        sheetEl.classList.remove('bs-hint-active');
     }
 
     function _trackSheetMotion() {
@@ -12651,9 +12685,11 @@ const BottomSheet = (() => {
                 ? stableFrames + 1
                 : 0;
             previousBottom = bottom;
-            const transitioning = sheetEl.getAnimations?.().some(animation => animation.playState === 'running');
+            const transitioning = sheetEl.classList.contains('bs-collapsed') &&
+                sheetEl.getAnimations?.().some(animation => animation.playState === 'running');
+            dragFillEl.classList.toggle('bs-motion-active', transitioning);
             if (transitioning || stableFrames < 2) fillMotionFrame = requestAnimationFrame(update);
-            else dragFillEl.classList.remove('bs-following');
+            else dragFillEl.classList.remove('bs-following', 'bs-motion-active');
         };
 
         fillMotionFrame = requestAnimationFrame(update);
@@ -12667,11 +12703,10 @@ const BottomSheet = (() => {
 
     function expand() {
         if (!sheetEl) return;
+        _clearDragFillHint();
         _refreshBottomSheetFavorites();
         isExpanded = true;
         isFullscreen = false;
-        hintPointerId = null;
-        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-collapsed', 'bs-fullscreen');
         sheetEl.classList.add('bs-expanded');
         handleBarEl.setAttribute('aria-expanded', 'true');
@@ -12682,10 +12717,9 @@ const BottomSheet = (() => {
 
     function collapse() {
         if (!sheetEl) return;
+        _clearDragFillHint();
         isExpanded = false;
         isFullscreen = false;
-        hintPointerId = null;
-        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-expanded', 'bs-fullscreen');
         sheetEl.classList.add('bs-collapsed');
         handleBarEl.setAttribute('aria-expanded', 'false');
@@ -12697,11 +12731,10 @@ const BottomSheet = (() => {
 
     function enterFullscreen() {
         if (!sheetEl) return;
+        _clearDragFillHint();
         _refreshBottomSheetFavorites();
         isExpanded = true;
         isFullscreen = true;
-        hintPointerId = null;
-        dragFillEl.classList.remove('bs-show-hint');
         sheetEl.classList.remove('bs-collapsed');
         sheetEl.classList.add('bs-expanded', 'bs-fullscreen');
         handleBarEl.setAttribute('aria-expanded', 'true');
@@ -12714,6 +12747,7 @@ const BottomSheet = (() => {
 
     function exitFullscreen() {
         if (!sheetEl || !isFullscreen) return;
+        _clearDragFillHint();
         isFullscreen = false;
         sheetEl.classList.remove('bs-fullscreen');
         _resetDragTransform();
@@ -12798,7 +12832,7 @@ const BottomSheet = (() => {
         lastTime = performance.now();
         velocity = 0;
         sheetEl.classList.add('bs-dragging');
-        dragFillEl.classList.add('bs-dragging');
+        dragFillEl.classList.toggle('bs-dragging', sheetEl.classList.contains('bs-collapsed'));
         try { handleZoneEl.setPointerCapture(e.pointerId); } catch (_) {}
     }
 
@@ -12869,7 +12903,7 @@ const BottomSheet = (() => {
             lastTime = performance.now();
             velocity = 0;
             sheetEl.classList.add('bs-dragging');
-            dragFillEl.classList.add('bs-dragging');
+            dragFillEl.classList.toggle('bs-dragging', sheetEl.classList.contains('bs-collapsed'));
             try { sheetEl.setPointerCapture(e.pointerId); } catch (_) {}
 
             e.preventDefault?.();

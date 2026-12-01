@@ -265,11 +265,58 @@ async function run() {
                 const fillTop = fill.getBoundingClientRect().top;
                 return fillTop <= sheetBottom && sheetBottom - fillTop <= 2;
             };
-            if (getComputedStyle(fill).visibility !== 'visible' || fill.getBoundingClientRect().height <= 0 ||
+            const sheetRect = sheet.getBoundingClientRect();
+            const navigationRect = document.getElementById('bs-navigation').getBoundingClientRect();
+            if (getComputedStyle(fill).visibility !== 'hidden' ||
                 getComputedStyle(hint).visibility !== 'hidden' ||
-                hint.textContent.trim() !== t('bottomMenuSwipeHint') || !isContinuous()) {
-                throw new Error('The bottom-menu continuation must remain visible while the menu is visible');
+                fill.getBoundingClientRect().height <= 0 ||
+                hint.textContent.trim() !== t('bottomMenuSwipeHint') || !isContinuous() ||
+                sheetRect.bottom - navigationRect.bottom < 0 ||
+                sheetRect.bottom - navigationRect.bottom > 20 ||
+                Math.abs(innerHeight - sheetRect.bottom - parseFloat(getComputedStyle(sheet).bottom)) > 1) {
+                throw new Error('The bottom-menu continuation must be hidden until an upward swipe starts');
             }
+            const startY = sheetRect.bottom - 12;
+            const pointer = (type, y) => new PointerEvent(type, {
+                bubbles: true, pointerId: 42, pointerType: 'touch',
+                clientX: innerWidth / 2, clientY: y
+            });
+            sheet.dispatchEvent(pointer('pointerdown', startY));
+            window.dispatchEvent(pointer('pointermove', startY - 12));
+        })()`);
+        await expect(`(() => {
+            const fill = document.getElementById('bs-drag-fill');
+            const hint = document.getElementById('bs-drag-fill-hint');
+            const navigation = document.getElementById('bs-navigation');
+            const sheet = document.getElementById('bottom-sheet');
+            const hintRect = hint.getBoundingClientRect();
+            const navigationRect = navigation.getBoundingClientRect();
+            return fill.classList.contains('bs-show-hint') &&
+                getComputedStyle(fill).visibility === 'visible' &&
+                getComputedStyle(hint).visibility === 'visible' &&
+                sheet.classList.contains('bs-hint-active') &&
+                navigationRect.bottom < hintRect.top &&
+                sheet.getBoundingClientRect().bottom - navigationRect.bottom > 30;
+        })()`);
+        await evaluate(`(() => {
+            const sheet = document.getElementById('bottom-sheet');
+            const navigation = document.getElementById('bs-navigation');
+            const y = (navigation.getBoundingClientRect().bottom + sheet.getBoundingClientRect().bottom) / 2;
+            window.dispatchEvent(new PointerEvent('pointerup', {
+                bubbles: true, pointerId: 42, pointerType: 'touch',
+                clientX: innerWidth / 2, clientY: y - 12
+            }));
+        })()`);
+        await expect(`(() => {
+            const fill = document.getElementById('bs-drag-fill');
+            const sheet = document.getElementById('bottom-sheet');
+            const navigation = document.getElementById('bs-navigation');
+            return getComputedStyle(fill).visibility === 'hidden' &&
+                !sheet.classList.contains('bs-hint-active') &&
+                sheet.getBoundingClientRect().bottom - navigation.getBoundingClientRect().bottom <= 20;
+        })()`);
+        await evaluate(`(() => {
+            const sheet = document.getElementById('bottom-sheet');
             sheet.style.transition = 'none';
             sheet.style.transform = 'translate(-50%, -100px)';
             void sheet.offsetHeight;
@@ -280,35 +327,17 @@ async function run() {
             const sheet = document.getElementById('bottom-sheet');
             const fill = document.getElementById('bs-drag-fill');
             const hint = document.getElementById('bs-drag-fill-hint');
-            return !fill.classList.contains('bs-show-hint') &&
-                getComputedStyle(hint).visibility === 'hidden' && hint.getBoundingClientRect().height > 0 &&
-                fill.getBoundingClientRect().height > 70 &&
-                Math.abs(fill.getBoundingClientRect().top - sheet.getBoundingClientRect().bottom) <= 2;
+            return !sheet.classList.contains('bs-collapsed') &&
+                getComputedStyle(fill).display === 'none' &&
+                getComputedStyle(hint).visibility === 'hidden' &&
+                Math.abs(innerHeight - sheet.getBoundingClientRect().bottom -
+                    parseFloat(getComputedStyle(sheet).bottom)) <= 1;
         })()`);
         await evaluate(`(() => {
             const sheet = document.getElementById('bottom-sheet');
             sheet.style.transition = '';
             BottomSheet.collapse();
         })()`);
-        await expect("!document.getElementById('bottom-sheet').getAnimations().some(animation => animation.playState === 'running')");
-        await evaluate(`(() => {
-            const fill = document.getElementById('bs-drag-fill');
-            const startY = fill.getBoundingClientRect().top + fill.getBoundingClientRect().height / 2;
-            const pointer = (type, y) => new PointerEvent(type, {
-                bubbles: true, pointerId: 42, pointerType: 'touch',
-                clientX: innerWidth / 2, clientY: y
-            });
-            fill.dispatchEvent(pointer('pointerdown', startY));
-            fill.dispatchEvent(pointer('pointermove', startY - 12));
-            fill.dispatchEvent(pointer('pointerup', startY - 12));
-        })()`);
-        await expect(`(() => {
-            const fill = document.getElementById('bs-drag-fill');
-            const hint = document.getElementById('bs-drag-fill-hint');
-            return fill.classList.contains('bs-show-hint') &&
-                getComputedStyle(hint).visibility === 'visible';
-        })()`);
-        await evaluate(`BottomSheet.collapse()`);
         await expect("!document.getElementById('bottom-sheet').getAnimations().some(animation => animation.playState === 'running')");
         await evaluate(`(() => {
             const tile = document.querySelector('#bs-navigation .bs-tile');
@@ -333,18 +362,24 @@ async function run() {
                 sheetRect.bottom - fillRect.top <= 2 &&
                 Math.abs(fillRect.bottom - innerHeight) <= 1 &&
                 getComputedStyle(fill).pointerEvents === 'none' &&
-                !fill.classList.contains('bs-show-hint') &&
-                getComputedStyle(document.getElementById('bs-drag-fill-hint')).visibility === 'hidden';
+                getComputedStyle(fill).visibility === 'visible' &&
+                fill.classList.contains('bs-show-hint') &&
+                getComputedStyle(document.getElementById('bs-drag-fill-hint')).visibility === 'visible';
         })()`), 'The dragged bottom menu must have a continuous backdrop below it');
         await evaluate(`window.dispatchEvent(new PointerEvent('pointerup', {
             bubbles: true, pointerId: 41, pointerType: 'touch',
             clientY: window.bottomMenuDragStartY - 380
         })); delete window.bottomMenuDragStartY`);
+        await expect("!document.getElementById('bottom-sheet').getAnimations().some(animation => animation.playState === 'running')");
+        assert(await evaluate(`getComputedStyle(document.getElementById('bs-drag-fill')).visibility === 'hidden'`),
+            'The bottom-menu continuation must hide when the gesture ends');
         assert(await evaluate(`(() => {
-            const fill = document.getElementById('bs-drag-fill');
-            return getComputedStyle(fill).visibility === 'visible' &&
-                fill.getBoundingClientRect().height > 0;
-        })()`), 'The bottom-menu continuation must remain visible after dragging');
+            const sheet = document.getElementById('bottom-sheet');
+            const styles = getComputedStyle(sheet);
+            const blur = Number(styles.backdropFilter.match(/blur\\(([\\d.]+)px\\)/)?.[1]);
+            const alpha = Number(styles.backgroundColor.match(/,\\s*([\\d.]+)\\)$/)?.[1]);
+            return blur >= 11 && blur < 13 && alpha > 0.45 && alpha < 0.5;
+        })()`), 'The expanded sheet must use a translucent, blurred backdrop');
         await evaluate(`(() => {
             localStorage.setItem('favoriteSchedules_palmbus', JSON.stringify(Array.from({ length: 6 }, (_, i) => ({
                 routeId: 'R', stopId: 'B', destinationId: i === 0 ? 'C' : '',
@@ -353,6 +388,13 @@ async function run() {
             BottomSheet.enterFullscreen();
         })()`);
         await expect("document.querySelectorAll('#bs-favorites-list .bs-departure-toggle:not([hidden])').length === 6");
+        await expect("!document.getElementById('bottom-sheet').getAnimations().some(animation => animation.playState === 'running')");
+        assert(await evaluate(`(() => {
+            const styles = getComputedStyle(document.getElementById('bottom-sheet'));
+            const blur = Number(styles.backdropFilter.match(/blur\\(([\\d.]+)px\\)/)?.[1]);
+            const alpha = Number(styles.backgroundColor.match(/,\\s*([\\d.]+)\\)$/)?.[1]);
+            return blur >= 17 && blur < 19 && alpha > 0.7 && alpha < 0.75;
+        })()`), 'Fullscreen sheet blur must increase while remaining translucent');
         const before = await evaluate(`(() => {
             const content = document.getElementById('bs-content');
             const first = document.querySelector('#bs-favorites-list > :first-child');
@@ -431,6 +473,8 @@ async function run() {
         const app = await tab('', false);
         const { evaluate, expect } = app;
         await expect("typeof window.PluginTransit?.create === 'function' && typeof window.PluginGTFS === 'undefined'");
+        await expect(`loadingScreenAppReady && loadingScreenMapReady && loadingScreenDismissed &&
+            document.getElementById('loading-screen').style.display === 'none'`);
         const key = (id, raw) => JSON.stringify(MultiNetwork.key(id, raw));
         await expect('markerPool.active.size === ' + fleetSize * 2);
         await expect("performance.getEntriesByType('resource').some(entry => entry.name.includes('/reseaumistral/proxy-cors/proxy_vehpos.php'))");
