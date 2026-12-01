@@ -2,7 +2,7 @@
     :root {
         -webkit-transform: translateZ(0);
         transform: translateZ(0);
-        --bs-drag-footer-height: calc(42px + env(safe-area-inset-bottom, 0px));
+        --bs-drag-footer-height: calc(0px + env(safe-area-inset-bottom, 0px));
         --bs-hint-zone-height: 42px;
     }
 
