@@ -1806,8 +1806,6 @@
 
 .leaflet-marker-icon.leaflet-interactive {
     z-index: 999999999999999999999;
-    will-change: transform;
-    transform: translateZ(0);
 }
 
 .leaflet-container {
@@ -1818,12 +1816,6 @@
 .bus-line {
     vector-effect: non-scaling-stroke;
     shape-rendering: optimizeSpeed;
-}
-
-.leaflet-marker-icon, .leaflet-marker-shadow {
-    -webkit-transform: translate3d(0, 0, 0);
-    transform: translate3d(0, 0, 0);
-
 }
 
 .animate-zoom-ripple {
@@ -4084,3 +4076,23 @@ button.bs-departure-pill:focus-visible {
 .menu-network-heading { color: white; font-size: 1.12rem; margin: 10px 15px 6px; }
 .menu-network-status { color: white; margin: 8px 15px; }
 .vehicle-network-name { opacity: 0.78; font-size: 0.82em; }
+
+/* Vehicle markers positioned with the CSS translate property: the pulse runs on the composited marker element
+   itself, so each vehicle costs a single compositor layer and no per-frame style work. */
+.mbf-translate .my-custom-pin-enhanced {
+    animation: 2s infinite zoomInOut;
+    transform-origin: 0 0;
+}
+.mbf-translate .my-custom-pin-enhanced .marker-icon:not(:hover) {
+    animation: none;
+    transform: none !important;
+}
+.mbf-translate .my-custom-pin-enhanced:has(.marker-icon:hover) {
+    animation: none;
+}
+.mbf-translate .my-custom-pin-enhanced.vehicle-prediction-offscreen {
+    animation-play-state: paused;
+}
+.mbf-translate.leaflet-zoom-anim .my-custom-pin-enhanced.leaflet-zoom-animated {
+    transition: translate 0.25s cubic-bezier(0, 0, 0.25, 1);
+}

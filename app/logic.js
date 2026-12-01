@@ -1557,6 +1557,7 @@ async function initMap() {
     L.popup({
         closeButton: false
     });
+    if (vehicleTranslateMode) mapInstance.getContainer().classList.add('mbf-translate');
 
     mapInstance.on('moveend', function() {
         if (isSunOrientationVisible) {
@@ -1951,25 +1952,89 @@ function escapeTransitHtml(value) {
 
 let VehicleMapMarker;
 
+// Vehicle icons are positioned with the CSS `translate` property when available: the pulse animation can then run
+// on the same composited element (one compositor layer per vehicle instead of three) and Leaflet never rewrites
+// `transform`. Older engines keep Leaflet's translate3d positioning and the inner animated element.
+const vehicleTranslateMode = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('translate', '1px 1px');
+
+// Every DOM write in a frame costs a style, paint and compositing pass whatever the number of icons touched.
+// The prediction frame therefore writes vehicle icons in batches: at once when a vehicle moved a visible step
+// (VEHICLE_ICON_URGENT_PX), otherwise at most every VEHICLE_WRITE_INTERVAL ms, and a
+// batch flushes every drift above the sub-pixel noise floor (see renderPredictionFrame).
+const VEHICLE_ICON_URGENT_PX = 0.75;
+const VEHICLE_ICON_PIXEL_STEP = 0.1;
+const VEHICLE_ARROW_DEGREE_STEP = 0.5;
+const VEHICLE_WRITE_INTERVAL = 100;
+// Write frame mode: true flushes every pending drift, 'urgent' writes only vehicles past the visible step.
+let vehicleWriteFrame = true;
+
+function placeVehicleIcon(icon, point, force) {
+    const last = icon._leaflet_pos;
+    if (!force && last) {
+        const step = vehicleWriteFrame === true ? VEHICLE_ICON_PIXEL_STEP : vehicleWriteFrame ? VEHICLE_ICON_URGENT_PX : Infinity;
+        if (Math.abs(last.x - point.x) < step && Math.abs(last.y - point.y) < step) return false;
+    }
+    if (!vehicleTranslateMode) {
+        L.DomUtil.setPosition(icon, point);
+        return true;
+    }
+    icon._leaflet_pos = point;
+    icon.style.translate = point.x + 'px ' + point.y + 'px';
+    return true;
+}
+
+// Detached icon elements kept for vehicles that left the viewport, so a pan does not rebuild their DOM.
+const detachedVehicleIcons = new Set();
+const MAX_DETACHED_VEHICLE_ICONS = 320;
+
+function dropDetachedVehicleIcon(marker) {
+    marker._detachedIcon = null;
+    detachedVehicleIcons.delete(marker);
+}
+
 function createVehicleMapMarker(latitude, longitude) {
     if (!VehicleMapMarker) {
         VehicleMapMarker = L.Marker.extend({
             onAdd(activeMap) {
                 this.options.icon = vehicleIcon(this._lineColor);
-                return L.Marker.prototype.onAdd.call(this, activeMap);
+                const pooled = this._detachedIcon;
+                if (pooled) {
+                    dropDetachedVehicleIcon(this);
+                    pooled.classList.remove('vehicle-prediction-offscreen');
+                    this._predictionOffscreen = false;
+                    this._icon = pooled;
+                }
+                L.Marker.prototype.onAdd.call(this, activeMap);
+                // Leaflet only appends icons it created; a pooled element must be attached again.
+                if (this._icon && !this._icon.isConnected) this.getPane().appendChild(this._icon);
+                return this;
+            },
+            onRemove(activeMap) {
+                const icon = this._icon;
+                L.Marker.prototype.onRemove.call(this, activeMap);
+                if (!icon) return;
+                this._detachedIcon = icon;
+                detachedVehicleIcons.add(this);
+                if (detachedVehicleIcons.size > MAX_DETACHED_VEHICLE_ICONS) {
+                    dropDetachedVehicleIcon(detachedVehicleIcons.values().next().value);
+                }
             },
             openPopup(latlng) {
                 if (this._map && !this.getPopup()) this.bindPopup(L.popup());
                 return L.Marker.prototype.openPopup.call(this, latlng);
             },
             setLatLng(position) {
-                const stats = this._predictionStats;
-                if (!vehiclePrediction?.metrics || !stats) return L.Marker.prototype.setLatLng.call(this, position);
-                const before = this.getLatLng();
-                const source = stats.writing ?? 'écriture externe';
-                stats.source = source;
-                L.Marker.prototype.setLatLng.call(this, position);
-                recordVehiclePositionTrace(this, 'setLatLng', before, source);
+                const stats = vehiclePrediction?.metrics ? this._predictionStats : null;
+                const before = stats ? this.getLatLng() : null;
+                const source = stats ? stats.writing ?? 'écriture externe' : null;
+                if (stats) stats.source = source;
+                const previous = this._latlng;
+                this._latlng = L.latLng(position);
+                this.update();
+                if (this.minimalPopup) this.minimalPopup.setLatLng(this._latlng);
+                // Bound popups follow through Leaflet's own 'move' listener; skip the event allocation otherwise.
+                if (this.listens('move')) this.fire('move', { oldLatLng: previous, latlng: this._latlng });
+                if (stats) recordVehiclePositionTrace(this, 'setLatLng', before, source);
                 return this;
             },
             update() {
@@ -1977,12 +2042,29 @@ function createVehicleMapMarker(latitude, longitude) {
                     return L.Marker.prototype.update.call(this);
                 }
                 // Leaflet rounds layer coordinates. Keep fractional pixels for moving icons only.
-                const point = this._map.project(this.getLatLng()).subtract(this._map.getPixelOrigin());
-                L.DomUtil.setPosition(this._icon, point);
-                if (this._shadow) L.DomUtil.setPosition(this._shadow, point);
-                this._zIndex = Math.round(point.y) + this.options.zIndexOffset;
-                this._resetZIndex();
+                this._setPos(this._map.project(this._latlng).subtract(this._map.getPixelOrigin()));
                 return this;
+            },
+            // setLatLng with the layer point already projected by the prediction frame.
+            _paintPose(latlng, point) {
+                const previous = this._latlng;
+                this._latlng = latlng;
+                if (this._icon && this._map && !this._map._animatingZoom) this._setPos(point);
+                else this.update();
+                if (this.minimalPopup) this.minimalPopup.setLatLng(latlng);
+                if (this.listens('move')) this.fire('move', { oldLatLng: previous, latlng });
+            },
+            _setPos(point) {
+                const icon = this._icon;
+                // Zoom animations and view resets move every icon; sub-pixel drifts of a moving vehicle can wait.
+                if (icon && !placeVehicleIcon(icon, point, !this._map || this._map._animatingZoom || !icon.isConnected)) return;
+                if (this._shadow) L.DomUtil.setPosition(this._shadow, point);
+                const zIndex = Math.round(point.y) + this.options.zIndexOffset;
+                // Rewriting an identical z-index still costs a style invalidation on some engines.
+                if (zIndex !== this._zIndex || (icon && icon.style.zIndex === '')) {
+                    this._zIndex = zIndex;
+                    this._resetZIndex();
+                }
             }
         });
         Object.defineProperties(VehicleMapMarker.prototype, {
@@ -2014,12 +2096,14 @@ const markerPool = {
         recordVehiclePositionTrace(marker, 'destruction');
         vehiclePrediction?.engine.remove(id);
         vehiclePrediction?.rendering.delete(marker);
+        vehiclePrediction?.parked.delete(marker);
         AnimationManager.cancelAnimation(id);
         removeMinimalTooltip(marker);
         marker.closePopup();
         marker.unbindPopup();
         map.removeLayer(marker);
         marker.off();
+        dropDetachedVehicleIcon(marker);
     },
 
     get(id) { return this.active.get(id); },
@@ -3406,11 +3490,14 @@ function vehicleIcon(color) {
     if (existing) return existing;
     VehicleDivIcon ||= L.DivIcon.extend({
         createIcon(oldIcon) {
+            // A pooled element of the same colour is complete already (markup, gradient id, interactivity classes).
+            if (oldIcon && oldIcon.tagName === 'DIV' && oldIcon._mbfColor === this.options.color) return oldIcon;
             const icon = L.DivIcon.prototype.createIcon.call(this, oldIcon);
             icon.replaceChildren(this.options.template.content.cloneNode(true));
             const id = 'vehicle-arrow-' + L.stamp(icon);
             icon.querySelector('linearGradient').id = id;
             icon.querySelector('.marker-arrow-path').setAttribute('stroke', 'url(#' + id + ')');
+            icon._mbfColor = this.options.color;
             return icon;
         }
     });
@@ -3493,7 +3580,7 @@ function vehicleIcon(color) {
         className: "my-custom-pin-enhanced",
         iconAnchor: [0, 0],
         popupAnchor: [0, -5],
-        template
+        template, color
     });
     vehicleIconCache.set(color, icon);
     return icon;
@@ -3514,8 +3601,9 @@ function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._disp
     const visible = Number.isFinite(bearing);
     const visibility = visible ? '' : 'hidden';
     if (pointer.style.visibility !== visibility) pointer.style.visibility = visibility;
+    // On a 16 px arrow a fraction of a degree moves the tip by hundredths of a pixel: not worth a style write.
     if (marker._paintedBearingPointer !== pointer || !Number.isFinite(marker._displayBearing) || !visible ||
-        Math.abs(bearing - marker._displayBearing) > 0.25) {
+        (vehicleWriteFrame === true && Math.abs(bearing - marker._displayBearing) >= VEHICLE_ARROW_DEGREE_STEP)) {
         pointer.style.transform = `rotate(${(bearing ?? 0) - 90}deg)`;
         marker._displayBearing = bearing;
         marker._paintedBearingPointer = pointer;
@@ -3534,7 +3622,7 @@ const vehicleMarkerEvents = {
         markerPool.mounted.add(this);
         updateVehicleBearing(this);
         recordVehiclePositionTrace(this, 'ajout à la carte');
-        queuePredictionRender();
+        trackPredictionMarker(this);
     },
     remove() {
         markerPool.mounted.delete(this);
@@ -3542,9 +3630,9 @@ const vehicleMarkerEvents = {
         this.options.icon = L.Marker.prototype.options.icon;
         this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = null;
         vehiclePrediction?.rendering.delete(this);
+        vehiclePrediction?.parked.delete(this);
         removeMinimalTooltip(this);
     },
-    move() { this.minimalPopup?.setLatLng(this.getLatLng()); },
     click: openVehiclePopupFromEvent,
     keypress: openVehiclePopupFromEvent,
     popupopen(event) {
@@ -3613,33 +3701,6 @@ function adjustBrightness(hex, percent) {
         .toString(16).slice(1);
 }
 
-const additionalCSS = `
-.my-custom-pin-enhanced {
-    background: transparent !important;
-    border: none !important;
-}
-
-.leaflet-marker-icon.my-custom-pin-enhanced.leaflet-interactive {
-    will-change: auto;
-}
-
-.marker-container {
-    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.15));
-}
-
-.enhanced-marker {
-    position: relative;
-    z-index: 1000;
-}
-
-.enhanced-marker:hover {
-    z-index: 1001;
-}
-
-.marker-arrow {
-    pointer-events: none;
-}
-`;
 
 const AnimationManager = {
     activeAnimations: new Map(),
@@ -3700,17 +3761,52 @@ let selectedLines = [];
 
 
 
+// Route geometry lives as packed Float64Array coordinates (MapGeometry); Leaflet polylines are only built for the
+// lines currently displayed, at the level of detail of the current zoom, and are dropped again after a while hidden.
+let routeRenderer = null;
+let geometryWorker = null;
+let geometryJobSequence = 0;
+const geometryJobs = new Map();
+const ROUTE_LAYER_RETENTION = 45000;
+
+function getRouteRenderer() {
+    return routeRenderer ??= L.canvas();
+}
+
+function releaseIdleRenderer(renderer) {
+    // A renderer without paths still owns a canvas the size of the padded viewport.
+    if (renderer && map?.hasLayer(renderer) && !Object.keys(renderer._layers || {}).length) map.removeLayer(renderer);
+}
+
+function disposeRouteLayer(layer) {
+    if (map.hasLayer(layer)) map.removeLayer(layer);
+    const route = layer._mbfRoute;
+    if (route?.layers) {
+        const index = route.layers.indexOf(layer);
+        if (index !== -1) route.layers.splice(index, 1);
+        if (!route.layers.length) route.layers = null;
+    }
+    layer._mbfRoute = layer._mbfFeature = null;
+}
+
 function removeRouteGeometry(entry) {
     if (entry.geometryFrame != null) cancelAnimationFrame(entry.geometryFrame);
     entry.geometryFrame = entry.geometryPayload = null;
-    if (!entry.geometry) return;
-    geoJsonLines = geoJsonLines.filter(layer => layer._mbfNetwork !== entry.id);
-    for (const layer of entry.geometry.layers) {
-        map.removeLayer(layer);
-        routeBoundsById.delete(layer.feature.properties.route_id);
+    if (entry.geometryJob != null) {
+        const job = geometryJobs.get(entry.geometryJob);
+        if (job) job.cancel();
+        entry.geometryJob = null;
     }
-    if (entry.geometry.renderer) map.removeLayer(entry.geometry.renderer);
+    if (!entry.geometry) return;
+    const remaining = [];
+    for (const layer of geoJsonLines) {
+        if (layer._mbfNetwork === entry.id) disposeRouteLayer(layer);
+        else remaining.push(layer);
+    }
+    geoJsonLines = remaining;
+    for (const id of entry.geometry.routes.keys()) routeBoundsById.delete(id);
     entry.geometry = null;
+    releaseIdleRenderer(routeRenderer);
 }
 
 function routeGeometryColor(feature) {
@@ -3739,51 +3835,100 @@ function loadGeoJsonLines(entry) {
     });
 }
 
+// Parses and packs a GeoJSON payload in the shared worker; falls back to the main thread when workers are unavailable.
+function packRouteGeometry(payload) {
+    const local = () => MapGeometry.packFeatures(typeof payload === 'string' ? JSON.parse(payload) : payload);
+    if (typeof payload !== 'string' || typeof Worker !== 'function') return { promise: Promise.resolve().then(local), cancel() {} };
+    if (!geometryWorker) {
+        try { geometryWorker = new Worker('worker.js'); }
+        catch { return { promise: Promise.resolve().then(local), cancel() {} }; }
+        geometryWorker.onmessage = ({ data }) => {
+            const job = geometryJobs.get(data.id);
+            if (!job) return;
+            if (data.error) job.finish(null, new Error(data.error));
+            else job.finish(data.geometry);
+        };
+        geometryWorker.onerror = () => {
+            geometryWorker?.terminate();
+            geometryWorker = null;
+            for (const job of [...geometryJobs.values()]) job.fallback();
+        };
+    }
+    const id = ++geometryJobSequence;
+    let settle;
+    const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    const job = {
+        id,
+        finish(features, error) {
+            if (!geometryJobs.delete(id)) return;
+            clearTimeout(timer);
+            if (error) settle.reject(error); else settle.resolve(features);
+        },
+        fallback() {
+            if (!geometryJobs.has(id)) return;
+            try { job.finish(local()); } catch (error) { job.finish(null, error); }
+        },
+        cancel() { job.finish(null, new DOMException('Opération annulée', 'AbortError')); }
+    };
+    const timer = setTimeout(job.fallback, 20000);
+    geometryJobs.set(id, job);
+    try { geometryWorker.postMessage({ id, geometry: payload }); }
+    catch { job.fallback(); }
+    return { promise, id, cancel: job.cancel };
+}
+
 function queueRouteGeometry(entry) {
-    if (entry.geometryFrame != null || entry.geometryPayload == null ||
-        (!entry.markerIds?.size && !selectedLines.some(line => networkOf(line) === entry.id))) return;
-    // Give the vehicle markers a paint before parsing a potentially large route catalogue.
+    if (entry.geometryFrame != null || entry.geometryJob != null || entry.geometryPayload == null ||
+        (!entry.markerIds?.size && !entry.renderPass?.activeVehicleIds.size && !selectedLines.some(line => networkOf(line) === entry.id))) return;
+    // Give the vehicle markers a paint before touching a potentially large route catalogue.
     entry.geometryFrame = requestAnimationFrame(() => {
-        entry.geometryFrame = requestAnimationFrame(() => {
-            entry.geometryFrame = null;
-            if (!entry.live || !entry.source || entry.geometryPayload == null) return;
-            const payload = entry.geometryPayload;
-            entry.geometryPayload = null;
-            try {
-                const data = typeof payload === 'string' ? JSON.parse(payload) : payload;
-                const featuresByLine = new Map();
-                for (const feature of data.features || []) {
-                    const type = feature.geometry?.type;
-                    if (feature.properties?.route_id == null || (type !== 'LineString' && type !== 'MultiLineString') ||
-                        !Array.isArray(feature.geometry.coordinates)) continue;
-                    const id = networkKey(entry.id, feature.properties.route_id);
-                    const { coordinates } = feature.geometry;
-                    feature.geometry.coordinates = type === 'MultiLineString'
-                        ? coordinates.map(packLineCoordinates) : packLineCoordinates(coordinates);
-                    if (!featuresByLine.has(id)) featuresByLine.set(id, []);
-                    featuresByLine.get(id).push(feature);
-                }
-                entry.geometry = { renderer: null, featuresByLine, layers: [] };
-                updateLinesDisplay();
-            } catch (error) {
-                entry.geometryRetryAt = Date.now() + 60000;
-                console.warn('Tracés du réseau indisponibles', entry.id, error);
-            }
+        entry.geometryFrame = null;
+        if (!entry.live || !entry.source || entry.geometryPayload == null) return;
+        const payload = entry.geometryPayload;
+        const source = entry.source;
+        entry.geometryPayload = null;
+        const job = packRouteGeometry(payload);
+        entry.geometryJob = job.id ?? null;
+        job.promise.then(features => {
+            if (entry.source !== source || !entry.live || !map) return;
+            ingestRouteGeometry(entry, features);
+        }).catch(error => {
+            if (error.name === 'AbortError' || entry.source !== source) return;
+            entry.geometryRetryAt = Date.now() + 60000;
+            console.warn('Tracés du réseau indisponibles', entry.id, error);
+        }).finally(() => {
+            if (entry.geometryJob === (job.id ?? null)) entry.geometryJob = null;
         });
     });
 }
 
-function packLineCoordinates(coordinates) {
-    // Two-dimensional GeoJSON points fit in pairs of doubles without rounding.
-    if (!Array.isArray(coordinates) || !coordinates.length || coordinates[0]?.length !== 2) return coordinates;
-    const points = new Float64Array(coordinates.length * 2);
-    for (let i = 0; i < coordinates.length; i++) {
-        const point = coordinates[i];
-        if (point?.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return coordinates;
-        points[2 * i] = point[0];
-        points[2 * i + 1] = point[1];
+function ingestRouteGeometry(entry, features) {
+    const pool = MapGeometry.createPool();
+    const routes = new Map();
+    for (const feature of features) {
+        const id = networkKey(entry.id, feature.routeId);
+        let route = routes.get(id);
+        if (!route) routes.set(id, route = { id, network: entry.id, features: [], layers: null, hiddenSince: 0,
+            box: [Infinity, Infinity, -Infinity, -Infinity] });
+        const lines = feature.parts.map(part => pool.intern(part));
+        const box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const line of lines) {
+            const [west, south, east, north] = line.bounds;
+            if (west < box[0]) box[0] = west;
+            if (south < box[1]) box[1] = south;
+            if (east > box[2]) box[2] = east;
+            if (north > box[3]) box[3] = north;
+        }
+        route.features.push({ lines, routeType: feature.routeType, multi: feature.multi,
+            bounds: L.latLngBounds([box[1], box[0]], [box[3], box[2]]) });
+        for (let i = 0; i < 4; i++) route.box[i] = i < 2 ? Math.min(route.box[i], box[i]) : Math.max(route.box[i], box[i]);
     }
-    return points;
+    for (const route of routes.values()) {
+        const [west, south, east, north] = route.box;
+        if (Number.isFinite(west)) routeBoundsById.set(route.id, L.latLngBounds([south, west], [north, east]));
+    }
+    entry.geometry = { routes, pool };
+    updateLinesDisplay();
 }
 
 function routeLatLngs(coordinates) {
@@ -3793,33 +3938,74 @@ function routeLatLngs(coordinates) {
     return points;
 }
 
+function routeFeatureLatLngs(feature, zoom) {
+    const rings = feature.lines.map(line => routeLatLngs(MapGeometry.pointsAt(line, zoom)));
+    return feature.multi ? rings : rings[0];
+}
+
+function applyRouteLevel(layer, zoom) {
+    const level = MapGeometry.levelFor(zoom);
+    if (layer._mbfLevel === level || !layer._mbfFeature) return;
+    layer._mbfLevel = level;
+    const latlngs = routeFeatureLatLngs(layer._mbfFeature, zoom);
+    // Leaflet re-projects on zoomend and before the next draw: only the stored coordinates change here.
+    if (typeof layer._setLatLngs === 'function') layer._setLatLngs(latlngs);
+    else layer.setLatLngs(latlngs);
+}
+
+// Swap displayed polylines to the detail level of the new zoom (registered before the renderer re-projects).
+function refreshRouteDetail() {
+    if (!map) return;
+    const zoom = map.getZoom();
+    for (const layer of geoJsonLines) if (map.hasLayer(layer)) applyRouteLevel(layer, zoom);
+}
+
 function prepareRouteGeometry(entry, id) {
-    const geometry = entry?.geometry;
-    const features = geometry?.featuresByLine.get(id);
-    if (!features) return;
-    geometry.featuresByLine.delete(id);
-    geometry.renderer ??= L.canvas();
-    const bounds = L.latLngBounds();
-    for (const feature of features) {
-        const { type, coordinates } = feature.geometry;
-        const route = { type: 'Feature', properties: { ...feature.properties, route_id: id }, geometry: { type } };
+    const route = entry?.geometry?.routes.get(id);
+    if (!route) return null;
+    if (route.layers) return route.layers;
+    const renderer = getRouteRenderer();
+    const zoom = map.getZoom();
+    const level = MapGeometry.levelFor(zoom);
+    route.layers = [];
+    for (const feature of route.features) {
+        const properties = { route_id: id, route_type: feature.routeType };
+        const geometryFeature = { type: 'Feature', properties, geometry: { type: feature.multi ? 'MultiLineString' : 'LineString' } };
         try {
-            const positions = type === 'MultiLineString' ? coordinates.map(routeLatLngs) : routeLatLngs(coordinates);
-            const layer = L.polyline(positions, {
-                renderer: geometry.renderer, color: routeGeometryColor(route),
+            const layer = L.polyline(routeFeatureLatLngs(feature, zoom), {
+                renderer, color: routeGeometryColor(geometryFeature),
                 weight: 6, opacity: 0.7, lineJoin: 'round', lineCap: 'round',
-                className: 'bus-line', dashArray: String(feature.properties.route_type) === '3' ? '5, 5' : null
+                className: 'bus-line', dashArray: feature.routeType === '3' ? '5, 5' : null
             });
-            layer.feature = route;
+            layer.feature = geometryFeature;
             layer._mbfNetwork = entry.id;
-            bounds.extend(layer.getBounds());
-            geometry.layers.push(layer);
+            layer._mbfRoute = route;
+            layer._mbfFeature = feature;
+            layer._mbfLevel = level;
+            route.layers.push(layer);
             geoJsonLines.push(layer);
         } catch (error) {
             console.warn('Tracé de ligne invalide', id, error);
         }
     }
-    if (bounds.isValid()) routeBoundsById.set(id, bounds);
+    if (!route.layers.length) route.layers = null;
+    return route.layers;
+}
+
+// Drop the Leaflet objects of lines hidden for a while; their packed coordinates stay available.
+function sweepHiddenRouteLayers(now = Date.now()) {
+    if (!geoJsonLines.length) return;
+    let disposed = false;
+    const remaining = [];
+    for (const layer of geoJsonLines) {
+        const route = layer._mbfRoute;
+        if (route && route.hiddenSince && now - route.hiddenSince > ROUTE_LAYER_RETENTION && !map.hasLayer(layer)) {
+            disposeRouteLayer(layer);
+            disposed = true;
+        } else remaining.push(layer);
+    }
+    if (disposed) geoJsonLines = remaining;
+    releaseIdleRenderer(routeRenderer);
 }
 
 const stopClustersById = new Map();
@@ -3842,7 +4028,8 @@ function createStopViewport(activeMap, clusters) {
     const cell = coordinate => Math.floor(coordinate / cellSize);
     const key = (lat, lon) => lat + ':' + lon;
     const layers = new Map();
-    let index, renderer, layer, buffered, frame;
+    let index, layer, buffered, frame;
+    const renderer = getStopRenderer(activeMap);
 
     function prepareStops() {
         if (!index) {
@@ -3853,8 +4040,6 @@ function createStopViewport(activeMap, clusters) {
                 index.get(id).push(cluster);
             }
         }
-        if (!activeMap.getPane('stopsPane')) activeMap.createPane('stopsPane').style.zIndex = 450;
-        renderer ??= L.canvas({ pane: 'stopsPane', padding: 0.5 });
         layer ??= L.layerGroup();
     }
 
@@ -3885,7 +4070,7 @@ function createStopViewport(activeMap, clusters) {
                 layer.clearLayers();
                 layers.clear();
                 activeMap.removeLayer(layer);
-                activeMap.removeLayer(renderer);
+                releaseIdleRenderer(renderer);
                 buffered = null;
             }
             return;
@@ -3932,9 +4117,17 @@ function createStopViewport(activeMap, clusters) {
             layer.clearLayers();
             layers.clear();
             activeMap.removeLayer(layer);
-            activeMap.removeLayer(renderer);
+            releaseIdleRenderer(renderer);
         }
     };
+}
+
+let stopRenderer = null;
+
+function getStopRenderer(activeMap) {
+    if (!activeMap.getPane('stopsPane')) activeMap.createPane('stopsPane').style.zIndex = 450;
+    // One canvas for the stops of every visible network instead of one per network.
+    return stopRenderer ??= L.canvas({ pane: 'stopsPane', padding: 0.5 });
 }
 
 function unmountNetworkStops(entry) {
@@ -3955,7 +4148,8 @@ function mountNetworkStatic(entry) {
         lineColors[routeId] = /^[a-f0-9]{6}$/i.test(route.c || '') ? '#' + route.c : '#FFFFFF';
         lineName[routeId] = route.s || route.l || id;
     }
-    for (const layer of entry.geometry?.layers || []) {
+    for (const layer of geoJsonLines) {
+        if (layer._mbfNetwork !== entry.id) continue;
         const color = routeGeometryColor(layer.feature);
         if (layer.options.color !== color) layer.setStyle({ color });
     }
@@ -4066,33 +4260,68 @@ function updateLinesDisplay() {
     for (const entry of networkManager?.context.networks || []) {
         for (const id of entry.activeLineIds || []) activeLinesSet.add(id);
     }
-    for (const id of activeLinesSet) prepareRouteGeometry(networkManager.entries.get(networkOf(id)), id);
-    
-    geoJsonLines.forEach(layer => {
-        const routeId = layer.feature.properties.route_id;
-        const explicitlySelected = selected.has(routeId);
-        if ((explicitlySelected || (activeLinesSet.has(routeId) &&
-            (!filteredNetworks.size || !filteredNetworks.has(layer._mbfNetwork)))) &&
-            (!dense || buffered.intersects(layer.getBounds()))) {
+    const zoom = map.getZoom();
+    const shown = new Set();
+    for (const id of activeLinesSet) {
+        const entry = networkManager.entries.get(networkOf(id));
+        if (!entry?.geometry) continue;
+        const eligible = selected.has(id) || !filteredNetworks.size || !filteredNetworks.has(entry.id);
+        if (!eligible || (dense && !buffered.intersects(routeBoundsById.get(id)))) continue;
+        const layers = prepareRouteGeometry(entry, id);
+        if (!layers) continue;
+        for (const layer of layers) {
+            // Dense views only draw the variants of the line that actually cross the buffered viewport.
+            if (dense && !buffered.intersects(layer._mbfFeature.bounds)) continue;
+            shown.add(layer);
             if (!map.hasLayer(layer)) {
+                applyRouteLevel(layer, zoom);
                 map.addLayer(layer);
             }
-        } else {
-            if (map.hasLayer(layer)) {
-                map.removeLayer(layer);
-            }
         }
-    });
+        layers[0]._mbfRoute.hiddenSince = 0;
+    }
+    const now = Date.now();
+    for (const layer of geoJsonLines) {
+        if (shown.has(layer)) continue;
+        if (map.hasLayer(layer)) map.removeLayer(layer);
+        if (layer._mbfRoute && !layer._mbfRoute.hiddenSince) layer._mbfRoute.hiddenSince = now;
+    }
 
     //updateBusStopsFiltering();
 
     updateVehicleViewport(buffered, selected, filteredNetworks);
 }
 
-function updateVehicleViewport(buffered = map.getBounds().pad(0.25), selected = new Set(selectedLines),
-    filteredNetworks = new Set(selectedLines.map(networkOf))) {
+let vehicleViewportCache = null;
+
+// Mounting a marker inserts its DOM subtree; hundreds in one frame make a long task, so mounts are budgeted
+// per frame and the pass resumes on the next animation frame.
+const VIEWPORT_MOUNT_BUDGET = 6;
+const VIEWPORT_MOUNT_LIMIT = 48;
+let viewportContinuation = null;
+
+function scheduleViewportContinuation() {
+    if (viewportContinuation != null) return;
+    viewportContinuation = requestAnimationFrame(() => {
+        viewportContinuation = null;
+        if (map && !document.hidden) updateVehicleViewport();
+    });
+}
+
+function updateVehicleViewport(buffered, selected, filteredNetworks, lazy = false, budget = VIEWPORT_MOUNT_BUDGET) {
+    const bounds = map.getBounds();
+    const cache = vehicleViewportCache;
+    // Map movements inside the buffered area change nothing; the per-frame renderer hides vehicles leaving the view.
+    if (lazy && cache && cache.selected === selectedLines && cache.visible === visibleNetworkIds &&
+        cache.open === openVehicleMarker && cache.size === markerPool.active.size && cache.buffered.contains(bounds.pad(0.06))) return;
+    buffered ??= bounds.pad(0.25);
+    selected ??= new Set(selectedLines);
+    filteredNetworks ??= new Set(selectedLines.map(networkOf));
+    vehicleViewportCache = { buffered, selected: selectedLines, visible: visibleNetworkIds, open: openVehicleMarker, size: markerPool.active.size };
     const prediction = vehiclePrediction;
     const now = prediction ? predictionTime(prediction) : null;
+    const deadline = performance.now() + budget;
+    let mounts = 0, deferred = false;
     for (const marker of markerPool.active.values()) {
         const mounted = map.hasLayer(marker);
         const explicit = marker === openVehicleMarker || selected.has(marker.line);
@@ -4101,12 +4330,21 @@ function updateVehicleViewport(buffered = map.getBounds().pad(0.25), selected = 
         const position = pose ? [pose.latitude, pose.longitude] : marker.getLatLng();
         const shouldShow = eligible && (marker === openVehicleMarker || buffered.contains(position));
         if (shouldShow && !mounted) {
+            if (deferred || mounts >= VIEWPORT_MOUNT_LIMIT || (mounts && (mounts & 7) === 0 && performance.now() > deadline)) {
+                deferred = true;
+                continue;
+            }
+            mounts++;
             mountVehicleMarker(marker, pose, now);
         } else if (!shouldShow && mounted) {
             if (marker.isPopupOpen()) marker.closePopup();
             map.removeLayer(marker);
         }
         marker._initialPaint = false;
+    }
+    if (deferred) {
+        vehicleViewportCache = null;
+        scheduleViewportContinuation();
     }
 }
 
@@ -8422,7 +8660,7 @@ function applyVehiclePredictionPreference() {
         const debug = new URLSearchParams(location.search);
         vehiclePrediction = {
             metrics: debug.has('debug') ? { ticks: 0, showPositions: debug.has('gps') || debug.has('positions'), traceId: debug.get('trace'), trace: [] } : null,
-            engine: VehiclePrediction.createEngine(), renderToken: {}, rendering: new Set()
+            engine: VehiclePrediction.createEngine(), renderToken: {}, rendering: new Set(), parked: new Set()
         };
     } else {
         clearVehiclePrediction();
@@ -8436,6 +8674,7 @@ function applyVehiclePredictionPreference() {
         }
         delete marker._predictionOffscreen;
         delete marker._predictionBearingAt;
+        delete marker._heading;
         delete marker._predictionStats;
         if (vehiclePrediction?.metrics) marker._predictionStats = { writes: [], initialization: 'activation sur la carte' };
         updateVehicleBearing(marker);
@@ -8554,7 +8793,18 @@ function predictionTime(prediction, monotonic = performance.now()) {
     return (prediction.clockOrigin + monotonic) / 1000;
 }
 
-function paintPredictionPose(marker, pose, time, now) {
+// Smoothed heading the arrow should show at this frame (the DOM is only touched past a visible threshold).
+function predictedHeading(marker, pose, time) {
+    const bearing = pose.shape && pose.speed > 0.2 ? VehiclePrediction.bearingAt(pose.shape, pose.progress) : null;
+    const wanted = bearing ?? pose.bearing ?? marker._bearing ?? marker._heading ?? marker._displayBearing;
+    const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._heading ?? marker._displayBearing, wanted,
+        Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
+    marker._predictionBearingAt = time;
+    marker._heading = heading;
+    return heading;
+}
+
+function paintPredictionPose(marker, pose, time, now, point = null) {
     const current = marker.getLatLng();
     const stats = marker._predictionStats;
     if (current.lat !== pose.latitude || current.lng !== pose.longitude) {
@@ -8563,7 +8813,8 @@ function paintPredictionPose(marker, pose, time, now) {
             stats.time = now;
         }
         try {
-            marker.setLatLng([pose.latitude, pose.longitude]);
+            if (point && !stats) marker._paintPose(L.latLng(pose.latitude, pose.longitude), point);
+            else marker.setLatLng([pose.latitude, pose.longitude]);
         } finally {
             if (stats) stats.writing = stats.time = null;
         }
@@ -8574,18 +8825,29 @@ function paintPredictionPose(marker, pose, time, now) {
             while (stats.writes[0] < time - 1000) stats.writes.shift();
         }
     }
-    const bearing = pose.shape && pose.speed > 0.2 ? VehiclePrediction.bearingAt(pose.shape, pose.progress) : null;
-    const wanted = bearing ?? pose.bearing ?? marker._bearing ?? marker._displayBearing;
-    const heading = wanted == null ? null : VehiclePrediction.turnTowards(marker._displayBearing, wanted,
-        Math.max(0, Math.min(1, (time - (marker._predictionBearingAt ?? time - 120)) / 115)));
-    marker._predictionBearingAt = time;
+    const heading = pose.heading !== undefined ? pose.heading : predictedHeading(marker, pose, time);
     if (heading !== marker._displayBearing) updateVehicleBearing(marker, heading);
 }
 
-function requestPredictionFrame(prediction) {
-    if (prediction.frame == null) {
-        prediction.frame = requestAnimationFrame(time => renderPredictionFrame(prediction, time));
+// Schedules the next prediction frame. An animation frame request alone makes the browser run a full rendering
+// update (style, paint, commit) at every frame, so when no vehicle needs a visible update soon the loop sleeps
+// on a timer instead and wakes right before the next batch of writes is due.
+function requestPredictionFrame(prediction, delay = 0) {
+    if (prediction.frame != null) return;
+    if (delay > 17) {
+        const at = performance.now() + delay;
+        if (prediction.timer != null && prediction.timerAt <= at) return;
+        clearTimeout(prediction.timer);
+        prediction.timerAt = at;
+        prediction.timer = setTimeout(() => {
+            prediction.timer = null;
+            if (vehiclePrediction === prediction && !document.hidden) requestPredictionFrame(prediction);
+        }, delay);
+        return;
     }
+    clearTimeout(prediction.timer);
+    prediction.timer = null;
+    prediction.frame = requestAnimationFrame(time => renderPredictionFrame(prediction, time));
 }
 
 function queuePredictionRender(source) {
@@ -8600,14 +8862,29 @@ function queuePredictionRender(source) {
         metrics.ticks++;
     }
     if (source === 'carte' || source === 'horloge') prediction.checkViewport = true;
+    // A map movement only changes which hidden vehicles are visible; data and clock ticks revisit every vehicle.
+    if (source !== 'carte') prediction.refreshAll = true;
     prediction.refreshViewport = true;
+    requestPredictionFrame(prediction);
+}
+
+function trackPredictionMarker(marker) {
+    const prediction = vehiclePrediction;
+    if (!prediction || document.hidden) return;
+    prediction.parked.delete(marker);
+    prediction.rendering.add(marker);
     requestPredictionFrame(prediction);
 }
 
 function pauseVehiclePredictionAnimation(prediction) {
     if (prediction.frame != null) cancelAnimationFrame(prediction.frame);
     prediction.frame = null;
+    clearTimeout(prediction.timer);
+    prediction.timer = null;
     prediction.rendering.clear();
+    prediction.parked.clear();
+    prediction.refreshAll = true;
+    prediction.frameCost = null;
     prediction.clockOrigin = null;
     prediction.lastFrame = null;
     if (prediction.metrics) {
@@ -8624,14 +8901,29 @@ function renderPredictionFrame(prediction, time) {
         return;
     }
     const elapsed = time - (prediction.lastFrame ?? -Infinity);
-    if (prediction.rendering.size <= 160 || elapsed >= 31 || prediction.refreshViewport) {
+    // Render every frame while frames stay cheap; spread the work over two frames only when measured cost grows.
+    const heavy = prediction.frameCost > 6;
+    if (!heavy || elapsed >= 31 || prediction.refreshViewport) {
+        const started = performance.now();
         if (prediction.refreshViewport) {
+            const full = prediction.refreshAll;
+            prediction.refreshAll = false;
             if (prediction.checkViewport) {
                 prediction.checkViewport = false;
-                updateVehicleViewport();
+                updateVehicleViewport(undefined, undefined, undefined, !full);
             }
-            for (const marker of markerPool.mounted) prediction.rendering.add(marker);
             prediction.bounds = map.getBounds().pad(0.12);
+            if (full) {
+                prediction.parked.clear();
+                for (const marker of markerPool.mounted) prediction.rendering.add(marker);
+            } else {
+                // Only vehicles hidden off-screen can change state when just the map moved.
+                for (const marker of prediction.parked) {
+                    if (!prediction.bounds.contains(marker.getLatLng())) continue;
+                    prediction.parked.delete(marker);
+                    prediction.rendering.add(marker);
+                }
+            }
             prediction.refreshViewport = false;
         }
         if (prediction.metrics && Number.isFinite(elapsed) && elapsed > 0 && elapsed < 250) {
@@ -8641,6 +8933,14 @@ function renderPredictionFrame(prediction, time) {
         prediction.lastFrame = time;
         const now = predictionTime(prediction, time);
         const bounds = prediction.bounds;
+        // First pass: logical poses. The frame only touches the DOM when at least one vehicle moved a visible step;
+        // that frame then flushes every pending sub-pixel drift so most frames cost no style or paint work at all.
+        const poses = prediction.poses ??= new Map();
+        poses.clear();
+        const metersPerPixel = 40075016.686 * Math.max(0.01, Math.cos(map.getCenter().lat * Math.PI / 180)) / (256 * Math.pow(2, map.getZoom()));
+        const sinceLast = Math.min(1, Math.max(0.001, (time - (prediction.lastPassAt ?? time - 16)) / 1000));
+        prediction.lastPassAt = time;
+        let urgent = false, pending = false, nextUrgentIn = Infinity;
         for (const marker of prediction.rendering) {
             const pose = prediction.engine.at(marker.id, now);
             if (!pose) {
@@ -8648,18 +8948,64 @@ function renderPredictionFrame(prediction, time) {
                 continue;
             }
             if (marker._predictionStats) marker._predictionStats.calculatedAt = time;
-            paintPredictionPose(marker, pose, time, now);
-            const outside = marker !== openVehicleMarker && !bounds.contains(marker.getLatLng());
-            // The pane can move an old offscreen DOM element before this frame runs.
-            if (outside || marker._predictionOffscreen) {
-                marker.getElement()?.classList.toggle('vehicle-prediction-offscreen', outside);
-                marker._predictionOffscreen = outside;
+            // Fractional layer point: Leaflet's latLngToLayerPoint rounds to whole pixels.
+            const point = map.project(L.latLng(pose.latitude, pose.longitude)).subtract(map.getPixelOrigin());
+            pose.point = point;
+            pose.heading = predictedHeading(marker, pose, time);
+            const last = marker._icon?._leaflet_pos;
+            const shift = last ? Math.max(Math.abs(last.x - point.x), Math.abs(last.y - point.y)) : Infinity;
+            const turn = pose.heading === marker._displayBearing ? 0
+                : pose.heading == null || marker._displayBearing == null ? Infinity : Math.abs(pose.heading - marker._displayBearing);
+            pose.pending = shift >= VEHICLE_ICON_PIXEL_STEP || turn >= VEHICLE_ARROW_DEGREE_STEP;
+            // Screen speed from the model and from the displacement since the previous pass (corrections included).
+            const previous = marker._lastPassPoint;
+            const observed = previous ? Math.hypot(point.x - previous.x, point.y - previous.y) / sinceLast : 0;
+            marker._lastPassPoint = point;
+            const pixelsPerSecond = Math.max((pose.speed || 0) / metersPerPixel, observed);
+            if (pose.active) nextUrgentIn = Math.min(nextUrgentIn, Math.max(0, VEHICLE_ICON_URGENT_PX - shift) / Math.max(pixelsPerSecond, 1e-6) * 1000);
+            // A vehicle that came to rest with nothing left to paint leaves the animation set right away.
+            if (!pose.active && !pose.pending) {
+                prediction.rendering.delete(marker);
+                continue;
             }
-            if (!pose.active || outside) prediction.rendering.delete(marker);
+            poses.set(marker, pose);
+            pending ||= pose.pending;
+            urgent ||= shift >= VEHICLE_ICON_URGENT_PX;
+        }
+        // Expensive frames (many composited vehicles, slow device) space the full flushes out a little more; the
+        // urgent path keeps fast vehicles smooth whatever the cadence.
+        const interval = prediction.frameCost > 12 ? 2 * VEHICLE_WRITE_INTERVAL : prediction.frameCost > 6 ? 1.5 * VEHICLE_WRITE_INTERVAL : VEHICLE_WRITE_INTERVAL;
+        const flush = pending && time - (prediction.lastWriteAt ?? -Infinity) >= interval;
+        const writes = flush ? true : urgent ? 'urgent' : false;
+        if (flush) prediction.lastWriteAt = time;
+        // Sleep until the next batch is due: the cadence tick, or earlier when a vehicle approaches a visible step.
+        // When a frame itself is expensive (thousands of vehicles, slow device) the wake-up rate is capped so the
+        // main thread keeps time for input and the rest of the interface.
+        const floor = prediction.frameCost > 6 ? Math.min(250, prediction.frameCost * 8) : 0;
+        prediction.nextFrameDelay = Math.max(floor, Math.min(nextUrgentIn, Math.max(0, (prediction.lastWriteAt ?? time) + interval - time)));
+        vehicleWriteFrame = writes;
+        try {
+            for (const [marker, pose] of poses) {
+                paintPredictionPose(marker, pose, time, now, pose.point);
+                const outside = marker !== openVehicleMarker && !bounds.contains(marker.getLatLng());
+                // The pane can move an old offscreen DOM element before this frame runs.
+                if (outside || marker._predictionOffscreen) {
+                    marker.getElement()?.classList.toggle('vehicle-prediction-offscreen', outside);
+                    marker._predictionOffscreen = outside;
+                }
+                if (outside) {
+                    prediction.rendering.delete(marker);
+                    prediction.parked.add(marker);
+                } else if (!pose.active && writes === true) prediction.rendering.delete(marker);
+            }
+        } finally {
+            vehicleWriteFrame = true;
         }
         updatePredictionDiagnosticMarkers(prediction, time, now);
+        const cost = performance.now() - started;
+        prediction.frameCost = prediction.frameCost == null ? cost : prediction.frameCost * 0.7 + cost * 0.3;
     }
-    if (prediction.rendering.size) requestPredictionFrame(prediction);
+    if (prediction.rendering.size) requestPredictionFrame(prediction, prediction.metrics?.showPositions ? 0 : prediction.nextFrameDelay ?? 0);
 }
 
 function clearPredictionDiagnosticMarkers(prediction) {
@@ -8904,10 +9250,16 @@ function updateVehiclePopupTimes(marker, now, content = null, changed = false) {
     }
 }
 
+let routeSweepAt = 0;
+
 function tickTransportClock() {
     if (document.hidden || !map) return;
     const now = Date.now() / 1000;
     expireVehicleMarkers();
+    if (now * 1000 >= routeSweepAt) {
+        routeSweepAt = now * 1000 + 15000;
+        sweepHiddenRouteLayers(now * 1000);
+    }
     if (now > tripExpiry) {
         updateTripExpiry(now);
         scheduleTransportRender();
@@ -8997,7 +9349,7 @@ const mapEventHandlers = {
         const onZoom = debounce(() => updateMinimalPopupsGlobal(), 10);
         const onMove = debounce(() => {
             if (map !== mapInstance) return;
-            queuePredictionRender();
+            queuePredictionRender('carte');
             updateMinimalPopupsGlobal();
         }, 30);
         const onViewport = () => {
@@ -9007,14 +9359,17 @@ const mapEventHandlers = {
             } else if (this.viewportFrame == null) {
                 this.viewportFrame = requestAnimationFrame(() => {
                     this.viewportFrame = null;
-                    if (map === mapInstance && !document.hidden) updateVehicleViewport();
+                    if (map === mapInstance && !document.hidden) updateVehicleViewport(undefined, undefined, undefined, true);
                 });
             }
         };
+        const onZoomEnd = () => { if (map === mapInstance) refreshRouteDetail(); };
+        mapInstance.on('zoomend', onZoomEnd);
         mapInstance.on('zoomend', onZoom);
         mapInstance.on('moveend', onMove);
         mapInstance.on('move', onViewport);
         this._handlers.push(
+            { event: 'zoomend', fn: onZoomEnd },
             { event: 'zoomend', fn: onZoom },
             { event: 'moveend', fn: onMove },
             { event: 'move', fn: onViewport }
@@ -9265,8 +9620,15 @@ const dirtyVehicleNetworks = new Set();
 let renderAllNetworks = false;
 
 function scheduleTransportRender(id) {
-    if (id) dirtyVehicleNetworks.add(id);
-    else renderAllNetworks = true;
+    // New data invalidates a render pass in progress; the next frame starts the network over.
+    if (id) {
+        dirtyVehicleNetworks.add(id);
+        const entry = networkManager?.entries.get(id);
+        if (entry) entry.renderPass = null;
+    } else {
+        renderAllNetworks = true;
+        for (const entry of networkManager?.entries.values() || []) entry.renderPass = null;
+    }
     requestTransportRenderFrame();
 }
 
@@ -9289,22 +9651,26 @@ function requestTransportRenderFrame() {
             ids.sort((a, b) => priorities.get(a) - priorities.get(b));
         }
         const start = performance.now();
+        // Large fleets are processed in slices so the first vehicles paint while the rest are still being prepared.
+        const deadline = start + RENDER_FRAME_BUDGET;
         let linesChanged = false, associationsChanged = false, rendered = false, refreshPopup = false;
         for (const network of ids) {
             const entry = networkManager.entries.get(network);
             if (!entry?.live || !entry.positions) continue;
-            if (rendered && performance.now() - start > 10) {
+            if (rendered && performance.now() > deadline) {
                 dirtyVehicleNetworks.add(network);
                 continue;
             }
             rendered = true;
             refreshPopup ||= network === open?._network;
             try {
-                const changed = renderVehiclePositions(entry);
+                const changed = renderVehiclePositions(entry, deadline);
                 associationsChanged ||= changed.associationsChanged;
                 linesChanged ||= changed.linesChanged;
                 queueRouteGeometry(entry);
+                if (!changed.done) dirtyVehicleNetworks.add(network);
             } catch (error) {
+                entry.renderPass = null;
                 console.warn('Rendu des véhicules indisponible', network, error);
             }
         }
@@ -9798,22 +10164,51 @@ function upcomingVehicleStops(marker, now = marker._stopsAt) {
     return stops;
 }
 
-function renderVehiclePositions(entry) {
+const RENDER_FRAME_BUDGET = 9;
+
+function startRenderPass(entry) {
     const now = Date.now() / 1000;
     const updates = vehicleTripUpdates(entry.trips, now);
     void loadCurrentVehicleJourneys(entry, updates);
     const core = entry.core || (entry.fallbackCore ||= { stops: Object.create(null), timezone: Transit.timezone(null, entry.id) });
-    const activeVehicleIds = new Set();
-    const activeLineIds = new Set();
     const prediction = entry.plugin?.options.positionPrediction === false ? null : vehiclePrediction;
     const geometry = prediction ? predictionGeometry(entry) : null;
-    const neededShapes = prediction ? new Set() : null;
-    const modelNow = prediction ? predictionTime(prediction) : now;
-    let vehicleAssociationsChanged = false;
-    entry.positions.vehicles.forEach((record, vehicleId) => {
+    // Vehicles inside the viewport come first so that they are the first to appear.
+    const positions = entry.positions;
+    const ids = [...positions.vehicles.keys()];
+    if (ids.length > 64 && map) {
+        const buffered = map.getBounds().pad(0.25);
+        const inside = [], outside = [];
+        for (const id of ids) {
+            const record = positions.vehicles.get(id);
+            (buffered.contains([record.latitude, record.longitude]) ? inside : outside).push(id);
+        }
+        ids.length = 0;
+        ids.push(...inside, ...outside);
+    }
+    return { positions, ids, index: 0, now, updates, core, prediction, geometry, modelNow: prediction ? predictionTime(prediction) : now,
+        activeVehicleIds: new Set(), activeLineIds: new Set(), neededShapes: prediction ? new Set() : null, associationsChanged: false,
+        journeys: entry.journeys, errorsSize: entry.errors.size };
+}
+
+function renderVehiclePositions(entry, deadline = Infinity) {
+    let pass = entry.renderPass;
+    const core = entry.core || entry.fallbackCore;
+    const prediction = entry.plugin?.options.positionPrediction === false ? null : vehiclePrediction;
+    if (!pass || pass.positions !== entry.positions || (core && pass.core !== core) || pass.prediction !== prediction ||
+        pass.journeys !== entry.journeys || pass.errorsSize !== entry.errors.size) {
+        pass = entry.renderPass = startRenderPass(entry);
+    }
+    const { positions, ids, now, updates, geometry, modelNow, activeVehicleIds, activeLineIds, neededShapes } = pass;
+    const passCore = pass.core;
+    for (; pass.index < ids.length; pass.index++) {
+        if ((pass.index & 7) === 7 && performance.now() > deadline) return { done: false, associationsChanged: false, linesChanged: false };
+        const vehicleId = ids[pass.index];
+        const record = positions.vehicles.get(vehicleId);
+        if (!record) continue;
         const id = networkKey(entry.id, vehicleId);
         const { vehicle: position, latitude, longitude, timestamp } = record;
-        if (!Transit.isFresh(timestamp, now)) return;
+        if (!Transit.isFresh(timestamp, now)) continue;
         const tripId = position.trip?.tripId;
         const identity = prediction ? predictionJourney(prediction, id, record) : null;
         const templateId = templateTripId(tripId, updates);
@@ -9823,12 +10218,12 @@ function renderVehiclePositions(entry) {
         const prior = old?._resolvedJourney;
         const tripUpdates = updates.get(tripId);
         const vehicleIdentifier = position.vehicle?.id || null;
-        const journey = prior && core === prior.core && cached?.data === prior.staticJourney && tripUpdates === prior.updates &&
+        const journey = prior && passCore === prior.core && cached?.data === prior.staticJourney && tripUpdates === prior.updates &&
             vehicleIdentifier === prior.vehicleId && (descriptor?.startDate || timestamp === prior.timestamp) &&
             Transit.sameTripDescriptor(descriptor, prior.descriptor)
             ? prior.journey
-            : Transit.vehicleJourney(core, cached?.data, descriptor, updates, now, { vehicleId: vehicleIdentifier, positionTime: timestamp });
-        if (journey.canceled) return;
+            : Transit.vehicleJourney(passCore, cached?.data, descriptor, updates, now, { vehicleId: vehicleIdentifier, positionTime: timestamp });
+        if (journey.canceled) continue;
         activeVehicleIds.add(id);
         const routeId = journey.routeId || position.trip?.routeId || 'Inconnu';
         const line = networkKey(entry.id, routeId);
@@ -9842,7 +10237,7 @@ function renderVehiclePositions(entry) {
             if (journey.shapeId) neededShapes?.add(journey.shapeId);
             const state = prediction?.engine.get(id);
             if (state?.context.shape && state.context.shapeId) neededShapes?.add(state.context.shapeId);
-            return;
+            continue;
         }
         const vehicle = { ...position, vehicle: position.vehicle || {} };
         if (old && old._positionRecord?.identity !== record.identity) {
@@ -9853,7 +10248,7 @@ function renderVehiclePositions(entry) {
         if (prediction) {
             if (journey.shapeId) neededShapes.add(journey.shapeId);
             const status = predictionShapeStatus(entry, geometry, journey, cached, templateId);
-            const state = observeVehicleForPrediction(prediction, geometry, core, id, record, journey, cached?.data, status, identity, modelNow);
+            const state = observeVehicleForPrediction(prediction, geometry, passCore, id, record, journey, cached?.data, status, identity, modelNow);
             if (state.context.shape && state.context.shapeId) neededShapes.add(state.context.shapeId);
             if (!state.published) {
                 const displayed = old?.getLatLng();
@@ -9875,7 +10270,7 @@ function renderVehiclePositions(entry) {
         const priorSequence = old?._journeyInstance === instance ? old._minimumSequence : null;
         const minimumSequence = Math.max(priorSequence ?? -Infinity, observed ?? -Infinity);
         if (!old || old._journeyInstance !== instance || old._minimumSequence !== minimumSequence) {
-            vehicleAssociationsChanged = true;
+            pass.associationsChanged = true;
         }
 
         const marker = old || markerPool.acquire(id, initial?.latitude ?? latitude, initial?.longitude ?? longitude);
@@ -9892,11 +10287,11 @@ function renderVehiclePositions(entry) {
             line, _network: entry.id, _rawId: vehicleId, vehicleData: vehicle, destination: lastStopName, _positionTimestamp: timestamp,
             _positionRecord: record, _stopsAt: now, _observedSequence: observed,
             _resolvedJourney: prior?.journey === journey ? prior : {
-                core, staticJourney: cached?.data, updates: tripUpdates, vehicleId: vehicleIdentifier, timestamp, descriptor, journey
+                core: passCore, staticJourney: cached?.data, updates: tripUpdates, vehicleId: vehicleIdentifier, timestamp, descriptor, journey
             },
             _journeyInstance: instance, _journeyDate: date, _journeyStartTime: startTime,
             _minimumSequence: minimumSequence,
-            _timezone: core.timezone, _lineColor: backgroundColor, _bearing: bearing,
+            _timezone: passCore.timezone, _lineColor: backgroundColor, _bearing: bearing,
             _renderToken: prediction?.renderToken, _renderGeometryToken: geometry?.renderToken, _renderGeometryGeneration: geometry?.generation
         });
 
@@ -9910,9 +10305,10 @@ function renderVehiclePositions(entry) {
         if (!prediction && moved) {
             animateMarker(marker, [latitude, longitude]);
         }
-    });
+    }
 
-
+    entry.renderPass = null;
+    let vehicleAssociationsChanged = pass.associationsChanged;
     for (const id of entry.markerIds || []) {
         if (!activeVehicleIds.has(id)) {
             vehicleAssociationsChanged = true;
@@ -9924,7 +10320,7 @@ function renderVehiclePositions(entry) {
     const linesChanged = previousLines?.size !== activeLineIds.size || [...activeLineIds].some(id => !previousLines.has(id));
     entry.activeLineIds = activeLineIds;
     if (prediction) loadPredictionShapes(entry, geometry, neededShapes);
-    return { associationsChanged: vehicleAssociationsChanged, linesChanged };
+    return { done: true, associationsChanged: vehicleAssociationsChanged, linesChanged };
 }
 
 let isMenuVisible = true;
@@ -11462,6 +11858,8 @@ function networkDataChanged(kind, entry) {
         entry.predictionGeometry?.request?.abort();
         entry.predictionGeometry = null;
         for (const markerId of entry.markerIds || []) markerPool.release(markerId);
+        for (const markerId of entry.renderPass?.activeVehicleIds || []) markerPool.release(markerId);
+        entry.renderPass = null;
         entry.markerIds = entry.activeLineIds = null;
         entry.positionExpiry = null;
         entry.nextServiceUpdate = 0;
@@ -11595,6 +11993,10 @@ window.addEventListener('pagehide', event => {
     removeMapThemeListener?.();
     clearVehiclePrediction();
     if (transportRenderFrame != null) cancelAnimationFrame(transportRenderFrame);
+    if (viewportContinuation != null) cancelAnimationFrame(viewportContinuation);
+    viewportContinuation = null;
+    geometryWorker?.terminate();
+    geometryWorker = null;
 
     resetStopMarkers();
     if (markerPool)     markerPool.clear();

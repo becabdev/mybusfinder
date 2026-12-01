@@ -917,11 +917,13 @@
     }
 
     let tripWorker;
+    let tripWorkerWarm = false;
     let nextTripJob = 0;
     const tripWorkerJobs = new Map();
 
-    function normalizeBinaryTrips(buffer, signal) {
-        const local = () => decode(buffer).then(normalizeFeed);
+    // Decodes a GTFS-RT buffer in the shared worker: raw message, or normalized trip updates.
+    function normalizeBinaryTrips(buffer, signal, raw = false) {
+        const local = () => raw ? decode(buffer) : decode(buffer).then(normalizeFeed);
         if (signal.aborted) return Promise.reject(new DOMException('Opération annulée', 'AbortError'));
         if (typeof Worker !== 'function') return local();
         if (!tripWorker) {
@@ -931,7 +933,10 @@
                 const job = tripWorkerJobs.get(data.id);
                 if (!job) return;
                 if (data.error) job.finish(null, new Error(data.error));
-                else job.finish(data.feed);
+                else {
+                    tripWorkerWarm = true;
+                    job.finish(data.feed);
+                }
             };
             tripWorker.onerror = () => {
                 tripWorker?.terminate();
@@ -954,9 +959,15 @@
             signal.addEventListener('abort', abort, { once: true });
             // Retain the original for retries and concurrent viewers of a shared feed.
             const payload = buffer.slice(0);
-            try { tripWorker.postMessage({ id, payload, binary: true }, [payload]); }
+            try { tripWorker.postMessage({ id, payload, binary: true, raw }, [payload]); }
             catch { void fallback(); }
         });
+    }
+
+    // Small feeds decode faster in place than they take to hand over to the worker, and the very first positions
+    // must not wait for a cold worker (scripts and schema still loading): they paint from the main thread.
+    function decodeBinaryMessage(buffer, signal) {
+        return buffer.byteLength < 24 * 1024 || !tripWorkerWarm ? decode(buffer) : normalizeBinaryTrips(buffer, signal, true);
     }
 
     function createSource(network, plugin, feeds) {
@@ -1134,7 +1145,7 @@
                 return entry.trips ||= entry.promise.then(({ buffer }) => normalizeBinaryTrips(buffer, controller.signal));
             }
             const message = decoder === decode
-                ? (entry.decoded ||= entry.promise.then(({ buffer }) => decode(buffer)))
+                ? (entry.decoded ||= entry.promise.then(({ buffer }) => decodeBinaryMessage(buffer, controller.signal)))
                 : entry.promise.then(({ buffer }) => decoder(buffer));
             if (normalized) return entry.trips ||= message.then(normalizeFeed);
             return withTiming ? Promise.all([message, entry.promise]).then(([value, { timing }]) => ({ message: value, timing })) : message;

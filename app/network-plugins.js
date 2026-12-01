@@ -45,12 +45,12 @@
         const source = string(value, 400, field);
         let url;
         try { url = new URL(source); } catch { fail(field, 'URL HTTPS absolue attendue'); }
-        if (!/^https:\/\/[a-z0-9.-]+(?:\/|$)/i.test(source) || /[\\?#\s]/u.test(source) ||
+        if (!/^https:\/\/[a-z0-9.-]+(?:[/?]|$)/i.test(source) || /[\\#\s]/u.test(source) ||
             url.protocol !== 'https:' || url.username || url.password || url.port ||
             !HOST.test(url.hostname) || LOCAL.test(url.hostname) ||
             /^(?:localhost|metadata|instance-data)(?:\.|$)/.test(url.hostname) ||
             (scope.location?.origin === url.origin && field !== 'metadata.website' && field !== 'metadata.dataLicense')) {
-            fail(field, 'utilisez une URL HTTPS publique, sans port, identifiants, paramètres ni fragment');
+            fail(field, 'utilisez une URL HTTPS publique, sans port, identifiants ni fragment');
         }
         return url.href;
     }
