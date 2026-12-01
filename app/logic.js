@@ -2118,10 +2118,9 @@ function showLoadingScreen() {
     loadingScreen.style.display = 'flex';
 }
 
-let loadingScreenAppReady = false;
-let loadingScreenMapReady = false;
-let loadingScreenDismissed = false;
-const LOADING_SCREEN_EXTRA_DELAY_MS = 2000;
+const LOADING_SCREEN_MAP_TIMEOUT_MS = 3000;
+let endInitialBasemapWait;
+const initialBasemapWait = new Promise(resolve => { endInitialBasemapWait = resolve; });
 
 let globalStopSpinner = null;
 let HorairesCharges = false;
@@ -2388,34 +2387,28 @@ function setStatusBarColor(color) {
 
 function hideLoadingScreen() {
     const loadingScreen = document.getElementById('loading-screen');
-
-    localStorage.setItem('buildversion', window.BUILD_VERSION);
-    const logoscr = document.getElementById('logoscr');
-    logoscr.classList.add('logoscrappp');
+    document.getElementById('logoscr').classList.add('logoscrappp');
     loadingScreen.classList.add('logoscrapppp');
     loadingScreen.style.pointerEvents = 'none';
-    window.isMenuShowed = false;
-
-    if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
-        MyBusFinderWelcome.open();
-    }
-
-
-    if (window.matchMedia('(prefers-color-scheme: light)').matches) {
-        setStatusBarColor('#ffffff');
-    } else {
-        setStatusBarColor('#000000');
-    }
-
     setTimeout(() => {
         loadingScreen.style.display = 'none';
     }, 300);
 }
 
-function maybeHideLoadingScreen() {
-    if (!loadingScreenAppReady || !loadingScreenMapReady || loadingScreenDismissed) return;
-    loadingScreenDismissed = true;
-    setTimeout(hideLoadingScreen, LOADING_SCREEN_EXTRA_DELAY_MS);
+function scheduleLoadingScreenDismissal() {
+    const mapTimeout = setTimeout(endInitialBasemapWait, LOADING_SCREEN_MAP_TIMEOUT_MS);
+    initialBasemapWait.then(() => {
+        clearTimeout(mapTimeout);
+        endInitialBasemapWait = null;
+        hideLoadingScreen();
+        window.isMenuShowed = false;
+        localStorage.setItem('buildversion', window.BUILD_VERSION);
+        setStatusBarColor(window.matchMedia('(prefers-color-scheme: light)').matches ? '#ffffff' : '#000000');
+
+        if (localStorage.getItem(`termsconds${window.BUILD_VERSION}`) !== 'true') {
+            window.MyBusFinderWelcome?.open();
+        }
+    });
 }
 
 
@@ -5161,17 +5154,16 @@ function applyMapView(activeMap = map) {
     const current = () => activeMap === window.mapInstance && !controller.signal.aborted;
     function useLayer(layer) {
         if (!current()) return;
-        if (!loadingScreenMapReady) {
-            layer.once('load', () => {
-                if (current() && activeMap._basemap === layer) {
-                    loadingScreenMapReady = true;
-                    maybeHideLoadingScreen();
-                }
-            });
-        }
         layer.addTo(activeMap);
         if (activeMap._basemap) activeMap.removeLayer(activeMap._basemap);
         activeMap._basemap = layer;
+
+        if (endInitialBasemapWait) {
+            const eventSource = layer.getMaplibreMap?.() ?? layer;
+            eventSource.once('load', () => {
+                if (current() && activeMap._basemap === layer) endInitialBasemapWait?.();
+            });
+        }
     }
     if (isStandardView) {
         useLayer(L.tileLayer('https://data.geopf.fr/wmts?REQUEST=GetTile&SERVICE=WMTS&VERSION=1.0.0&STYLE={style}&TILEMATRIXSET=PM&FORMAT={format}&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
@@ -11987,8 +11979,6 @@ function main() {
     updateMapNetworkContext();
     if (!document.hidden) transportClock ??= setInterval(tickTransportClock, 1000);
     if (localStorage.getItem('locateonstart') === 'true') locateUser();
-    loadingScreenAppReady = true;
-    maybeHideLoadingScreen();
 }
 
 window.addEventListener('mbf-remote-setting-changed', ({ detail: { key } }) => {
@@ -12077,7 +12067,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         await changeColorBkg();
         map = await initMap();
         main();
+        scheduleLoadingScreenDismissal();
     } catch (error) {
+        hideLoadingScreen();
         console.error("Erreur critique lors de l'initialisation de l'application :", error);
         toastBottomRight.error("Critical error: unable to start the application.");
         showFluentPopup({
@@ -12142,7 +12134,7 @@ function _updateNetworkChromeForSwitch(newId) {
     const favicon = document.querySelector('link[rel="icon"]');
     if (favicon) favicon.href = logo;
 
-    // Refresh the loading-screen logo (used by hideLoadingScreen on next main())
+    // Refresh the loading-screen logo.
     const logoscr = document.getElementById('logoscr');
     if (logoscr) logoscr.src = NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png';
 }
