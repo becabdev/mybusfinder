@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-amelys",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "AMELYS",
+    "description": "Réseau urbain Amelys",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Agglomération Montargoise Et rives du loing · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Montargis",
+    "area": "CA Montargoise et Rives du Loing (AME)",
+    "region": "Centre-Val de Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#FF0000",
+    "map": {
+      "latitude": 47.99416,
+      "longitude": 2.73242,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        47.9099,
+        2.6133,
+        48.0487,
+        2.8112
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/39240e80-d3f4-4702-ba93-520fae414649"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Amelys (Montargis)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transports-urbain-du-reseau-amelys-gtfs",
+      "id": "5c516d8a634f41284daa2402"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261220",
+      "realtime": {}
+    }
+  }
+}

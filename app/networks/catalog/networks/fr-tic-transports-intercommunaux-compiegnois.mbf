@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tic-transports-intercommunaux-compiegnois",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TIC (Transports Intercommunaux Compiégnois)",
+    "description": "Réseau interurbain TIC",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Oise Mobilité - Syndicat mixte des transports collectifs de l'Oise · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.oise-mobilite.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Compiègne",
+    "area": "CA de la Région de Compiègne et de la Basse Automne",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#A8A9AD",
+    "map": {
+      "latitude": 49.39391,
+      "longitude": 2.79543,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        49.2599,
+        2.7201,
+        49.4485,
+        2.9069
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.oisemob.cityway.fr/dataflow/offre-tc/download?provider=TIC_INT&dataFormat=GTFS&dataProfil=OPENDATA"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://api.oisemob.cityway.fr/dataflow/vehicule-tc-tr/download?provider=TIC_INT&dataFormat=gtfs-rt",
+        "refreshInterval": 8
+      },
+      "tripUpdates": {
+        "url": "https://api.oisemob.cityway.fr/dataflow/horaire-tc-tr/download?provider=TIC_INT&dataFormat=gtfs-rt",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "TIC Interurbain - AR de Compiègne"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/donnees-theoriques-et-temps-reel-du-reseau-tic-interurbain-communaute-dagglomeration-de-la-region-de-compiegne-et-de-la-basse-automne",
+      "id": "64c3e1b754d25daefbd3a5f6"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261219",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-flibco-com",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "flibco.com",
+    "description": "Navettes Aéroport de Lille",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Flibco.com · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.flibco.com/fr",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Vendeville",
+    "area": "Métropole Européenne de Lille",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 50.57204,
+      "longitude": 3.07097,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        50.572,
+        3.071,
+        50.6375,
+        3.1059
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/43b2ad90-b1e1-41ea-9658-c6b8a30d8d06"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "flibco.com"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/flibco-lille-airport-gtfs",
+      "id": "68c805f159d6b94af5184dd7"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

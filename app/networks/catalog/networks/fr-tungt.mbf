@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tungt",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TUNGT",
+    "description": "Réseau urbain TUNGT",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'Agglomération du Nord Grande-Terre · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.tungt.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Morne-à-l'Eau",
+    "area": "CA du Nord Grande Terre",
+    "region": "Guadeloupe",
+    "country": "FR",
+    "timezone": "America/La_Paz",
+    "defaultColor": "#FF00F5",
+    "map": {
+      "latitude": 16.33064,
+      "longitude": -61.4228,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        16.2847,
+        -61.5309,
+        16.4733,
+        0
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/dbfbff0f-46b6-44d5-a4d4-60d4ac645026"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Urbain CANGT V7"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-transport-urbain-du-nord-grande-terre-1",
+      "id": "66e0260f3a4a422bee0f8a33"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

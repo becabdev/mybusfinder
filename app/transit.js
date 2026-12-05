@@ -986,6 +986,11 @@
 
     function createSource(network, plugin, feeds) {
         const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
+        // Catalogue networks share one proxy (networks/catalog/proxy.php?n={id}&f={feed}); the networks of the base
+        // pack keep their own proxy directory.
+        const proxy = typeof feeds?.proxy === 'string' && /^networks\/catalog\/proxy\.php\?n=[a-z0-9-]+&f=$/.test(feeds.proxy) ? feeds.proxy : null;
+        const endpoint = (name, query) => proxy ? proxy + name + (query ? '&' + query : '')
+            : base + 'proxy_' + name + '.php' + (query ? '?' + query : '');
         const cache = new Map();
         const realtimeCache = new Map();
         const controller = new AbortController();
@@ -1024,7 +1029,7 @@
                 requests++;
                 const { query, options, resolve, reject } = pending.shift();
                 const cache = options?.method === 'POST' ? 'no-store' : 'no-cache';
-                limitedRequest(base + 'proxy_gtfs.php?' + query, { cache, ...options, signal: controller.signal }, 45000)
+                limitedRequest(endpoint('gtfs', query), { cache, ...options, signal: controller.signal }, 45000)
                     .then(resolve, reject).finally(() => { requests--; drain(); });
             }
         }
@@ -1140,12 +1145,12 @@
             if (type === 'vehpos' && decoder === decode && typeof protobuf !== 'undefined') feedMessageType();
             if (adapter) return adapter.realtime(type, withTiming);
             const feed = feeds?.[type] || type;
-            const proxy = feeds?.vehpos === feed ? 'vehpos' : type;
+            const proxyName = feeds?.vehpos === feed ? 'vehpos' : type;
             let entry = realtimeCache.get(feed);
             if (!entry || (!entry.pending && Date.now() - entry.at >= 2000)) {
                 let previous = entry?.buffer ? entry : null;
                 const created = entry = { pending: true };
-                created.promise = limitedRequest(base + 'proxy_' + proxy + '.php', {
+                created.promise = limitedRequest(endpoint(proxyName), {
                     binary: true, withTiming: true, signal: controller.signal, preload,
                     priority: preload ? 'low' : type === 'vehpos' ? 'high' : 'auto'
                 }, 10000).then(result => {
@@ -1195,7 +1200,7 @@
             if (signal?.aborted || controller.signal.aborted) cancel();
             signal?.addEventListener('abort', cancel, { once: true });
             controller.signal.addEventListener('abort', cancel, { once: true });
-            return limitedRequest(base + 'proxy_gtfs.php?action=' + action, { method: 'POST', body, signal: abort.signal }, 8000)
+            return limitedRequest(endpoint('gtfs', 'action=' + action), { method: 'POST', body, signal: abort.signal }, 8000)
                 .finally(() => {
                     signal?.removeEventListener('abort', cancel);
                     controller.signal.removeEventListener('abort', cancel);
@@ -1205,7 +1210,8 @@
             // Not a background request: those only start below six active requests, which never happens while a few
             // visible networks poll their feeds, and the lines waited for seconds behind them. The low fetch priority
             // still lets the vehicle positions go first on the wire.
-            return adapter ? adapter.query('geometry') : limitedRequest(base + 'proxy_geojson.php', {
+            if (!adapter && proxy && !feeds.geojson) return Promise.reject(new Error('Tracés non publiés pour ce réseau'));
+            return adapter ? adapter.query('geometry') : limitedRequest(endpoint('geojson'), {
                 cache: 'default', signal: controller.signal, priority: 'low', text: true
             });
         }

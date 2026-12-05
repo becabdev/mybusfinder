@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-axo-agglo-creil-sud-oise",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "AXO - Agglo Creil Sud Oise",
+    "description": "Réseau urbain AXO",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Oise Mobilité - Syndicat mixte des transports collectifs de l'Oise · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.oise-mobilite.fr/fr/contact/14/Contact",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Creil",
+    "area": "CA Creil Sud Oise",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 49.25894,
+      "longitude": 2.4585,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        49.2147,
+        2.3743,
+        49.2993,
+        2.5101
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.oisemob.cityway.fr/dataflow/tad/download?provider=AXO&dataFormat=gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "AXO - Agglo Creil Sud Oise"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/donnees-theoriques-et-temps-reel-du-reseau-axo-communaute-dagglomeration-creil-sud-oise",
+      "id": "64a70ac9e0c46980035f5e79"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271204",
+      "realtime": {}
+    }
+  }
+}

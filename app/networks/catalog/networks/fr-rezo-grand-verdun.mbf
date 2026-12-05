@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-rezo-grand-verdun",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "REZO Grand Verdun",
+    "description": "Réseau urbain Rezo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.rezo-grandverdun.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Verdun",
+    "area": "CA du Grand Verdun",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#E7B15C",
+    "map": {
+      "latitude": 49.16068,
+      "longitude": 5.38665,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        49.1265,
+        5.3097,
+        49.1831,
+        5.4218
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.grandest2.cityway.fr/exs/GTFS?OperatorCode=TIV"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-rezo-verdun-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "REZO"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0011-0000-1",
+      "id": "63b4c3d255130e7bb19dde9c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270104",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

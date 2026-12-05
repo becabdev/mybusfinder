@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-pays-des-ecrins",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Pays des Ecrins",
+    "description": "Réseau urbain Pays des Ecrins",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes du Pays des Écrins · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.paysdesecrins.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Puy-Saint-Vincent",
+    "area": "CC du Pays des Ecrins",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#2EB2F3",
+    "map": {
+      "latitude": 44.82421,
+      "longitude": 6.49966,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        44.7246,
+        6.4103,
+        44.9175,
+        6.5951
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/4311/resource/5843/download/"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://app.pysae.com/api/v2/groups/pays-des-ecrins/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Pays des Ecrins"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/transports-en-commun-pays-des-ecrins",
+      "id": "68e4f0acdd9bf1d1d9902276"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

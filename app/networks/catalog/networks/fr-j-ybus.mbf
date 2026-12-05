@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-j-ybus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "J'ybus",
+    "description": "Réseau urbain Jybus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : J'ybus · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.jybus.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Sales",
+    "area": "CC Rumilly Terre de Savoie",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#E30513",
+    "map": {
+      "latitude": 45.87094,
+      "longitude": 5.95457,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        45.8357,
+        5.9238,
+        45.9283,
+        6.1204
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/9ba40024-aa3c-4e5c-b065-47eef0edf4e6"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/jybus-rumilly-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/jybus-rumilly-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "JYBUS",
+      "SIBRA"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transports-jybus-a-rumilly",
+      "id": "616853a698450ae104dcab37"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270703",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

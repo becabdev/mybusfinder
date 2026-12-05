@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-bacs-de-seine-departement-seine-maritime",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Bacs de Seine (Département Seine-Maritime)",
+    "description": "Réseau maritime Bacs de Seine",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat mixte Atoumod · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.seinemaritime.fr/mon-cadre-de-vie/routes-bacs/bacs-de-seine.html",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Yville-sur-Seine",
+    "area": "Seine-Maritime",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 49.42241,
+      "longitude": 0.8712,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        49.3512,
+        0.5309,
+        49.4808,
+        1.0227
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/82308/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Bacs de Seine (Département Seine-Maritime)"
+    ],
+    "modes": [
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/bacs-de-seine-departement-seine-maritime",
+      "id": "66f6af06bdbc7c54b73d08c7"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270703",
+      "realtime": {}
+    }
+  }
+}

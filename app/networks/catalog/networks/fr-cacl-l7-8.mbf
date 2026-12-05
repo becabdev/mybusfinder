@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cacl-l7-8",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "CACL - L7/8",
+    "description": "Réseau urbain Agglobus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d’Agglomération du Centre Littoral de Guyane · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://obisguyane.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Matoury",
+    "area": "CA du Centre Littoral",
+    "region": "Guyane",
+    "country": "FR",
+    "timezone": "America/Buenos_Aires",
+    "defaultColor": "#FF9300",
+    "map": {
+      "latitude": 4.85061,
+      "longitude": -52.32965,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        4.8227,
+        -52.3651,
+        4.9355,
+        -52.2849
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/12c4aed4-a268-4cb3-8fb5-7625a747cf56"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "CACL - L7/8"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/agence-agglobus",
+      "id": "615c0b5448c0d2789eb0681b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fi-waltti-joensuu",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Waltti - Joensuu",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Waltti - Joensuu · via Mobility Database · Creative Commons BY 4.0",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Ilomantsi",
+    "region": "North Karelia",
+    "country": "FI",
+    "timezone": "Europe/Helsinki",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 62.61828,
+      "longitude": 29.82921,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        62.1051,
+        28.9685,
+        63.3102,
+        30.9339
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://tvv.fra1.digitaloceanspaces.com/207.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Savo-Karjalan Linja Oy",
+      "Savonlinja Oy",
+      "Länsilinjat Oy"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1227",
+      "id": "mdb-1227"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270331",
+      "realtime": {}
+    }
+  }
+}

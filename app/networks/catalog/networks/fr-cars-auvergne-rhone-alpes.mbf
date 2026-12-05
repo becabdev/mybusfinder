@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cars-auvergne-rhone-alpes",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Cars Auvergne-Rhône-Alpes",
+    "description": "Réseau interurbain Cars Région Express",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Région Auvergne-Rhône-Alpes · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "website": "https://www.laregionvoustransporte.fr/",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Marcilly-d'Azergues",
+    "area": "Auvergne-Rhône-Alpes",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#006600",
+    "map": {
+      "latitude": 45.85044,
+      "longitude": 4.72901,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        44.3601,
+        2.8086,
+        46.7653,
+        6.137
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.oura3.cityway.fr/dataflow/offre-tc/download?provider=CARS_REGION_EXPRESS&dataFormat=GTFS&dataProfil=OPENDATA"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "REGION - cars Région Express"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-interurbain-cars-region-express",
+      "id": "61b36a0610344080a78cf407"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270214",
+      "realtime": {}
+    }
+  }
+}

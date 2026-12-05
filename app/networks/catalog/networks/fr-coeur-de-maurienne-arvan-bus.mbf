@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-coeur-de-maurienne-arvan-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Coeur de Maurienne Arvan Bus",
+    "description": "Réseau urbain 3CMA",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : COMMUNAUTE DE COMMUNES COEUR DE MAURIENNE ARVAN · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.coeurdemaurienne-arvan-bus.com/fr/index.aspx",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Jean-de-Maurienne",
+    "area": "CC Coeur de Maurienne Arvan",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#F6911E",
+    "map": {
+      "latitude": 45.27526,
+      "longitude": 6.35026,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        45.2465,
+        6.3171,
+        45.3207,
+        6.4117
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/ff226a89-a0f7-4e6d-af0c-3b34b54306ae"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Arvan Bus"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/transport-urbain-3cma-bus",
+      "id": "671f73739ffc1d041004ddf5"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

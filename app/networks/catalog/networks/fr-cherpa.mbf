@@ -1,0 +1,83 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cherpa",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Cherpa",
+    "description": "Réseau urbain Cherpa",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Agglo Pays d'Issoire · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.capissoire.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Issoire",
+    "area": "CA Agglo Pays d'Issoire",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#00AE00",
+    "map": {
+      "latitude": 45.54589,
+      "longitude": 3.2488,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        45.5416,
+        3.2158,
+        45.551,
+        3.2669
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/7d54a219-8fe7-4635-a9fc-cefe5e57462e"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://zenbus.net/gtfs/rt/poll.proto?src=true&dataset=agglopaysdissoire",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Agglo Pays d'Issoire"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/cherpa-horaires-lignes-regulieres",
+      "id": "65ddee1b3bc982d7e9dbb78b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

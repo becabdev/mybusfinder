@@ -1,0 +1,91 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-citibus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Citibus",
+    "description": "Réseau urbain Citibus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Le Grand Narbonne Communauté d'Agglomération · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.citibus.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Narbonne",
+    "area": "CA Le Grand Narbonne",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#0033CC",
+    "map": {
+      "latitude": 43.18266,
+      "longitude": 3.00319,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        42.8411,
+        2.8242,
+        43.3104,
+        3.1938
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/narbonne/exports/scolaires-sans-tad.zip"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://notifytest.ratpdev.com/api/networks/RD%20GRAND%20NARBONNE/alerts/gtfsrt",
+        "refreshInterval": 60
+      },
+      "combined": {
+        "url": "https://feed-citibus-narbonne.ratpdev.com/GTFS-RT/gtfs-rt.bin",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Citibus"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-communaute-dagglomeration-le-grand-narbonne",
+      "id": "667e891f8e6b8d7da738991c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

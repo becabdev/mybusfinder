@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "es-los-reginas-bahia-de-santander-ferry-norte",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Los Reginas. Bahía de Santander Ferry Norte",
+    "description": "Los Reginas – Los Reginas. Bahía de Santander Ferry Norte",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Los Reginas · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.losreginas.com/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Marina de Cudeyo",
+    "region": "Cantabria",
+    "country": "ES",
+    "timezone": "Europe/Madrid",
+    "language": "es",
+    "defaultColor": "#FF0000",
+    "map": {
+      "latitude": 43.45187,
+      "longitude": -3.77257,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        43.4489,
+        -3.8015,
+        43.4615,
+        -3.7464
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://github.com/juanmacuevas/ferrynorte-gtfs/releases/download/los-reginas/los-reginas_gtfs.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Los Reginas S.L."
+    ],
+    "modes": [
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3522",
+      "id": "mdb-3522"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270930",
+      "realtime": {}
+    }
+  }
+}

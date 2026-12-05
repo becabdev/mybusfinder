@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-gtfs-donnees-enrichies-du-reseau-mova",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "GTFS - Données enrichies du réseau Mova",
+    "description": "Réseau urbain Vitobus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : VITRE COMMUNAUTE · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://mova.bzh/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Vitré",
+    "area": "CA Vitré Communauté",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 48.10137,
+      "longitude": -1.22282,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.8985,
+        -1.4278,
+        48.2466,
+        -1.0369
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://gtfs.bus-tracker.fr/vitre.zip"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://gtfs.bus-tracker.fr/gtfs-rt/vitre/",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MOVA"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/mova-ensemble-de-loffre-de-transport-collectif",
+      "id": "6ad5cb9119b05c9e577a85e2"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

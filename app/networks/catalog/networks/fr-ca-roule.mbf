@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-ca-roule",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Ca roule",
+    "description": "Réseau urbain ça roule",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Grand Autunois Morvan · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Autun",
+    "area": "CC du Grand Autunois Morvan",
+    "region": "Bourgogne-Franche-Comté",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 46.95452,
+      "longitude": 4.30376,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        46.9489,
+        4.2849,
+        46.9665,
+        4.3158
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/b587f007-9b23-4b2a-a609-9368a4c2c490"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "SBTM"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/arrets-lignes-regulieres-reseau-de-transport-urbain-a-autun",
+      "id": "60d03cf9a14cb33ff81682a2"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20280831",
+      "realtime": {}
+    }
+  }
+}

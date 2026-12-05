@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-colibri",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Colibri",
+    "description": "Réseau urbain Colibri",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.reseau-colibri.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Toul",
+    "area": "CC Terres Touloises",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#E84E0F",
+    "map": {
+      "latitude": 48.67924,
+      "longitude": 5.88816,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        27.141,
+        -3.4046,
+        48.8308,
+        6.0265
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.grandest2.cityway.fr/exs/GTFS?OperatorCode=MOVIA"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-colibri-terres-touloises-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Colibri"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0027-0000-1",
+      "id": "63b4c3d25c38a3ee979dde9c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20281121",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

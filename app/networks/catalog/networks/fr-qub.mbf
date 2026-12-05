@@ -1,0 +1,92 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-qub",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Qub",
+    "description": "Réseau urbain Qub",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Quimper Bretagne Occidentale · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "website": "https://www.qub.bzh/",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Quimper",
+    "area": "CA Quimper Bretagne Occidentale",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#F39200",
+    "map": {
+      "latitude": 48.00519,
+      "longitude": -4.09603,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.9206,
+        -4.2174,
+        48.1398,
+        -3.8988
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/qbo/exports/medias.zip"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://feed-qub-quimper.ratpdev.com/GTFS-RT_vehiclePosition/gtfs-rt.bin",
+        "refreshInterval": 8
+      },
+      "serviceAlerts": {
+        "url": "https://notify.ratpdev.com/api/networks/RD%20QUIMPER/alerts/gtfsrt",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://feed-qub-quimper.ratpdev.com/GTFS-RT_tripUpdate/gtfs-rt.bin",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "QUB"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-et-du-reseau-de-transports-qub-transports-urbains-de-quimper-bretagne-occidentale",
+      "id": "61fd32feaa59c5ebde258f2d"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270418",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

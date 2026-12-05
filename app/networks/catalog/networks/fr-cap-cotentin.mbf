@@ -1,0 +1,91 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cap-cotentin",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Cap Cotentin",
+    "description": "Réseau urbain Cap Cotentin",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'agglomération Le Cotentin · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.capcotentin.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Cherbourg-en-Cotentin",
+    "area": "CA du Cotentin",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 49.63394,
+      "longitude": -1.62829,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        49.3368,
+        -1.9321,
+        49.7073,
+        -1.2661
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/2e97c9b3-a59f-42dd-9b9e-a232fa771f21"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://app.pysae.com/api/v2/groups/transdev-cotentin/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      },
+      "serviceAlerts": {
+        "url": "https://capcotentin.api.instant-system.com/public/disruptions/gtfs-rt/alert.pb",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Cap Cotentin"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-et-en-temps-reel-des-bus-et-autocars-circulant-sur-le-reseau-cap-cotentin",
+      "id": "63451c30ca900b76c684eabe"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270627",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

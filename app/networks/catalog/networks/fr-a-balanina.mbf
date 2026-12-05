@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-a-balanina",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "A Balanina",
+    "description": "Réseau urbain A Balanina",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Collectivité de Corse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.abalanina.corsica/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Monticello",
+    "area": "CC de l'Ile-Rousse - Balagne",
+    "region": "Corse",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 42.61836,
+      "longitude": 8.93883,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        42.5285,
+        8.8898,
+        42.643,
+        9.1869
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.corsica/data-fair/api/v1/datasets/gtfs-transport-horaires-des-lignes-de-la-communaute-de-communes-corse-du-sud-a-0/metadata-attachments/gtfs.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "A Balanina"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-communaute-dile-rousse-balagne-a-balanina",
+      "id": "64269ed51399d8d111ca450f"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20300922",
+      "realtime": {}
+    }
+  }
+}

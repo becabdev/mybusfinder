@@ -1,0 +1,21 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fi",
+  "name": "Finlande",
+  "version": "1.0.1",
+  "description": "Réseaux du pays Finlande découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "networks/fi-waltti-hameenlinna.mbf",
+    "networks/fi-waltti-joensuu.mbf",
+    "networks/fi-waltti-jyvaskyla.mbf",
+    "networks/fi-waltti-kotka.mbf",
+    "networks/fi-waltti-kouvola.mbf",
+    "networks/fi-waltti-pori.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

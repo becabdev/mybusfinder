@@ -10,6 +10,13 @@
     const preloadLifetime = 30000;
     const maxWarmNetworks = 6;
     const maxWarmRecords = 60000;
+    // Large catalogues: a catalogue network (entry.catalog) is only preloaded when it is near the view (about
+    // 165 km, the `maxPreloadCandidates` nearest), and at most `maxLiveNetworks` visible networks poll their
+    // feeds at once (the nearest to the centre of the map; a pinned network always counts). The networks of the
+    // base pack keep their historical behaviour (preloaded wherever they are, nearest first).
+    const maxPreloadDistance = 1.5;
+    const maxPreloadCandidates = 8;
+    const maxLiveNetworks = 12;
     const coverageLifetime = 30 * 86400000;
     const coverageKey = 'mbfCoverageV1';
     const preferencesKey = 'officialNetworkActivation';
@@ -197,12 +204,24 @@
             const area = [], networks = [], warm = [], loadedPositions = [];
             let discovering = false;
 
+            // Visible enabled networks beyond the live budget stay listed but do not poll until the map gets closer.
+            let liveBudget = null;
+            if (!wide) {
+                const candidates = [];
+                for (const entry of entries.values()) {
+                    if (!pinned.has(entry.id) && enabled(entry) && intersects(entry.live ? retained : visible, entry)) candidates.push(entry);
+                }
+                if (candidates.length > maxLiveNetworks) {
+                    candidates.sort((a, b) => Number(!!b.live) - Number(!!a.live) || distanceFromView(a) - distanceFromView(b));
+                    liveBudget = new Set(candidates.slice(0, maxLiveNetworks));
+                }
+            }
             for (const entry of entries.values()) {
                 const wasLive = entry.live;
                 const isEnabled = enabled(entry);
                 const isVisible = intersects(wasLive ? retained : visible, entry);
                 if (isVisible) area.push(entry);
-                entry.live = isEnabled && (pinned.has(entry.id) || (!wide && isVisible));
+                entry.live = isEnabled && (pinned.has(entry.id) || (!wide && isVisible && (!liveBudget || liveBudget.has(entry))));
                 const discover = entry.plugin && !entry.cells?.length && !entry.core && now() >= (entry.discoveryAt || 0);
                 entry.near = isEnabled && !wide && (discover ||
                     (!entry.core && !entry.cells?.length && intersects(near, entry)));
@@ -403,9 +422,17 @@
                 task(entry, name, job);
             }
             if (preloads.size < maxParallelPreloads) {
-                const remaining = [...entries.values()].filter(entry => !entry.live && !entry.positionsRequested &&
-                    entry.hasPositions !== false && entry.feeds?.vehpos !== null && enabled(entry));
-                remaining.sort((a, b) => distanceFromView(a) - distanceFromView(b));
+                const base = [], nearest = [];
+                for (const entry of entries.values()) {
+                    if (entry.live || entry.hasPositions === false || entry.feeds?.vehpos === null || !enabled(entry)) continue;
+                    const distance = distanceFromView(entry);
+                    if (!entry.catalog) { if (!entry.positionsRequested) base.push({ entry, distance }); }
+                    else if (distance <= maxPreloadDistance) nearest.push({ entry, distance });
+                }
+                // Catalogue: only the nearest networks are candidates; a remote one is never preloaded.
+                nearest.sort((a, b) => a.distance - b.distance);
+                const remaining = [...base, ...nearest.slice(0, maxPreloadCandidates).filter(item => !item.entry.positionsRequested)]
+                    .sort((a, b) => a.distance - b.distance).map(item => item.entry);
                 for (const entry of remaining.slice(0, maxParallelPreloads - preloads.size)) preload(entry);
             }
             if (next < Infinity) {

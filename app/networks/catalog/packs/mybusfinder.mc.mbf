@@ -1,0 +1,16 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.mc",
+  "name": "Monaco",
+  "version": "1.0.0",
+  "description": "Réseaux du pays Monaco découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "networks/mc-reseau-urbain-compagnie-d-autobus-de-monaco.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

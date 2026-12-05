@@ -1,0 +1,90 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "de-verkehrsverbund-berlin-brandenburg-vbb",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Verkehrsverbund Berlin-Brandenburg (VBB)",
+    "description": "Verkehrsverbund Berlin-Brandenburg (VBB) – Powered by VBB: http://www.vbb.de/",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Verkehrsverbund Berlin-Brandenburg (VBB) · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.s-bahn-berlin.de/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "region": "Berlin",
+    "country": "DE",
+    "timezone": "Europe/Berlin",
+    "language": "de",
+    "defaultColor": "#DA6BA2",
+    "map": {
+      "latitude": 52.48979,
+      "longitude": 13.42644,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        51.3486,
+        11.5856,
+        53.5362,
+        14.7063
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://unternehmen.vbb.de/fileadmin/user_upload/VBB/Dokumente/API-Datensaetze/gtfs-mastscharf/GTFS.zip"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://production.gtfsrt.vbb.de/data",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "S-Bahn Berlin GmbH",
+      "Oberhavel Verkehrsgesellschaft mbH",
+      "Verkehrsbetriebe Brandenburg an der Havel GmbH",
+      "Stadtverkehrsgesellschaft mbH Frankfurt (Oder)",
+      "Havelbus Verkehrsgesellschaft mbH",
+      "Uckermärkische Verkehrsgesellschaft mbH",
+      "DB Regio AG",
+      "Günter Anger Güterverkehrs GmbH & Co. Omnibusvermietung KG"
+    ],
+    "modes": [
+      "bus",
+      "rail",
+      "tram",
+      "metro",
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3233",
+      "id": "mdb-3233"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271211",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

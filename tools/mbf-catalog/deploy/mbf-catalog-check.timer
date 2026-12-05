@@ -1,0 +1,10 @@
+[Unit]
+Description=My Bus Finder - revalidation quotidienne du catalogue
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

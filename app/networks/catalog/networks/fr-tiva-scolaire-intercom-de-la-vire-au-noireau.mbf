@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tiva-scolaire-intercom-de-la-vire-au-noireau",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Tiva_scolaire (Intercom de la Vire au Noireau)",
+    "description": "Réseau scolaire Tiva",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Intercom de la Vire au Noireau · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://tiva-mobilite.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Vire Normandie",
+    "area": "CC Intercom de la Vire au Noireau",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 48.84613,
+      "longitude": -0.88327,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        48.8304,
+        -0.9056,
+        48.8804,
+        -0.8621
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/4d6b5107-fec7-41bb-9115-bbaafb7e71f1"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Tiva_scolaire (Intercom de la Vire au Noireau)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/tiva-scolaire-secondaires-intravire-intercom-de-la-vire-au-noireau-2025-2026",
+      "id": "6942f100fca6e5bb66e0ae23"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

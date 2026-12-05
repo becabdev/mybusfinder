@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-karu-lis",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Karu'lis",
+    "description": "Réseau urbain KARU'LIS",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat Mixte des Transports du Petit Cul de Sac Marin · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.karulis.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Les Abymes",
+    "area": "CA CAP Excellence, CA La Riviéra du Levant",
+    "region": "Guadeloupe",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#FF0000",
+    "map": {
+      "latitude": 16.25391,
+      "longitude": -61.49936,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        16.206,
+        -61.6479,
+        16.3382,
+        -61.2171
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/ac89688b-252b-4b23-9e97-39226402cf2b"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "step"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/syndicat-mixte-des-transports-du-petit-cul-de-sac-marin",
+      "id": "5fbd322e32bda59e482719f4"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

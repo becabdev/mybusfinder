@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mont-en-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "MONT'EN BUS",
+    "description": "Réseau urbain Mont'en Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Communauté d'agglomération Les Sorgues du Comtat · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Monteux",
+    "area": "CA des Sorgues du Comtat",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr-fr",
+    "defaultColor": "#FF8000",
+    "map": {
+      "latitude": 44.03237,
+      "longitude": 4.98974,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        44.014,
+        4.9649,
+        44.0386,
+        5.0068
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/4680/resource/6527/download/"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "MONT'EN BUS"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-de-transport-monten-bus",
+      "id": "69a00b78a19382cab63d1e5b"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

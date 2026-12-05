@@ -1,0 +1,38 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fr.auvergne-rhone-alpes.isere",
+  "name": "France · Auvergne-Rhône-Alpes · Isère",
+  "version": "1.0.0",
+  "description": "Réseaux de la région Auvergne-Rhône-Alpes découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "networks/fr-2-alpes.mbf",
+    "networks/fr-autocars-resalp.mbf",
+    "networks/fr-cars-auvergne-rhone-alpes.mbf",
+    "networks/fr-cars-auvergne-rhone-alpes-2.mbf",
+    "networks/fr-cars-auvergne-rhone-alpes-4.mbf",
+    "networks/fr-cars-auvergne-rhone-alpes-6.mbf",
+    "networks/fr-cherpa.mbf",
+    "networks/fr-eberenbus.mbf",
+    "networks/fr-gtfs-modifie.mbf",
+    "networks/fr-l-va.mbf",
+    "networks/fr-mobilites-m-covoit-lignes.mbf",
+    "networks/fr-navette-montbrison.mbf",
+    "networks/fr-ot-grenoble.mbf",
+    "networks/fr-pays-voironnais-mobilite.mbf",
+    "networks/fr-philibert-loire.mbf",
+    "networks/fr-region-cars-region-transaltitude.mbf",
+    "networks/fr-rlvmobilites.mbf",
+    "networks/fr-sata.mbf",
+    "networks/fr-star-roanne.mbf",
+    "networks/fr-t2c.mbf",
+    "networks/fr-tag.mbf",
+    "networks/fr-thiers-smtut.mbf",
+    "networks/fr-tougo.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

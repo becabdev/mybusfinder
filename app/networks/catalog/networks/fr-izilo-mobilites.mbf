@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-izilo-mobilites",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "IZILO Mobilités",
+    "description": "Réseau urbain Izilo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Lorient Agglomération · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.izilo.bzh/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Caudan",
+    "area": "CA Lorient Agglomération",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#823F91",
+    "map": {
+      "latitude": 47.80133,
+      "longitude": -3.34636,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.6385,
+        -3.5214,
+        47.9895,
+        -3.0912
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/rdla-lorient/exports/medias.zip"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/ctrl-lorient-gtfs-rt-alerts",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://feed-rdla-lorient.ratpdev.com/GTFS-RT",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "IZILO"
+    ],
+    "modes": [
+      "bus",
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-du-reseau-izilo-format-gtfs-de-lorient-agglomeration",
+      "id": "61c97dd9a3499a9c8e8b8ea0"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270103",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

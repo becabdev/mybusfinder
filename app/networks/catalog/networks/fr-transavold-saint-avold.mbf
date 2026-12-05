@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-transavold-saint-avold",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Transavold Saint-Avold",
+    "description": "Réseau urbain Transavold",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.transavold.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Avold",
+    "area": "CA Saint-Avold Synergie",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#FF99CC",
+    "map": {
+      "latitude": 49.10065,
+      "longitude": 6.70914,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        48.9233,
+        6.5808,
+        49.1689,
+        6.7846
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.grandest2.cityway.fr/exs/GTFS?OperatorCode=TRANSAVOLD"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-transavold-saint-avold-gtfs-rt",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Transavold"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0015-0000-1",
+      "id": "63b4c3d25a09dd67fc9dde9a"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

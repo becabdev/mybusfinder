@@ -1,0 +1,39 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fr.bourgogne-franche-comte",
+  "name": "France · Bourgogne-Franche-Comté",
+  "version": "1.0.0",
+  "description": "Réseaux de la région Bourgogne-Franche-Comté découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "networks/fr-ca-roule.mbf",
+    "networks/fr-car-mobigo-39.mbf",
+    "networks/fr-car-mobigo-70.mbf",
+    "networks/fr-car-mobigo-71.mbf",
+    "networks/fr-cote-bus.mbf",
+    "networks/fr-divia.mbf",
+    "networks/fr-evolity.mbf",
+    "networks/fr-ginko.mbf",
+    "networks/fr-intercom.mbf",
+    "networks/fr-leo.mbf",
+    "networks/fr-mobigo-21.mbf",
+    "networks/fr-mobigo-25.mbf",
+    "networks/fr-mobigo-58.mbf",
+    "networks/fr-mobigo-89.mbf",
+    "networks/fr-monrezo.mbf",
+    "networks/fr-moova.mbf",
+    "networks/fr-optymo.mbf",
+    "networks/fr-plm.mbf",
+    "networks/fr-service-mobilite-communaute-de-communes-coeur-de.mbf",
+    "networks/fr-tallis.mbf",
+    "networks/fr-taneo.mbf",
+    "networks/fr-tgd-transport-du-grand-dole.mbf",
+    "networks/fr-trema.mbf",
+    "networks/fr-zoom.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

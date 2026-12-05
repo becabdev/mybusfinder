@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mouveo",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Mouveo",
+    "description": "Réseau urbain Mouvéo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.mouveobus.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Épernay",
+    "area": "CA Epernay, Coteaux et Plaine de Champagne",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#FF0000",
+    "map": {
+      "latitude": 49.03752,
+      "longitude": 3.95933,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        48.9,
+        3.9239,
+        49.0651,
+        4.0524
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.grandest2.cityway.fr/exs/GTFS?OperatorCode=EPY"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-mouveo-eprenay-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Mouvéo"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0012-0000-1",
+      "id": "63b4c3d32989785f7e9dde9e"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

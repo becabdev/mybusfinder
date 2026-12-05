@@ -1,0 +1,3 @@
+{
+  "_comment": "Corrections manuelles par identifiant de réseau, fusionnées dans le document généré (ex. { \"fr-exemple\": { \"metadata\": { \"name\": \"Nom correct\" }, \"network\": { \"defaultColor\": \"#123456\" } } }). Les champs listés dans catalog.preserve d'un document publié sont aussi conservés."
+}

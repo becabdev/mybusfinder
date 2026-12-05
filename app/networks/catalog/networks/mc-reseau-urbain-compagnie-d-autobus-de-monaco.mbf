@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "mc-reseau-urbain-compagnie-d-autobus-de-monaco",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Réseau urbain Compagnie d'Autobus de Monaco",
+    "description": "COMPAGNIE AUTOBUS DE MONACO – Réseau urbain Compagnie d'Autobus de Monaco",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : COMPAGNIE AUTOBUS DE MONACO · via Mobility Database · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Monte-Carlo",
+    "region": "Monaco",
+    "country": "MC",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#C4362C",
+    "map": {
+      "latitude": 43.73683,
+      "longitude": 7.42123,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        43.7265,
+        7.4108,
+        43.7519,
+        7.4386
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/2f510784-2957-48e3-b01c-b0e4f9938da7"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Compagnie des Autobus de Monaco"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/tdg-83756",
+      "id": "tdg-83756"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261218",
+      "realtime": {}
+    }
+  }
+}

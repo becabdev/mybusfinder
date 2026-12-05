@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cap-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Cap'bus",
+    "description": "Réseau urbain Cap’Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'Agglomération Hérault Méditerranée · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.capbus.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Agde",
+    "area": "CA Hérault-Méditerranée",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#A85E24",
+    "map": {
+      "latitude": 43.30852,
+      "longitude": 3.47318,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.2741,
+        3.4071,
+        43.4628,
+        3.5233
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://zenbus.net/gtfs/static/download.zip?dataset=agdecapbus68429531"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://zenbus.net/gtfs/rt/poll.proto?dataset=agdecapbus68429531",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Carpostal Agde"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-capbus",
+      "id": "5f1550566f83946237e2684c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

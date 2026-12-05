@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-idelis",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "IDELIS",
+    "description": "Réseau urbain Idelis",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Pau Béarn Pyrénées Mobilités · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.idelis.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Pau",
+    "area": "CA Pau Béarn Pyrénées",
+    "region": "Nouvelle-Aquitaine",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#F39200",
+    "map": {
+      "latitude": 43.3104,
+      "longitude": -0.36904,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.2227,
+        -0.463,
+        43.4035,
+        -0.2474
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://opendata.idelis.fr/?file=GTFS_MultiRoutes/Data.GTFS.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "IDELIS (Pau)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fichier-des-donnees-theoriques-du-reseau-idelis-au-format-gtfs",
+      "id": "5f0ec2f7771991bd9dd05ffd"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270704",
+      "realtime": {}
+    }
+  }
+}

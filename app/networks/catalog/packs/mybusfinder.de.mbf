@@ -1,0 +1,22 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.de",
+  "name": "Allemagne",
+  "version": "1.0.4",
+  "description": "Réseaux du pays Allemagne découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "networks/de-bodo-verkehrsverbund.mbf",
+    "networks/de-hamburger-verkehrsverbund-gmbh-hvv.mbf",
+    "networks/de-hofmann-omnibusverkehr-gmbh.mbf",
+    "networks/de-naldo-verkehrsverbund.mbf",
+    "networks/de-schweizer-reisen.mbf",
+    "networks/de-verkehrsverbund-berlin-brandenburg-vbb.mbf",
+    "networks/de-verkehrsverbund-pforzheim-enzkreis-vpe.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

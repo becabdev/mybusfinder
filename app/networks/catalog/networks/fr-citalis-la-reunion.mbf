@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-citalis-la-reunion",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "CITALIS LA REUNION",
+    "description": "Réseau urbain CITALIS",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : CITALIS · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://citalis.re/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Denis",
+    "area": "CA Intercommunale du Nord de la Réunion (CINOR)",
+    "region": "La Réunion",
+    "country": "FR",
+    "timezone": "Indian/Reunion",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": -20.91339,
+      "longitude": 55.4929,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        -20.9691,
+        55.3943,
+        -20.8787,
+        55.6384
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/fc065c47-8644-4941-a8ca-4d8322a45749"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Citalis"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaire-du-reseau-citalis",
+      "id": "67d9595a0a0c002ca694c072"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cabus",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "CABUS",
+    "description": "Réseau urbain CABUS",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.agglo-sarreguemines.fr/transports-urbains-et-suburbains/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Sarreguemines",
+    "area": "CA Sarreguemines Confluences",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#D67C1C",
+    "map": {
+      "latitude": 49.10052,
+      "longitude": 7.0632,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        48.9645,
+        6.8819,
+        49.1565,
+        7.1835
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.grandest2.cityway.fr/exs/GTFS?OperatorCode=CABUS"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "CABUS"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0001-0000-1",
+      "id": "63b4c3d25e8da006139dde9a"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

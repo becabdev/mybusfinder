@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-orizo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Orizo",
+    "description": "Réseau urbain Orizo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Grand Avignon · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Avignon",
+    "area": "CA du Grand Avignon (COGA)",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#F39200",
+    "map": {
+      "latitude": 43.95111,
+      "longitude": 4.82837,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.8893,
+        4.6746,
+        44.0499,
+        5.0004
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.maas-fr.cityway.fr/dataflow/offre-tc/download?provider=ORIZO&dataFormat=GTFS&dataProfil=OPENDATA"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://api.maas-fr.cityway.fr/dataflow/horaire-tc-tr/download?provider=ORIZO&dataFormat=gtfs-rt",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://api.maas-fr.cityway.fr/dataflow/vehicule-tc-tr/download?provider=ORIZO&dataFormat=gtfs-rt",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "TECELYS SPL"
+    ],
+    "modes": [
+      "bus",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-orizo-grand-avignon",
+      "id": "5ae2e01d88ee381811e691b5"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

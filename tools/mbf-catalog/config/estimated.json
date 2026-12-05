@@ -1,0 +1,5 @@
+{
+  "_comment": "Positions estimées (tools/mbf-realtime) des réseaux de niveau C (TripUpdates sans positions). À activer seulement quand le convertisseur tourne sur le serveur (voir README) : sinon le proxy répond 503 pour ces réseaux. networks : \"level-c\" ou une liste d'identifiants.",
+  "enabled": false,
+  "networks": "level-c"
+}

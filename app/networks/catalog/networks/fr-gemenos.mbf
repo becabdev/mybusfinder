@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-gemenos",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Gémenos",
+    "description": "Réseaux urbains de la Métropole Aix-Marseille-Provence",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Métropole d'Aix-Marseille-Provence · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.lametropolemobilite.fr/lebus-des-cigales/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Gémenos",
+    "area": "Métropole d'Aix-Marseille-Provence",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#E42D1B",
+    "map": {
+      "latitude": 43.2932,
+      "longitude": 5.62128,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        43.2102,
+        5.5865,
+        43.3136,
+        5.6371
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://app.mecatran.com/utw/ws/gtfsfeed/static/mamp-cig"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Gémenos"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseaux-de-transports-en-commun-de-la-metropole-daix-marseille-provence-et-des-bouches-du-rhone",
+      "id": "5b3b3de988ee38708ada1789"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {}
+    }
+  }
+}

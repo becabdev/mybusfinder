@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "be-reseau-urbain-transvilles",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Réseau urbain Transvilles",
+    "description": "Syndicat Intercommunal de Mobilité et d'Organisation Urbaine du Valenciennois – Réseau urbain Transvilles",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat Intercommunal de Mobilité et d'Organisation Urbaine du Valenciennois · via Mobility Database · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Péruwelz",
+    "region": "Wallonia",
+    "country": "BE",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#9032AB",
+    "map": {
+      "latitude": 50.3675,
+      "longitude": 3.48722,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        50.2543,
+        3.2648,
+        50.5083,
+        3.6693
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/982e0826-4118-42d9-9b73-c3d3b455cd4f"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Transvilles",
+      "Arc-en-Ciel 2",
+      "Arc-en-Ciel 3",
+      "Arc-en-Ciel 4"
+    ],
+    "modes": [
+      "bus",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/tdg-84121",
+      "id": "tdg-84121"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}

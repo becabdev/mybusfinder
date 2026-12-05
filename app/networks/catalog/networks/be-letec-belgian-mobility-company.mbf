@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "be-letec-belgian-mobility-company",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "LETEC - Belgian Mobility Company",
+    "description": "Société Régionale Wallonne du Transport – LETEC - Belgian Mobility Company",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Société Régionale Wallonne du Transport · via Mobility Database · Creative Commons BY 4.0",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Charleroi",
+    "region": "Wallonia",
+    "country": "BE",
+    "timezone": "Europe/Brussels",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 50.47652,
+      "longitude": 5.00645,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        49.5589,
+        3.2024,
+        50.7973,
+        6.2399
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api-management-opendata-production.azure-api.net/api/gtfs/feed/tec/static/"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "LETEC"
+    ],
+    "modes": [
+      "bus",
+      "metro",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3676",
+      "id": "mdb-3676"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270223",
+      "realtime": {}
+    }
+  }
+}

@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "type": "network",
   "id": "tam",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "metadata": {
     "name": "TAM"
   },
@@ -31,24 +31,24 @@
   },
   "feeds": {
     "gtfs": {
-      "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/GTFS.zip"
+      "url": "https://gtfsproxy.e-tam.fr/COMMON/GTFS.zip"
     },
     "gtfsRealtime": {
       "vehiclePositions": {
-        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/VehiclePosition.pb",
+        "url": "https://gtfsproxy.e-tam.fr/COMMON/VehiclePosition.pb",
         "refreshInterval": 4
       },
       "tripUpdates": {
-        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/TripUpdate.pb",
+        "url": "https://gtfsproxy.e-tam.fr/COMMON/TripUpdate.pb",
         "refreshInterval": 4
       },
       "serviceAlerts": {
-        "url": "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/Alert.pb",
+        "url": "https://gtfsproxy.e-tam.fr/COMMON/Alert.pb",
         "refreshInterval": 60
       }
     },
     "geojson": {
-      "url": "https://transport.data.gouv.fr/resources/conversions/81754/GeoJSON"
+      "url": "https://transport.data.gouv.fr/resources/conversions/84199/GeoJSON"
     }
   },
   "integrations": {

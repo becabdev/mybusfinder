@@ -1,0 +1,84 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-nemus-2",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Némus",
+    "description": "Réseau urbain Nemus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : NEMUS (Réseau de transports de Flers Agglo) · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Flers",
+    "area": "CA Flers Agglo",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#0D62A8",
+    "map": {
+      "latitude": 48.74535,
+      "longitude": -0.57262,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        48.7265,
+        -0.6041,
+        48.7776,
+        -0.5418
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/7d399812-e018-4e35-b3ae-a5ba44c8ad91"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://flers-agglo.plateforme-2cloud.com/api/gtfsrt/2.0/vehiclepositions/FLERS-5197-3181-6523/bin?network=104",
+        "refreshInterval": 8
+      },
+      "tripUpdates": {
+        "url": "https://flers-agglo.plateforme-2cloud.com/api/gtfsrt/2.0/tripupdates/FLERS-5197-3181-6523/bin?network=104",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "NEMUS"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/donnees-theoriques-du-reseau-urbain-de-flers-agglo-au-format-gtfs",
+      "id": "65a7fe45b1b081e97eeaf308"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "_comment": "Exclusions manuelles. keys : clés de candidats (tdg:<resource>, mdb:<id>) ; urls : URL GTFS. Un réseau exclu n'est jamais intégré et son motif apparaît dans le rapport.",
+  "keys": [],
+  "urls": []
+}

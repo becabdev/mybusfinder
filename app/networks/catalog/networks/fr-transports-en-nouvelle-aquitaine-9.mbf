@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-transports-en-nouvelle-aquitaine-9",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Transports en Nouvelle-Aquitaine",
+    "description": "Réseau interurbain - Charente (16)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Nouvelle-Aquitaine Mobilités · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "website": "https://www.nouvelle-aquitaine.fr/",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Angoulême",
+    "area": "Charente",
+    "region": "Nouvelle-Aquitaine",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#F08050",
+    "map": {
+      "latitude": 45.65795,
+      "longitude": 0.13758,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        45.2711,
+        -0.5107,
+        46.0258,
+        0.6633
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.pigma.org/public/opendata/nouvelle_aquitaine_mobilites/publication/charente-aggregated-gtfs.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Cars Régionaux 16 - Charente"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/arrets-horaires-et-parcours-theoriques-des-reseaux-naq-cha-nva-m-1",
+      "id": "632a56a75dfc2ff050eacfa5"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271009",
+      "realtime": {}
+    }
+  }
+}

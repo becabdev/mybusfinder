@@ -1,5 +1,8 @@
 <?php
 if (!isset($networkProxyDir, $url)) { http_response_code(404); exit; }
+require_once __DIR__ . '/mbf-http.php';
+if (!defined('MBF_GTFS_MAX_ARCHIVE')) define('MBF_GTFS_MAX_ARCHIVE', 300 * 1024 * 1024);
+if (!defined('MBF_GTFS_MAX_EXPANDED')) define('MBF_GTFS_MAX_EXPANDED', 4 * 1024 * 1024 * 1024);
 @ini_set('memory_limit', '1024M');
 set_time_limit(180);
 
@@ -165,6 +168,14 @@ function gtfsBuild($zipPath, $path) {
     $zip = new ZipArchive();
     if ($zip->open($zipPath, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Archive GTFS invalide');
     try {
+        // Only these fixed root names are ever extracted (no path from the archive is used: no Zip Slip), and their
+        // declared expanded size is bounded before extraction (zip bombs).
+        $expanded = 0;
+        foreach (['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies', 'shapes'] as $name) {
+            $stat = $zip->statName($name . '.txt');
+            if ($stat !== false) $expanded += (int)$stat['size'];
+        }
+        if ($expanded > MBF_GTFS_MAX_EXPANDED) throw new RuntimeException('GTFS décompressé trop volumineux');
         foreach (['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies'] as $name) {
             $file = $name . '.txt';
             if ($zip->locateName($file) === false) {
@@ -508,19 +519,10 @@ function gtfsRefresh($cache, $feed, $url) {
         if (!is_dir($feed) && is_file($legacyZip) && time() - filemtime($legacyZip) < 4 * 86400) {
             $archive = $legacyZip;
         } else {
-            $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20]]));
-            if (!$source) throw new RuntimeException('Téléchargement GTFS impossible');
-            try {
-                $target = fopen($temporary, 'wb');
-                if (!$target) throw new RuntimeException('Archive GTFS non inscriptible');
-                try {
-                    if (!stream_copy_to_stream($source, $target)) throw new RuntimeException('Archive GTFS vide');
-                } finally {
-                    fclose($target);
-                }
-            } finally {
-                fclose($source);
-            }
+            // Hardened download (public HTTPS only, checked redirects, bounded size); see mbf-http.php.
+            $response = mbf_http_fetch($url, ['file' => $temporary, 'timeout' => 150, 'maxBytes' => MBF_GTFS_MAX_ARCHIVE]);
+            if ($response['status'] < 200 || $response['status'] >= 300) throw new RuntimeException('Téléchargement GTFS impossible (HTTP ' . $response['status'] . ')');
+            if (!$response['size']) throw new RuntimeException('Archive GTFS vide');
             $archive = $temporary;
         }
         gtfsRemoveGeneration($next);
@@ -542,15 +544,26 @@ function gtfsRefresh($cache, $feed, $url) {
 }
 
 if (!isset($_GET['action'])) {
-    $headers = isset($_SERVER['HTTP_X_CONTENT_ONLY_HEADER']) ? 'Range: bytes=0-51200' : '';
-    $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20, 'header' => $headers]]));
-    if (!$source) {
-        http_response_code(502);
+    // Raw archive pass-through (historical clients). Disabled for the catalogue networks, whose archives are only
+    // served through the indexed actions below.
+    if (!empty($gtfsNoPassthrough)) {
+        http_response_code(400);
         exit;
     }
-    header('Content-Type: application/zip');
-    fpassthru($source);
-    fclose($source);
+    $partial = isset($_SERVER['HTTP_X_CONTENT_ONLY_HEADER']);
+    $sent = false;
+    try {
+        $response = mbf_http_fetch($url, [
+            'timeout' => 60, 'maxBytes' => $partial ? 51201 : MBF_GTFS_MAX_ARCHIVE, 'headers' => $partial ? ['Range: bytes=0-51200'] : [],
+            'write' => function ($chunk) use (&$sent) {
+                if (!$sent) { header('Content-Type: application/zip'); $sent = true; }
+                echo $chunk;
+            }
+        ]);
+        if (!$sent && ($response['status'] < 200 || $response['status'] >= 300)) http_response_code(502);
+    } catch (Throwable $error) {
+        if (!$sent) http_response_code(502);
+    }
     exit;
 }
 

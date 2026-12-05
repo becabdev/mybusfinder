@@ -21,3 +21,13 @@ tests/*
 !tests/multi-network.test.cjs
 !tests/multi-network-browser.cjs
 docs/*
+!tests/catalog-*.cjs
+app/networks/catalog/cache/
+app/networks/catalog/estimated/
+app/networks/catalog/secrets.php
+app/networks/mbf-secrets.php
+tools/mbf-catalog/README.md
+tools/mbf-catalog/reports
+
+# MBF Catalog generated cache
+/tools/mbf-catalog/.cache/

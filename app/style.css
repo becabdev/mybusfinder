@@ -4149,6 +4149,13 @@ button.bs-departure-pill:focus-visible {
     background: var(--ns-accent-soft);
     color: var(--network-settings-highlight);
 }
+.network-capabilities { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.network-capabilities .network-pack-badge[data-capability="gps"] {
+    border-color: transparent;
+    background: var(--ns-accent-soft);
+    color: var(--network-settings-highlight);
+}
+.network-capabilities .network-pack-badge[data-capability="estimated"] { border-style: dashed; }
 .network-pack-info {
     margin: -2px 4px 8px;
     padding: 8px 12px;

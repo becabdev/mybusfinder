@@ -1,0 +1,84 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-ilevia",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Ilévia",
+    "description": "Réseau urbain ilévia",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Métropole Européenne de Lille · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Marcq-en-Barœul",
+    "area": "Métropole Européenne de Lille",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#C8C8C8",
+    "map": {
+      "latitude": 50.66235,
+      "longitude": 3.08734,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        50.5213,
+        2.8115,
+        50.7826,
+        3.2477
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://media.ilevia.fr/opendata/gtfs.zip"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/ilevia-lille-gtfs-rt",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "ILEVIA"
+    ],
+    "modes": [
+      "bus",
+      "metro",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/ilevia-localisation-des-arrets-bus-metro-et-tram-gtfs",
+      "id": "665fe73f1da7949369f23bb5"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270829",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

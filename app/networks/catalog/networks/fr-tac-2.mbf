@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tac-2",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TAC",
+    "description": "Réseau urbain TAC Mobilité",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'Agglomération Annemasse - les Voirons Agglomération · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://tac-mobilites.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Annemasse",
+    "area": "CA Annemasse-Les Voirons-Agglomération",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#009CDB",
+    "map": {
+      "latitude": 46.18876,
+      "longitude": 6.24551,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        46.1161,
+        6.0772,
+        46.2484,
+        6.3288
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/tp2a/exports/medias.zip"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/tac-annemasse-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/annemasse-tp2a-gtfs-rt-alerts",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "TAC Mobilités"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transports-reseau-tac-annemasse-agglo",
+      "id": "5ca4bcec634f4125a78fad26"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

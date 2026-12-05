@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "es-consorcio-regional-de-transportes-de-madrid-crtm-3",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Consorcio Regional de Transportes de Madrid CRTM Madrid City Bus (Autobús urbano de Madrid)",
+    "description": "Consorcio Regional de Transportes de Madrid CRTM Madrid City Bus (Autobús urbano de Madrid) – Powered by CRTM: http://www.crtm.es/",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ES-CRTM",
+    "attribution": "Powered by CRTM · Données : Consorcio Regional de Transportes de Madrid CRTM Madrid City Bus (Autobús urbano de Madrid) · via Mobility Database · Licencia de datos estáticos del CRTM",
+    "website": "https://www.crtm.es/",
+    "dataLicense": "https://www.crtm.es/licencia-de-uso"
+  },
+  "network": {
+    "city": "Madrid",
+    "region": "Community of Madrid",
+    "country": "ES",
+    "timezone": "Europe/Madrid",
+    "language": "es",
+    "defaultColor": "#E60003",
+    "map": {
+      "latitude": 40.42638,
+      "longitude": -3.74457,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        40.026,
+        -4.4377,
+        41.0052,
+        -3.0769
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Consorcio Regional de Transportes de Madrid"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2820",
+      "id": "mdb-2820"
+    },
+    "license": {
+      "id": "ES-CRTM",
+      "url": "https://www.crtm.es/licencia-de-uso",
+      "policy": "conditional",
+      "obligations": "Citer le CRTM (« Powered by CRTM » avec lien) ; partage sous la même licence ; métadonnées de mise à jour conservées."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271217",
+      "realtime": {}
+    }
+  }
+}

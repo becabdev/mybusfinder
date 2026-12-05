@@ -1,0 +1,88 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-alliance",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Alliance",
+    "description": "Réseau urbain Alliance",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'agglomération Grand Auch Coeur de Gascogne · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.alliance-bus.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Auch",
+    "area": "CA Grand Auch Coeur de Gascogne",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#FF8040",
+    "map": {
+      "latitude": 43.64914,
+      "longitude": 0.59082,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        43.6056,
+        0.5599,
+        43.7121,
+        0.6307
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://zenbus.net/gtfs/static/download.zip?dataset=auch-alliance"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://zenbus.net/gtfs/rt/poll.proto?dataset=auch-alliance",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Alliance"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-reseau-alliance-bus-grand-auch",
+      "id": "6aad138e7b2f5124c636d922"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270102",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

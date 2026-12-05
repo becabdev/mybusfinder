@@ -1408,6 +1408,11 @@ function getSetvar() {
             colorbkg: network.defaultColor, nomdureseau: network.code || official.id, boutique: links?.ticketShop || '',
             view: position ? '[' + position.latitude + ', ' + position.longitude + '], ' + position.zoom : ''
         };
+    } else if (catalogNetworks.has(window.ACTIVE_NETWORK)) {
+        // Catalogue network: colour, name and position come from the catalogue index.
+        const entry = catalogNetworks.get(window.ACTIVE_NETWORK);
+        const { latitude, longitude, zoom } = entry.location;
+        globalSettings = { colorbkg: entry.color || '', nomdureseau: entry.name, boutique: '', view: '[' + latitude + ', ' + longitude + '], ' + zoom };
     } else {
         // No readable official pack (first start without connection): the map keeps its neutral defaults.
         globalSettings = { colorbkg: globalSettings.colorbkg || '', nomdureseau: globalSettings.nomdureseau || '', boutique: '', view: '' };
@@ -9389,7 +9394,7 @@ window.vehicleServiceEnd = window.vehicleServiceEnd || {};
 window.vehicleLastRoute = window.vehicleLastRoute || {};
 
 async function trackVehicleService(entry, ids) {
-    if (entry.plugin || !entry.source || ids?.length === 0 || entry.serviceRequest) return;
+    if (entry.plugin || entry.catalog || !entry.source || ids?.length === 0 || entry.serviceRequest) return;
     const source = entry.source;
     entry.serviceRequest = Transit.limitedRequest(networkAsset(entry.id, 'proxy-cors/track_vehicule.php'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: source.signal, background: true,
@@ -9891,7 +9896,7 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                 <div class="vehicle-main-content">
                     <div class="vehicle-popup-heading">
                         <div class="vehicle-popup-heading-text">
-                            <p class="vehicle-network-name">${escapeTransitHtml(networkName(networkOf(id)))}</p>
+                            <p class="vehicle-network-name">${escapeTransitHtml(networkName(networkOf(id)) + (estimatedPositions(networkOf(id)) ? ' · ' + networkText('estimatedPosition') : ''))}</p>
                             <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
                             <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
                         </div>
@@ -11589,8 +11594,9 @@ window.logoutUser = logoutUser;
 // account) or is an individual network of the account; the engine treats them alike.
 function registerMapNetworks() {
     const { packs, entries } = window.PluginAccount.state;
-    networkManager.register([...officialPacksState.entries, ...NetworkPacks.communityEntries(packs),
-        ...NetworkPacks.individualEntries(entries)]);
+    const shipped = [...officialPacksState.entries, ...NetworkPacks.communityEntries(packs), ...NetworkPacks.individualEntries(entries)];
+    const taken = new Set(shipped.map(entry => entry.id));
+    networkManager.register([...shipped, ...catalogState.entries.filter(entry => !taken.has(entry.id))]);
 }
 
 function updateMapNetworkContext() {
@@ -11609,7 +11615,7 @@ function requireEnabledNetwork(id) {
 
 function updateNetworkContext(context) {
     visibleNetworkIds = new Set(context.networks.map(entry => entry.id));
-    const geometryCandidates = context.networks.filter(entry => !entry.plugin && entry.source?.available('vehpos') &&
+    const geometryCandidates = context.networks.filter(entry => !entry.plugin && !(entry.catalog && !entry.feeds?.geojson) && entry.source?.available('vehpos') &&
         (!entry.positions || entry.positions.vehicles.size) && !entry.errors.has('positions') &&
         !entry.geometry && !entry.geometryRequest && entry.geometryPayload == null);
     geometryCandidates.sort((a, b) => (a.location ? distanceToNetwork(a) : Infinity) - (b.location ? distanceToNetwork(b) : Infinity));
@@ -11645,7 +11651,7 @@ function updateNetworkContext(context) {
         if (reportNetworks.size) startReportsListener();
         else stopReportsListener();
     }
-    const attribution = context.networks.map(entry => entry.plugin?.metadata.attribution).filter(Boolean).join(' · ');
+    const attribution = context.networks.map(entry => entry.plugin?.metadata.attribution || entry.catalog?.attribution).filter(Boolean).join(' · ');
     if (attribution !== mapNetworkAttribution) {
         if (mapNetworkAttribution) map.attributionControl?.removeAttribution(escapeTransitHtml(mapNetworkAttribution));
         if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
@@ -11899,6 +11905,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 loadFavoriteLines();
             }
         }
+        if (!runningPlugin && !NetworkPlugins.customId(window.ACTIVE_NETWORK) && official.entries.length && !officialEntry(window.ACTIVE_NETWORK)) {
+            await Promise.race([catalogRequest, new Promise(resolve => setTimeout(resolve, 4000))]);
+        }
         if (!runningPlugin && (NetworkPlugins.customId(window.ACTIVE_NETWORK) ||
             (official.entries.length && !officialEntry(window.ACTIVE_NETWORK)))) {
             const fallback = official.defaultNetwork;
@@ -11986,8 +11995,46 @@ function loadOfficialPacks() {
     return officialPacksRequest;
 }
 
+// Catalogue of validated networks (generated by tools/mbf-catalog): a single compact index, read at low priority once
+// the official packs are known. Its networks join the map like the shipped ones and, like them, only load their data
+// when they are on screen; nothing else is requested for a network that is never displayed.
+const catalogNetworks = new Map();
+let catalogState = { packs: [], entries: [], generated: '' };
+const catalogRequest = officialPacksRequest.then(async () => {
+    // Started on a shipped network, the index waits until the first vehicles had time to load.
+    if (officialNetworks.has(window.ACTIVE_NETWORK) || NetworkPlugins.customId(window.ACTIVE_NETWORK)) {
+        await new Promise(resolve => setTimeout(() => (window.requestIdleCallback || setTimeout)(resolve, { timeout: 3000 }), 1500));
+    }
+    const { packs, entries, generated } = await NetworkPacks.loadCatalog();
+    catalogNetworks.clear();
+    for (const entry of entries) catalogNetworks.set(entry.id, entry);
+    catalogState = { packs, entries, generated };
+    if (networkManager) registerMapNetworks();
+    return catalogState;
+}).catch(error => {
+    console.warn('Catalogue des réseaux indisponible', error);
+    return catalogState;
+});
+
 function officialEntry(id) {
-    return officialNetworks.get(id) || null;
+    return officialNetworks.get(id) || catalogNetworks.get(id) || null;
+}
+
+function estimatedPositions(id) {
+    return networkManager?.entries.get(id)?.catalog?.location === 'estimated';
+}
+
+// Networks chosen recently on this device, most recent first (identifiers only).
+const recentNetworksKey = 'mbfRecentNetworks';
+function recentNetworkIds() {
+    try {
+        const ids = JSON.parse(localStorage.getItem(recentNetworksKey) || '[]');
+        return Array.isArray(ids) ? ids.filter(id => NetworkPlugins.networkId(id)).slice(0, 6) : [];
+    } catch { return []; }
+}
+function rememberRecentNetwork(id) {
+    try { localStorage.setItem(recentNetworksKey, JSON.stringify([id, ...recentNetworkIds().filter(other => other !== id)].slice(0, 6))); }
+    catch { /* Kept for this window only. */ }
 }
 // Used by the pack installation screen to point out community networks that reuse an official identifier.
 window.officialNetworkIds = () => [...officialNetworks.keys()];
@@ -12003,14 +12050,15 @@ function _updateNetworkChromeForSwitch(newId) {
     // Update favicon / apple-touch-icon to new network's logo
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
     const official = officialEntry(newId);
-    const logo = official?.logo || (NetworkPlugins.customId(newId) ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png');
+    const generic = NetworkPlugins.customId(newId) || !!official?.catalog;
+    const logo = official?.logo || (generic ? '../src/logo.png' : 'networks/' + newId + '/src/logo.png');
     if (apple) apple.href = logo;
     const favicon = document.querySelector('link[rel="icon"]');
     if (favicon) favicon.href = logo;
 
     // Refresh the loading-screen logo.
     const logoscr = document.getElementById('logoscr');
-    if (logoscr) logoscr.src = official?.logoWhite || (NetworkPlugins.customId(newId) ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png');
+    if (logoscr) logoscr.src = official?.logoWhite || (generic ? '../src/logow.png' : 'networks/' + newId + '/src/whitelogo.png');
 }
 
 async function softSwitchNetwork(id, fromHistory = false, refresh = false) {
@@ -12021,6 +12069,7 @@ async function softSwitchNetwork(id, fromHistory = false, refresh = false) {
     }
     const entry = requireEnabledNetwork(id);
     if (!entry) return;
+    rememberRecentNetwork(id);
     mapVisitNetwork = id;
     if (refresh) networkManager.refresh();
     if (!fromHistory) {
@@ -12095,12 +12144,29 @@ const networkLabels = {
     vehiclesInService: 'Véhicules en service', myNetworks: 'Mes réseaux', noEnabled: 'Aucun réseau activé. Gérez vos réseaux pour les afficher.',
     zoomForNetworks: 'Zoomez pour consulter les véhicules et les horaires.', networksDisabled: 'Les réseaux de cette zone sont désactivés.',
     noNetworkHere: 'Aucun réseau ne dessert cette zone.', networkLoading: 'Chargement des données…',
-    networkUnavailable: 'Données momentanément indisponibles', noVehiclesHere: 'Aucun véhicule en service dans cette zone.'
+    networkUnavailable: 'Données momentanément indisponibles', noVehiclesHere: 'Aucun véhicule en service dans cette zone.',
+    networkSearch: 'Rechercher un réseau, une ville ou un exploitant', recentNetworks: 'Récents', nearbyNetworks: 'À proximité',
+    catalogNetworks: 'Catalogue', capabilityGps: 'GPS', capabilityEstimated: 'Position estimée', capabilityRealtime: 'Horaires temps réel',
+    capabilityStatic: 'Horaires théoriques', estimatedPosition: 'position estimée',
+    refineNetworkSearch: 'D’autres réseaux correspondent : précisez la recherche.'
 };
 function networkText(key) {
     return i18n.translations?.[key] || networkLabels[key] || key;
 }
 const normalizedSearch = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// Searchable text of a network (name, places, operator), computed once per network description.
+const networkSearchTexts = new WeakMap();
+function networkSearchText(entry) {
+    let text = networkSearchTexts.get(entry);
+    if (text === undefined) {
+        const network = entry.document?.network || {};
+        const catalog = entry.catalog || {};
+        text = normalizedSearch([entry.name, entry.region, network.city, network.area, network.region, catalog.city, catalog.town,
+            catalog.operator, catalog.regionName, catalog.countryName].filter(Boolean).join(' '));
+        networkSearchTexts.set(entry, text);
+    }
+    return text;
+}
 
 function contextMessage(view = 'map') {
     if (!networkManager) return 'Chargement des réseaux…';
@@ -12248,7 +12314,7 @@ function openNetworkSwitcher() {
 
     const search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = 'Rechercher un réseau ou un pack';
+    search.placeholder = networkText('networkSearch');
     search.setAttribute('aria-label', search.placeholder);
 
     const actions = document.createElement('div');
@@ -12263,6 +12329,9 @@ function openNetworkSwitcher() {
     empty.className = 'network-settings-empty';
     empty.setAttribute('role', 'status');
     empty.textContent = 'Aucun réseau trouvé.';
+    const more = document.createElement('p');
+    more.className = 'network-settings-empty';
+    more.textContent = networkText('refineNetworkSearch');
 
     const footer = document.createElement('footer');
     footer.className = 'network-settings-footer';
@@ -12312,6 +12381,25 @@ function openNetworkSwitcher() {
             region.textContent = entry.region;
             identity.append(region);
         }
+        if (entry.catalog) {
+            // What the network actually provides: GPS positions, estimated positions, real-time or planned timetables.
+            const { location, realtime, level } = entry.catalog;
+            const capabilities = document.createElement('span');
+            capabilities.className = 'network-capabilities';
+            const badges = [];
+            if (location === 'gps') badges.push(['gps', networkText('capabilityGps')]);
+            else if (location === 'estimated') badges.push(['estimated', networkText('capabilityEstimated')]);
+            if (realtime) badges.push(['realtime', networkText('capabilityRealtime')]);
+            if (level === 'D' && location === 'none' && !realtime) badges.push(['static', networkText('capabilityStatic')]);
+            for (const [key, label] of badges) {
+                const badge = document.createElement('span');
+                badge.className = 'network-pack-badge';
+                badge.dataset.capability = key;
+                badge.textContent = label;
+                capabilities.append(badge);
+            }
+            if (badges.length) identity.append(capabilities);
+        }
 
         const center = button('Centrer', () => selectNetwork(entry.id));
         center.setAttribute('aria-label', 'Centrer sur ' + entry.name);
@@ -12322,8 +12410,7 @@ function openNetworkSwitcher() {
         });
         toggle.dataset.network = entry.id;
         row.append(identity, center, switchControl);
-        const network = entry.document?.network || {};
-        return { row, center, toggle, text: normalizedSearch([entry.name, entry.region, network.city, network.area, network.region].join(' ')) };
+        return { row, center, toggle, text: networkSearchText(entry) };
     }
 
     // Packs are folded by default; the networks a user unfolds stay unfolded on this device.
@@ -12333,7 +12420,7 @@ function openNetworkSwitcher() {
     const saveExpanded = () => {
         try { localStorage.setItem(expandedKey, JSON.stringify([...expanded])); } catch { /* Kept for this window only. */ }
     };
-    function createPack(pack, entries) {
+    function createPack(pack, entries, { lazy = false, label = pack.name } = {}) {
         const section = document.createElement('section');
         section.className = 'network-pack';
         section.dataset.pack = pack.key;
@@ -12355,7 +12442,7 @@ function openNetworkSwitcher() {
         const nameRow = document.createElement('span');
         nameRow.className = 'network-pack-name';
         const name = document.createElement('strong');
-        name.textContent = pack.name;
+        name.textContent = label;
         const badge = document.createElement('span');
         badge.className = 'network-pack-badge';
         badge.dataset.official = String(pack.official);
@@ -12388,7 +12475,8 @@ function openNetworkSwitcher() {
         info.hidden = true;
         info.id = list.id + '-info';
         const details = [
-            pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
+            pack.catalog ? 'Réseaux découverts dans les catalogues de données ouvertes et vérifiés automatiquement.'
+                : pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
             pack.description, pack.author && 'Auteur déclaré · ' + pack.author, pack.version && 'Version ' + pack.version,
             pack.license && 'Licence · ' + pack.license, entries.length + ' réseau' + (entries.length > 1 ? 'x' : '')
         ].filter(Boolean);
@@ -12421,24 +12509,101 @@ function openNetworkSwitcher() {
             void setNetworkActivation(current, toggle.checked);
         }, true);
         headerRow.append(expander, infoButton, switchControl);
-        const rows = entries.map(entry => createRow(entry));
+        const rows = lazy ? [] : entries.map(entry => createRow(entry));
         for (const { row } of rows) list.append(row);
         section.append(headerRow, info, list);
-        return { section, pack, rows, expander, count, toggle, text: normalizedSearch(pack.name), list };
+        const rowsById = new Map(rows.map(row => [row.toggle.dataset.network, row]));
+        // Rows of a lazy pack, created on first display and kept in the members' order.
+        const materialize = members => {
+            let created = false;
+            for (const entry of members) {
+                if (rowsById.has(entry.id)) continue;
+                const row = createRow(entry);
+                rowsById.set(entry.id, row);
+                rows.push(row);
+                created = true;
+            }
+            if (created) list.append(...entries.filter(entry => rowsById.has(entry.id)).map(entry => rowsById.get(entry.id).row));
+        };
+        return { section, pack, rows, rowsById, entries, lazy, materialize, expander, count, toggle,
+            text: normalizedSearch(pack.name + ' ' + (pack.region || '')), list };
+    }
+
+    // Quick access: the networks chosen recently and the nearest ones (from the position already shown on the map, or
+    // the map centre; never a new location request).
+    function quickSections(entries) {
+        const usable = entries.filter(entry => entry.location);
+        const recent = recentNetworkIds().map(id => networkManager.entries.get(id)).filter(Boolean);
+        const origin = locationCircle?.getLatLng() || map.getCenter();
+        const nearby = usable.filter(entry => !recent.includes(entry))
+            .map(entry => [entry, origin.distanceTo([entry.location.latitude, entry.location.longitude])])
+            .filter(([, distance]) => distance < 60000).sort((a, b) => a[1] - b[1]).slice(0, 5).map(([entry]) => entry);
+        const out = [];
+        for (const [label, group] of [[networkText('recentNetworks'), recent], [networkText('nearbyNetworks'), nearby]]) {
+            if (!group.length) continue;
+            const section = document.createElement('section');
+            const title = document.createElement('h3');
+            title.textContent = label;
+            const rows = group.map(entry => createRow(entry));
+            section.append(title, ...rows.map(({ row }) => row));
+            out.push({ section, rows });
+        }
+        return out;
+    }
+
+    let regionNames;
+    const countryLabel = code => {
+        try { regionNames ||= new Intl.DisplayNames([i18n.currentLang || 'fr', 'fr'], { type: 'region' }); return regionNames.of(code) || code; }
+        catch { return code; }
+    };
+    // Catalogue: one section per country (France first), its packs folded; rows exist only for what is displayed.
+    function catalogSections(entries) {
+        const countries = new Map();
+        for (const entry of entries) {
+            const code = entry.pack.country;
+            if (!countries.has(code)) countries.set(code, new Map());
+            const packs = countries.get(code);
+            if (!packs.has(entry.pack.key)) packs.set(entry.pack.key, { pack: entry.pack, entries: [] });
+            packs.get(entry.pack.key).entries.push(entry);
+        }
+        const names = new Map([...countries.keys()].map(code => [code, countryLabel(code)]));
+        const order = [...countries.keys()].sort((a, b) => (a !== 'FR') - (b !== 'FR') || names.get(a).localeCompare(names.get(b)));
+        return order.map(code => {
+            const section = document.createElement('section');
+            const title = document.createElement('h3');
+            title.textContent = networkText('catalogNetworks') + ' · ' + names.get(code);
+            section.append(title);
+            const packs = [...countries.get(code).values()].sort((a, b) => a.pack.name.localeCompare(b.pack.name)).map(({ pack, entries: members }) => {
+                members.sort((a, b) => a.name.localeCompare(b.name));
+                // Pack names repeat the country (« France · Bretagne »): the section already says it.
+                const prefix = names.get(code) + ' · ';
+                const item = createPack(pack, members, { lazy: true, label: pack.name.startsWith(prefix) ? pack.name.slice(prefix.length) : pack.name });
+                section.append(item.section);
+                return item;
+            });
+            return { section, packs, rows: [] };
+        });
     }
 
     let catalogue;
     let sections = [];
+    let quick = [];
+    const catalogLimit = 60;
     networkSettingsView = () => {
-        const entries = [...networkManager.entries.values()];
+        const all = [...networkManager.entries.values()];
+        const entries = all.filter(entry => !entry.catalog);
+        const catalogued = all.filter(entry => entry.catalog);
         const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin, pack }) =>
             [id, name, region, logo, plugin?.network.logo, plugin?.network.shortName,
-                plugin?.network.defaultColor, plugin?.network.defaultTextColor, pack?.key, pack?.name, pack?.version, pack?.description]));
+                plugin?.network.defaultColor, plugin?.network.defaultTextColor, pack?.key, pack?.name, pack?.version, pack?.description])) +
+            '|' + catalogState.generated + ':' + catalogued.length;
         if (signature !== catalogue) {
             const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
             catalogue = signature;
             sections = [];
             body.replaceChildren();
+            quick = quickSections(all);
+            for (const { section } of quick) body.append(section);
             const groups = [
                 ['Packs officiels', entries.filter(entry => entry.pack?.official)],
                 ['Packs communautaires', entries.filter(entry => entry.pack && !entry.pack.official)],
@@ -12468,14 +12633,24 @@ function openNetworkSwitcher() {
                 body.append(section);
                 sections.push({ section, packs, rows });
             }
-            body.append(empty);
+            for (const item of catalogSections(catalogued)) {
+                body.append(item.section);
+                sections.push(item);
+            }
+            body.append(empty, more);
             if (focused) body.querySelector(`[data-network="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
 
         const query = normalizedSearch(search.value);
         const account = window.PluginAccount.state;
         let hasMatch = false;
-        const updateRow = ({ row, center, toggle, text }, forced) => {
+        let catalogShown = 0;
+        let truncated = false;
+        for (const { section, rows } of quick) {
+            section.hidden = !!query;
+            if (!query) for (const row of rows) updateRow(row, true);
+        }
+        function updateRow({ row, center, toggle, text }, forced) {
             const entry = networkManager.entries.get(toggle.dataset.network);
             const match = forced || text.includes(query);
             row.hidden = !match;
@@ -12484,10 +12659,42 @@ function openNetworkSwitcher() {
             toggle.disabled = !!entry.record && (!synced || changingPlugins.has(entry.id));
             center.disabled = !toggle.checked;
             return { match, enabled: toggle.checked, disabled: toggle.disabled };
+        }
+        const updateLazyPack = item => {
+            // Counted over every member; rows only for the members on display (unfolded, or matched within the limit).
+            let enabled = 0;
+            for (const entry of item.entries) if (networkManager.enabled(networkManager.entries.get(entry.id) || entry)) enabled++;
+            let shown = [];
+            if (query) {
+                const matched = item.text.includes(query) ? item.entries : item.entries.filter(entry => networkSearchText(entry).includes(query));
+                shown = matched.slice(0, Math.max(0, catalogLimit - catalogShown));
+                truncated ||= shown.length < matched.length;
+                catalogShown += shown.length;
+            } else if (expanded.has(item.pack.key)) shown = item.entries;
+            item.materialize(shown);
+            const visible = new Set(shown.map(entry => entry.id));
+            for (const [id, row] of item.rowsById) {
+                if (visible.has(id)) updateRow(row, true);
+                else row.row.hidden = true;
+            }
+            const total = item.entries.length;
+            item.section.hidden = !!query && !shown.length;
+            const open = query ? shown.length > 0 : expanded.has(item.pack.key);
+            item.expander.setAttribute('aria-expanded', String(open));
+            item.list.hidden = !open;
+            const label = enabled + ' réseau' + (enabled > 1 ? 'x' : '') + ' activé' + (enabled > 1 ? 's' : '') + ' sur ' + total;
+            if (item.count.textContent !== label) item.count.textContent = label;
+            item.toggle.checked = enabled === total;
+            item.toggle.indeterminate = enabled > 0 && enabled < total;
+            return !item.section.hidden;
         };
         for (const { section, packs, rows } of sections) {
             let groupMatches = false;
             for (const item of packs) {
+                if (item.lazy) {
+                    groupMatches = updateLazyPack(item) || groupMatches;
+                    continue;
+                }
                 const packMatches = !!query && item.text.includes(query);
                 let enabled = 0, disabled = false, matches = false;
                 for (const row of item.rows) {
@@ -12513,6 +12720,7 @@ function openNetworkSwitcher() {
             hasMatch ||= groupMatches;
         }
         empty.hidden = hasMatch;
+        more.hidden = !truncated;
     };
     search.oninput = networkSettingsView;
     dialog.addEventListener('close', () => { networkSettingsView = null; dialog.remove(); }, { once: true });
@@ -13115,7 +13323,7 @@ function _wireBottomSheetButtons() {
         if (networkManager) {
             const query = normalizedSearch(q);
             const matches = [...networkManager.entries.values()].filter(entry =>
-                networkManager.enabled(entry) && normalizedSearch(entry.name + ' ' + entry.region).includes(query)).slice(0, 5);
+                networkManager.enabled(entry) && networkSearchText(entry).includes(query)).slice(0, 5);
             matches.forEach(entry => results.push({ entry, type: 'network' }));
         }
         if (!results.length) {

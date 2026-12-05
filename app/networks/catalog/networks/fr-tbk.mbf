@@ -1,0 +1,79 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tbk",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TBK",
+    "description": "Réseau urbain TBK",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : TBK - Réseau de transports publics de Quimperlé · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Mellac",
+    "area": "CA Quimperlé Communauté",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#007738",
+    "map": {
+      "latitude": 47.87205,
+      "longitude": -3.58228,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.7677,
+        -3.7867,
+        48.0488,
+        -3.3932
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/tbk/exports/export-pan.zip"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/tbk-quimperle-communaute-gtfs-rt-alerts",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "RATP DEV"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/tbk-offre-theorique-et-temps-reel-du-reseau-de-transports-du-pays-de-quimperle",
+      "id": "63f7431da3834376a5947aae"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

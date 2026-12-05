@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mobilite-sud",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "mobilite_sud",
+    "description": "Réseau urbain de la zone Sud (CAESM)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Martinique Transport · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://sudlib.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Rivière-Pilote",
+    "area": "CA de l'Espace Sud de la Martinique",
+    "region": "Martinique",
+    "country": "FR",
+    "timezone": "America/Martinique",
+    "defaultColor": "#2DA4DD",
+    "map": {
+      "latitude": 14.52792,
+      "longitude": -60.91908,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        14.4335,
+        -61.0804,
+        14.6435,
+        -60.835
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/d910480b-c9a5-4f48-a257-4e1aa799c5c8"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/sud_lib/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "mobilite_sud"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-urbain-de-la-zone-sud",
+      "id": "636a9af02a03225c607bc19e"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

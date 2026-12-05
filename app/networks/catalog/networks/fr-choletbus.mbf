@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-choletbus",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "Choletbus",
+    "description": "Réseau urbain Choletbus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Transports Publics du Choletais · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Cholet",
+    "area": "CA Cholet Agglomération",
+    "region": "Pays de la Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#0071BB",
+    "map": {
+      "latitude": 47.05771,
+      "longitude": -0.87863,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        46.9996,
+        -1.0144,
+        47.1758,
+        -0.4213
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/71e8ee8e-0b55-40a1-a297-21ef89aba4dc"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://app.mecatran.com/utw/ws/gtfsfeed/alerts/choletbus",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://app.mecatran.com/utw/ws/gtfsfeed/realtime/choletbus",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Choletbus"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-reseau-choletbus",
+      "id": "6294d9e0a420a2eb83a6c3b6"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

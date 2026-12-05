@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mobigo-25",
+  "version": "1.0.1",
+  "metadata": {
+    "name": "MOBIGO 25",
+    "description": "Réseau interurbain Mobigo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Région Bourgogne-Franche-Comté · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Naisey-les-Granges",
+    "area": "Bourgogne-Franche-Comté",
+    "region": "Bourgogne-Franche-Comté",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 47.20909,
+      "longitude": 6.18901,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        46.7078,
+        5.5908,
+        47.6181,
+        6.8148
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://exs.mobigo2.cityway.fr/gtfs.aspx?operatorCode=UT25"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MOBIGO 25"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-de-transport-interurbain-mobigo-en-bourgogne-franche-comte",
+      "id": "5f2c9a79e4e713875a58be26"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}
