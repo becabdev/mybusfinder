@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-a-citadina",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "A Citadina",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes du Sud Corse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://acitadina.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Porto-Vecchio",
+    "area": "CC du Sud Corse",
+    "region": "Corse",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#54D34E",
+    "map": {
+      "latitude": 41.59074,
+      "longitude": 9.278,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        41.5796,
+        9.2658,
+        41.606,
+        9.284
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://pysae.com/api/v2/groups/porto-vecchio/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://pysae.com/api/v2/groups/porto-vecchio/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Transports Urbains Porto Vecchiais Europe/Paris http://acitadina.porto-vecchio.corsica/"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-a-citadina-porto-vecchio-horaires-theoriques-et-temps-reel",
+      "id": "64a67be7a00fd1bbe918ec5d"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270531",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

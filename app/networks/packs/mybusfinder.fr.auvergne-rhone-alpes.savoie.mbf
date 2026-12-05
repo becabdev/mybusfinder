@@ -1,0 +1,29 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fr.auvergne-rhone-alpes.savoie",
+  "name": "France · Auvergne-Rhône-Alpes · Savoie",
+  "version": "1.0.0",
+  "description": "Réseaux de la région Auvergne-Rhône-Alpes découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "fr-cc-coeurdesavoie/network.mbf",
+    "fr-coeur-de-maurienne-arvan-bus/network.mbf",
+    "fr-meribus/network.mbf",
+    "fr-mont-bus/network.mbf",
+    "fr-navettes-hivernales-skibus-courchevel/network.mbf",
+    "fr-navettes-skibus-vallee-des-belleville/network.mbf",
+    "fr-ondea-grand-lac/network.mbf",
+    "fr-region-cars-region-savoie/network.mbf",
+    "fr-region-cars-region-savoie-lignes-touristiques/network.mbf",
+    "fr-societe-des-3-vallees/network.mbf",
+    "fr-stvi/network.mbf",
+    "fr-synchro-bus/network.mbf",
+    "fr-tignes/network.mbf",
+    "fr-transports-region-arlysere-tra/network.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

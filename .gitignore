@@ -22,10 +22,9 @@ tests/*
 !tests/multi-network-browser.cjs
 docs/*
 !tests/catalog-*.cjs
-app/networks/catalog/cache/
-app/networks/catalog/estimated/
-app/networks/catalog/secrets.php
 app/networks/mbf-secrets.php
+# Runtime caches of the feed proxies (rebuilt on demand; outside the code when MBF_CACHE_DIR is set)
+app/networks/*/proxy-cors/cache/
 tools/mbf-catalog/README.md
 tools/mbf-catalog/reports
 

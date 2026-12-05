@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mouveo-arques",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Mouvéo · Arques",
+    "description": "Réseau urbain Mouvéo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'Agglomération du Pays de Saint-Omer · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Arques",
+    "area": "CA du Pays de Saint-Omer",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#004F9F",
+    "map": {
+      "latitude": 50.73492,
+      "longitude": 2.27539,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        50.6079,
+        2.2082,
+        50.7695,
+        2.4882
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/78d8705c-bcb9-40aa-98b7-2486ffe9fee5"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/mouveo-saint-omer-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/mouveo-saint-omer-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Mouvéo Commercial"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/transports-en-commun-audomarois-1",
+      "id": "5ed7997e20371802a7ee1400"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20301231",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-transdev-blazefield",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Transdev Blazefield",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Transdev Blazefield · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.bpt.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Lancashire",
+    "region": "England",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 53.79174,
+      "longitude": -1.87407,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        53.5613,
+        -2.6322,
+        54.3602,
+        -0.4436
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/transdevblazefield/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Burnley & Pendle Travel Ltd",
+      "Lancashire United Ltd",
+      "Harrogate & District",
+      "Yorkshire Coastliner",
+      "Keighley & District Travel Ltd",
+      "Rossendale Transport Ltd",
+      "Team Pennine"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1953",
+      "id": "mdb-1953"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271201",
+      "realtime": {}
+    }
+  }
+}

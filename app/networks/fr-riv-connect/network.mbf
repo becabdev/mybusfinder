@@ -1,0 +1,80 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-riv-connect",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Riv'Connect",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://rivconnect.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Hauconcourt",
+    "area": "CC Rives de Moselle",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#009FE3",
+    "map": {
+      "latitude": 49.2193,
+      "longitude": 6.17952,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        49.1784,
+        6.1388,
+        49.2534,
+        6.237
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/83277/download"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-rivconnect-rives-de-moselle-gtfs-rt",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Riv'Connect"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-du-reseau-rivconnect-communaute-de-communes-rives-de-moselle",
+      "id": "68774bead800132d17a4e0d9"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

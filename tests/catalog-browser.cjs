@@ -1,7 +1,8 @@
 // Run with MBF_BROWSER=/path/to/chromium node tests/catalog-browser.cjs.
-// Serves the working tree (PHP endpoints answer 404: no data is needed) and checks, in a real browser, that the
-// generated catalogue (app/networks/catalog/index.json) joins the map without loading any network data, that a
-// catalogue network can be the start network, and that the network settings stay small with a large catalogue.
+// Serves the working tree (PHP endpoints answer 404: no data is needed; the packs are then read document by
+// document) and checks, in a real browser, that the generated packs (app/networks/packs/) join the map without
+// loading any network data, that a generated network can be the start network, and that the network settings stay
+// small with many networks.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { createServer } = require('node:http');
@@ -12,7 +13,14 @@ const { setTimeout: pause } = require('node:timers/promises');
 
 const root = path.resolve(__dirname, '..');
 const buildVersion = /'([^']+)'/.exec(fs.readFileSync(path.join(root, 'build.js'), 'utf8'))[1];
-const index = JSON.parse(fs.readFileSync(path.join(root, 'app/networks/catalog/index.json'), 'utf8'));
+const list = JSON.parse(fs.readFileSync(path.join(root, 'app/networks/packs/index.json'), 'utf8'));
+const document = id => JSON.parse(fs.readFileSync(path.join(root, 'app/networks', id, 'network.mbf'), 'utf8'));
+const generated = list.packs.flatMap(pack => pack.networks.map(id => {
+    const doc = document(id);
+    return { i: id, n: doc.metadata.name, k: doc.network.country, ct: doc.network.city, o: (doc.catalog.operators || []).join(', '),
+        lv: doc.catalog.capabilities.level, g: doc.catalog.capabilities.vehicleLocation };
+}));
+const index = { networks: generated };
 const media = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
     '.mbf': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.wav': 'audio/wav' };
 const requests = [];
@@ -91,7 +99,7 @@ async function run() {
         };
 
         // A catalogue network named in the address is kept as the start network.
-        const start = index.networks.find(row => index.packs[row.p].country === 'FR' && row.lv === 'D');
+        const start = index.networks.find(row => row.k === 'FR' && row.lv === 'D');
         const other = index.networks.find(row => row.k !== 'FR');
         await send('Page.navigate', { url: origin + '/app/?network=' + start.i });
         await expect(`networkManager?.entries?.get(${JSON.stringify(start.i)})`);
@@ -100,7 +108,8 @@ async function run() {
         assert.ok(registered >= index.networks.length - 20, 'catalogue registered: ' + registered);
         // Only the networks on screen (at most the live budget) ask for data.
         await pause(1500);
-        const proxied = new Set(requests.filter(item => item.includes('catalog/proxy.php')).map(item => new URL(item, origin).searchParams.get('n')));
+        const ids = new Set(index.networks.map(row => row.i));
+        const proxied = new Set(requests.map(item => /^\/app\/networks\/([a-z0-9-]+)\/proxy-cors\//.exec(item)?.[1]).filter(id => ids.has(id)));
         assert.ok(proxied.size <= 12, 'catalogue networks requested: ' + proxied.size);
 
         // Network settings: catalogue packs are folded and create no row; the search is capped.

@@ -1,0 +1,92 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tbm-transports-bordeaux-metropole",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TBM - Transports Bordeaux Métropole",
+    "description": "Réseau urbain et scolaire TBM",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Bordeaux Métropole · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Bordeaux",
+    "area": "Bordeaux Métropole",
+    "region": "Nouvelle-Aquitaine",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#164194",
+    "map": {
+      "latitude": 44.85082,
+      "longitude": -0.59694,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        44.7576,
+        -0.7819,
+        45.0125,
+        -0.475
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/10b87ffe-e6bb-494d-93df-bb6019e223d9"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://www.data.gouv.fr/api/1/datasets/r/a635ff4f-7515-4e4c-a755-7523bbdbe7c9",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://www.data.gouv.fr/api/1/datasets/r/bd01907f-4756-43f4-8eb3-6a9650d6e4b5",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://www.data.gouv.fr/api/1/datasets/r/df0af5aa-7f1d-43b3-aa90-39469f8cc65e",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "TBM"
+    ],
+    "modes": [
+      "bus",
+      "tram",
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offres-de-services-bus-tram-et-scolaire-au-format-gtfs-netex-gtfs-rt-siri-lite",
+      "id": "67f5bad303325228295b7dff"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

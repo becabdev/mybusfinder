@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "be-stib-mivb",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "STIB / MIVB",
+    "description": "Société des Transports Intercommunaux de Bruxelles/Maatschappij voor het Intercommunaal Vervoer te Brussel (STIB / MIVB) – Belgian Mobility Company",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Société des Transports Intercommunaux de Bruxelles/Maatschappij voor het Intercommunaal Vervoer te Brussel (STIB / MIVB) · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.stib-mivb.be/index.htm?l=fr",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "City of Brussels",
+    "region": "Brussels-Capital",
+    "country": "BE",
+    "timezone": "Europe/Brussels",
+    "language": "fr",
+    "defaultColor": "#4C8B33",
+    "map": {
+      "latitude": 50.84499,
+      "longitude": 4.3628,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        50.7764,
+        4.2753,
+        50.9185,
+        4.498
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api-management-opendata-production.azure-api.net/api/gtfs/feed/stibmivb/static/"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "STIB"
+    ],
+    "modes": [
+      "bus",
+      "tram",
+      "metro"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3675",
+      "id": "mdb-3675"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261220",
+      "realtime": {}
+    }
+  }
+}

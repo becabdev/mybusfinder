@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses to push caches, downloads and large files not yet on a remote (tools/check-repo.mjs).
+exec node tools/check-repo.mjs --push

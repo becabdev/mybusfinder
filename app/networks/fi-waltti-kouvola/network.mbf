@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fi-waltti-kouvola",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Waltti - Kouvola",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Waltti - Kouvola · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.kouvola.fi/koutsi",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Kouvola",
+    "region": "Kymenlaakso",
+    "country": "FI",
+    "timezone": "Europe/Helsinki",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 60.86817,
+      "longitude": 26.71963,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        60.6451,
+        26.3551,
+        61.1716,
+        27.1296
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://tvv.fra1.digitaloceanspaces.com/219.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Koutsi / Linjaliikenne Martti Laurila Oy",
+      "Koutsi / Elimäen Liikenne Oy",
+      "Koutsi / Tilaustaksit K. Sydänmaanlakka Ky",
+      "Koutsi / Kymen Charterline Oy",
+      "Koutsi / Mattilan Liikenne Oy"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1128",
+      "id": "mdb-1128"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270606",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fr.normandie",
+  "name": "France · Normandie",
+  "version": "1.0.0",
+  "description": "Réseaux de la région Normandie découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "fr-argentan-bus/network.mbf",
+    "fr-astrobus/network.mbf",
+    "fr-bacs-de-seine-departement-seine-maritime/network.mbf",
+    "fr-brittany-ferries/network.mbf",
+    "fr-cap-cotentin/network.mbf",
+    "fr-cosibus/network.mbf",
+    "fr-deep-mob/network.mbf",
+    "fr-en-bus-neva/network.mbf",
+    "fr-ficibus/network.mbf",
+    "fr-hobus/network.mbf",
+    "fr-ibus/network.mbf",
+    "fr-le-bus/network.mbf",
+    "fr-lia/network.mbf",
+    "fr-moca/network.mbf",
+    "fr-navette-pontorson-le-mont-st-michel/network.mbf",
+    "fr-nemus/network.mbf",
+    "fr-nemus-scolaire/network.mbf",
+    "fr-nomad/network.mbf",
+    "fr-reseau-scolaire-tiva/network.mbf",
+    "fr-rezo-bus/network.mbf",
+    "fr-semo-bus/network.mbf",
+    "fr-sngo/network.mbf",
+    "fr-tad-reseau-tiva/network.mbf",
+    "fr-tiva/network.mbf",
+    "fr-transmanche-ferries/network.mbf",
+    "fr-transurbain/network.mbf",
+    "fr-vikibus/network.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

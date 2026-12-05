@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "de-naldo-verkehrsverbund",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "naldo Verkehrsverbund",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "DL-DE-BY-2.0",
+    "attribution": "Datensatz der NVBW GmbH · Données : naldo Verkehrsverbund · via Mobility Database · Datenlizenz Deutschland – Namensnennung 2.0 (tracés ODbL)",
+    "website": "https://www.vvs.de/fahrplan/",
+    "dataLicense": "https://www.govdata.de/dl-de/by-2-0"
+  },
+  "network": {
+    "city": "Zollernalbkreis",
+    "region": "Baden-Württemberg",
+    "country": "DE",
+    "timezone": "Europe/Berlin",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 48.37431,
+      "longitude": 9.15919,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        47.7572,
+        8.2576,
+        50.0047,
+        9.959
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.nvbw.de/fileadmin/user_upload/service/open_data/fahrplandaten_ohne_liniennetz/naldo.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "DB",
+      "WEG",
+      "OVR",
+      "Friedrich Müller Omnibusunternehmen (FMO)",
+      "Schlienz-Tours",
+      "Württembergische Bus-Gesellschaft (WBG)",
+      "Zweckverband Schönbuchbahn",
+      "Regionalverkehr Alb-Bodensee (RAB)"
+    ],
+    "modes": [
+      "bus",
+      "rail",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-771",
+      "id": "mdb-771"
+    },
+    "license": {
+      "id": "DL-DE-BY-2.0",
+      "url": "https://www.govdata.de/dl-de/by-2-0",
+      "policy": "conditional",
+      "obligations": "Mention « Datensatz der NVBW GmbH » ; shapes.txt sous ODbL (© OpenStreetMap-Mitwirkende)."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261212",
+      "realtime": {}
+    }
+  }
+}

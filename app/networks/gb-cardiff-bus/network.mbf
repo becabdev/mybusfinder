@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-cardiff-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Cardiff Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Cardiff Bus · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.cb.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Cardiff",
+    "region": "Wales",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 51.49171,
+      "longitude": -3.19004,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        51.3948,
+        -3.3163,
+        51.5782,
+        -2.9997
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/ccts/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Cardiff City Transport Services Ltd",
+      "Newport Bus"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1931",
+      "id": "mdb-1931"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270103",
+      "realtime": {}
+    }
+  }
+}

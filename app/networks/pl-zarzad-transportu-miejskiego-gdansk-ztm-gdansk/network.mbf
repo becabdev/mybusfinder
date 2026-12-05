@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "pl-zarzad-transportu-miejskiego-gdansk-ztm-gdansk",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Zarząd Transportu Miejskiego Gdańsk (ZTM Gdańsk)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC0-1.0",
+    "attribution": "Données : Zarząd Transportu Miejskiego Gdańsk (ZTM Gdańsk) · via Mobility Database · Creative Commons Zero 1.0",
+    "website": "https://ztm.gda.pl/",
+    "dataLicense": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "network": {
+    "city": "Gdańsk County",
+    "region": "Pomeranian Voivodeship",
+    "country": "PL",
+    "timezone": "Europe/Warsaw",
+    "language": "pl-pl",
+    "defaultColor": "#0000FF",
+    "map": {
+      "latitude": 54.35709,
+      "longitude": 18.60281,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        54.2474,
+        18.3646,
+        54.4708,
+        18.9304
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://ckan.multimediagdansk.pl/dataset/c24aa637-3619-4dc2-a171-a23eec8f2172/resource/30e783e4-2bec-4a7d-bb22-ee3e3b26ca96/download/gtfsgoogle.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Zarząd Transportu Miejskiego w Gdańsku"
+    ],
+    "modes": [
+      "bus",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2093",
+      "id": "mdb-2093"
+    },
+    "license": {
+      "id": "CC0-1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261219",
+      "realtime": {}
+    }
+  }
+}

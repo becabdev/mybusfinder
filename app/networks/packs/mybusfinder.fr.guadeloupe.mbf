@@ -1,0 +1,17 @@
+{
+  "formatVersion": 2,
+  "type": "pack",
+  "id": "mybusfinder.fr.guadeloupe",
+  "name": "France · Guadeloupe",
+  "version": "1.0.0",
+  "description": "Réseaux de la région Guadeloupe découverts et validés automatiquement (données ouvertes).",
+  "author": "My Bus Finder (catalogue automatique)",
+  "networks": [
+    "fr-karu-lis/network.mbf",
+    "fr-tungt/network.mbf"
+  ],
+  "compatibility": {
+    "minimumPluginFormatVersion": 2,
+    "minimumAppVersion": "20261201.1"
+  }
+}

@@ -135,6 +135,8 @@ async function main() {
         case 'generate': await (await import('./lib/generate.mjs')).generate(config); break;
         case 'report': await (await import('./lib/report.mjs')).report(config); break;
         case 'stats': await (await import('./lib/report.mjs')).stats(config); break;
+        // Cheap check of the published networks (URLs, stubs, real-time feeds): reports/status.{json,md}.
+        case 'verify': await (await import('./lib/verify.mjs')).verify(config, { only: list(options.network) }); break;
         case 'check': {
             // Periodic check: revalidate what is integrated (and what failed), regenerate, never drop a network on a
             // temporary failure (see classify.mjs).
@@ -142,6 +144,7 @@ async function main() {
             await discover(config, client);
             await validate(config, client);
             await (await import('./lib/generate.mjs')).generate(config);
+            await (await import('./lib/verify.mjs')).verify(config);
             await (await import('./lib/report.mjs')).report(config);
             break;
         }
@@ -152,7 +155,7 @@ async function main() {
             await (await import('./lib/report.mjs')).report(config);
             break;
         default:
-            console.log(`Commandes : discover | validate | generate | report | stats | check | run
+            console.log(`Commandes : discover | validate | generate | verify [--network id1,id2] | report | stats | check | run
 Options : --country FR,CH  --region occitanie  --source tdg,mdb  --license CC-BY-4.0|ok  --realtime yes|no
           --feed vehiclePositions  --status valid  --mode bus  --limit N  --concurrency 6  --timeout 20 (s)
           --retries 3  --max-gtfs-mb 150  --max-age 20 (h)  --only-failed  --no-resume  --dry-run

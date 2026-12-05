@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-fluo-grand-est-ardennes",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Fluo Grand Est · Ardennes",
+    "description": "Réseau interurbain Fluo Grand-Est - Ardennes (08)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.fluo.grandest.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Mazerny",
+    "area": "Ardennes",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 49.62747,
+      "longitude": 4.62881,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        49.2623,
+        4.079,
+        50.1221,
+        5.3024
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/80413/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Fluo Grand Est 08"
+    ],
+    "modes": [
+      "bus",
+      "coach"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-du-reseau-fluo-grand-est-ardennes-08",
+      "id": "63b4c3d206d317f5caa80dcb"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270630",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-transp-or",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Transp'Or",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Transp'Or - Pays de l'Or Agglomération · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Mauguio",
+    "area": "CA du Pays de l'Or",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#ED6501",
+    "map": {
+      "latitude": 43.57156,
+      "longitude": 4.00637,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        43.5097,
+        3.8905,
+        43.6727,
+        4.1267
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/84a0902b-ed56-4a09-8eb7-bb58601ba084"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/transpor-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/transpor-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Transp'Or"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-transport-en-commun-du-reseau-transpor-gtfs",
+      "id": "5c419aaa8b4c4144b27a82f3"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20300131",
+      "realtime": {
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

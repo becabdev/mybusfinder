@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-depot-challans",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "DEPOT CHALLANS",
+    "description": "Réseau urbain Yolé",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Challans Gois Communauté · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://nombalais-mobilite.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Challans",
+    "area": "CC Challans-Gois Communauté",
+    "region": "Pays de la Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#EA28A7",
+    "map": {
+      "latitude": 46.84502,
+      "longitude": -1.87889,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        46.8257,
+        -1.9062,
+        46.8663,
+        -1.8454
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/84326/download"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/challans/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "DEPOT CHALLANS"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-transport-urbain-yole-bus-gtfs-1",
+      "id": "69c2b4e8c305846b8a911688"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

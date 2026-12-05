@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-zou-scolaire",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "ZOU ! Scolaire",
+    "description": "Réseau scolaire interurbain ZOU !",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Région Provence-Alpes-Côte-d'Azur · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://zou.maregionsud.fr/reseau-regional-zou/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Brunet",
+    "area": "Région Sud — Provence-Alpes-Côte d’Azur",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#01B116",
+    "map": {
+      "latitude": 43.87709,
+      "longitude": 6.05258,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        43.1204,
+        4.6516,
+        44.8413,
+        7.3916
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/3746/resource/5015/download/"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_SA_ZOU_scolaire.pb",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "ZOU ! Scolaire"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/lignes-des-reseaux-transport-zou-provence-alpes-cote-d-azur-scolaire-1-3",
+      "id": "668d09dea847603d391cbe9b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270602",
+      "realtime": {
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

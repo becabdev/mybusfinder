@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-argentan-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Argentan Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat mixte Atoumod · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://terresdargentan.fr/argentan-intercom-mobilite/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Argentan",
+    "area": "CC Terres d'Argentan Interco",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#8D5AA3",
+    "map": {
+      "latitude": 48.73825,
+      "longitude": -0.01765,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        48.7028,
+        -0.0427,
+        48.7557,
+        0.008
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/82315/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "ArgentanBus (Argentan Intercom)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/argentanbus-argentan-intercom",
+      "id": "66f680c6dc0a5b339ab8755f"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}

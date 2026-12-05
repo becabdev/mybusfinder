@@ -1,6 +1,7 @@
 <?php
 if (!isset($networkProxyDir, $url)) { http_response_code(404); exit; }
 require_once __DIR__ . '/mbf-http.php';
+require_once __DIR__ . '/mbf-runtime.php';
 if (!defined('MBF_GTFS_MAX_ARCHIVE')) define('MBF_GTFS_MAX_ARCHIVE', 300 * 1024 * 1024);
 if (!defined('MBF_GTFS_MAX_EXPANDED')) define('MBF_GTFS_MAX_EXPANDED', 4 * 1024 * 1024 * 1024);
 @ini_set('memory_limit', '1024M');
@@ -166,7 +167,12 @@ function gtfsIndexShapes($path) {
 function gtfsBuild($zipPath, $path) {
     if (!mkdir($path)) throw new RuntimeException('Création du cache GTFS impossible');
     $zip = new ZipArchive();
-    if ($zip->open($zipPath, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Archive GTFS invalide');
+    $opened = $zip->open($zipPath, ZipArchive::CHECKCONS);
+    // Some producers' ZIP writers leave local headers slightly different from the central directory (ER_INCONS)
+    // while the content is intact: such an archive is read normally; libzip still checks the CRC and size of every
+    // entry on extraction, and the guards below do not depend on this check.
+    if ($opened === ZipArchive::ER_INCONS) $opened = $zip->open($zipPath);
+    if ($opened !== true) throw new RuntimeException('Archive GTFS invalide');
     try {
         // Only these fixed root names are ever extracted (no path from the archive is used: no Zip Slip), and their
         // declared expanded size is bounded before extraction (zip bombs).
@@ -520,7 +526,12 @@ function gtfsRefresh($cache, $feed, $url) {
             $archive = $legacyZip;
         } else {
             // Hardened download (public HTTPS only, checked redirects, bounded size); see mbf-http.php.
-            $response = mbf_http_fetch($url, ['file' => $temporary, 'timeout' => 150, 'maxBytes' => MBF_GTFS_MAX_ARCHIVE]);
+            try {
+                $response = mbf_http_fetch($url, ['file' => $temporary, 'timeout' => 150, 'maxBytes' => MBF_GTFS_MAX_ARCHIVE]);
+            } catch (Throwable $error) {
+                throw new RuntimeException('Téléchargement GTFS impossible (' . $error->getMessage() . ')', 0, $error);
+            }
+            $GLOBALS['mbfGtfsDownload'] = ['upstream' => $response['status'], 'bytes' => $response['size'] ?? null];
             if ($response['status'] < 200 || $response['status'] >= 300) throw new RuntimeException('Téléchargement GTFS impossible (HTTP ' . $response['status'] . ')');
             if (!$response['size']) throw new RuntimeException('Archive GTFS vide');
             $archive = $temporary;
@@ -536,7 +547,8 @@ function gtfsRefresh($cache, $feed, $url) {
         gtfsRemoveGeneration($previous);
     } catch (Throwable $error) {
         if (!is_file($feed . '/core.json')) throw $error;
-        error_log('GTFS conservé après échec de mise à jour : ' . $error->getMessage());
+        // The last valid cache stays in service.
+        mbf_log('gtfs-refresh-failed', $GLOBALS['mbfNetwork'] ?? 'unknown', ['kept' => true, 'cause' => $error->getMessage()] + ($GLOBALS['mbfGtfsDownload'] ?? []));
     } finally {
         gtfsRemoveGeneration($next);
         if (is_file($temporary)) unlink($temporary);
@@ -569,20 +581,51 @@ if (!isset($_GET['action'])) {
 
 header('Content-Type: application/json');
 $lock = null;
+$buildSlot = null;
+$mbfNetwork = mbf_network_id($networkProxyDir);
+// Answer of a request that cannot be served now: the client retries after the given delay (multi-network.js).
+function gtfsUnavailable(string $reason, int $retryAfter): void
+{
+    http_response_code(503);
+    header('Retry-After: ' . $retryAfter);
+    header('Cache-Control: no-store');
+    echo gtfsJson(['error' => 'Données GTFS indisponibles', 'reason' => $reason]);
+}
 try {
-    $cache = $networkProxyDir . '/cache';
-    if (!is_dir($cache) && !@mkdir($cache, 0755, true) && !is_dir($cache)) {
-        throw new RuntimeException('Cache GTFS indisponible');
-    }
+    if (!is_string($url) || $url === '') throw new RuntimeException('feed-not-configured');
+    $cache = mbf_cache_dir($networkProxyDir, 'gtfs');
     $lock = fopen($cache . '/gtfs.lock', 'c');
     $feed = $cache . '/feed';
     if (!$lock || !flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
     if (gtfsCacheNeedsRefresh($cache, $feed)) {
-        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
-        clearstatcache();
-        gtfsRefresh($cache, $feed, $url);
-        if (!flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
-        clearstatcache();
+        $cold = !is_file($feed . '/core.json');
+        // Downloads and indexations are bounded for the whole server. A cold network waits for a slot (the client
+        // retries); a network with a valid cache keeps serving it and refreshes later.
+        $buildSlot = mbf_build_slot();
+        if (!$buildSlot && $cold) {
+            mbf_log('gtfs-busy', $mbfNetwork, ['action' => $_GET['action'] ?? '']);
+            gtfsUnavailable('busy', 20);
+            exit;
+        }
+        if ($buildSlot) {
+            if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
+            clearstatcache();
+            // A build outlives a client that gives up (proxy timeout): the next request finds the result.
+            ignore_user_abort(true);
+            $started = microtime(true);
+            $hadCache = is_file($feed . '/core.json');
+            gtfsRefresh($cache, $feed, $url);
+            clearstatcache();
+            if (!$hadCache || filemtime($feed . '/core.json') >= (int)$started) {
+                mbf_log('gtfs-built', $mbfNetwork, ['cold' => !$hadCache, 'host' => mbf_host($url), 'ms' => (int)round((microtime(true) - $started) * 1000),
+                    'core_bytes' => @filesize($feed . '/core.json')] + ($GLOBALS['mbfGtfsDownload'] ?? []));
+            }
+            flock($buildSlot, LOCK_UN);
+            fclose($buildSlot);
+            $buildSlot = null;
+            if (!flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
+            clearstatcache();
+        }
     }
     $revision = (string)filemtime($feed . '/core.json');
     header('X-GTFS-Revision: ' . $revision);
@@ -728,9 +771,15 @@ try {
             echo gtfsJson(['error' => 'Action invalide']);
     }
 } catch (Throwable $error) {
-    error_log('GTFS : ' . $error->getMessage());
-    http_response_code(503);
-    echo gtfsJson(['error' => 'Données GTFS indisponibles']);
+    $message = $error->getMessage();
+    // Cause given to the client as a short code (no URL, path or credential); the details go to the server log.
+    $reason = $message === 'cache-unwritable' || strpos($message, 'Verrou') === 0 ? 'server-cache'
+        : ($message === 'feed-not-configured' ? 'not-configured'
+        : (strpos($message, 'momentanément') !== false ? 'retry-later'
+        : (strpos($message, 'Téléchargement') === 0 || strpos($message, 'HTTP') !== false ? 'upstream' : 'invalid-gtfs')));
+    mbf_log('gtfs-error', $mbfNetwork ?? 'unknown', ['reason' => $reason, 'host' => mbf_host($url ?? null), 'cause' => $message] + ($GLOBALS['mbfGtfsDownload'] ?? []));
+    if (!headers_sent()) gtfsUnavailable($reason, $reason === 'retry-later' || $reason === 'upstream' ? 300 : 60);
 } finally {
+    if (is_resource($buildSlot)) { flock($buildSlot, LOCK_UN); fclose($buildSlot); }
     if (is_resource($lock)) fclose($lock);
 }

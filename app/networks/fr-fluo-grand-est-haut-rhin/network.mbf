@@ -1,0 +1,94 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-fluo-grand-est-haut-rhin",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Fluo Grand Est · Haut-Rhin",
+    "description": "Réseau interurbain Fluo Grand-Est - Haut-Rhin (68)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.fluo.eu/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Pulversheim",
+    "area": "Haut-Rhin",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2B853F",
+    "map": {
+      "latitude": 47.84981,
+      "longitude": 7.28464,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        47.4621,
+        6.9433,
+        48.2702,
+        7.5794
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/80419/download"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-haut-rhin-68-gtfs-rt-alerts",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-haut-rhin-68-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-haut-rhin-68-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {
+    "routeIdPrefix": "CG68:Line:"
+  },
+  "catalog": {
+    "operators": [
+      "REGION GRAND EST"
+    ],
+    "modes": [
+      "bus",
+      "coach"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-du-reseau-fluo-grand-est-haut-rhin-68",
+      "id": "63b4c3d374694a83b49dde9d"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

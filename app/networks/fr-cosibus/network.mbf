@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cosibus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Cosibus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat mixte Atoumod · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Coutances",
+    "area": "CC Coutances Mer et Bocage",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#BC3C7D",
+    "map": {
+      "latitude": 49.04951,
+      "longitude": -1.44284,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        49.0334,
+        -1.4772,
+        49.0819,
+        -1.4223
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/82312/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Cosibus (Coutances Mer et Bocage)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/cosibus-coutances-mer-et-bocage",
+      "id": "66f6a09f8a073faedda1e369"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270531",
+      "realtime": {}
+    }
+  }
+}

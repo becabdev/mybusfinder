@@ -1,0 +1,80 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-stan",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "STAN",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.reseau-stan.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Nancy",
+    "area": "Métropole du Grand Nancy",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#006666",
+    "map": {
+      "latitude": 48.68205,
+      "longitude": 6.18172,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        48.6121,
+        6.1121,
+        48.7236,
+        6.2715
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/83710/download"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/fluo-stan-nancy-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "STAN Nancy"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0034-0000-1",
+      "id": "63b4c3d2d7857ab0c49dde9a"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270224",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-nottingham-city-transport",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Nottingham City Transport",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Nottingham City Transport · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.nct.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "City of Nottingham",
+    "region": "England",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 52.95967,
+      "longitude": -1.14844,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        52.7808,
+        -1.2721,
+        53.0761,
+        -0.788
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/nctx/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Nottingham City Transport LTD",
+      "Nottinghamshire County Council",
+      "Centrebus (North)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1946",
+      "id": "mdb-1946"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261212",
+      "realtime": {}
+    }
+  }
+}

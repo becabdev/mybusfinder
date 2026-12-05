@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-go-north-east",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Go North East",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Go North East · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.gne.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Gateshead",
+    "region": "England",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 54.93707,
+      "longitude": -1.58525,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        54.6356,
+        -2.5074,
+        55.1265,
+        -1.3026
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/gonortheast/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Go North East"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1935",
+      "id": "mdb-1935"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261223",
+      "realtime": {}
+    }
+  }
+}

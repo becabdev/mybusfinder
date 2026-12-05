@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-scolaris",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Scolaris",
+    "description": "Réseau scolaire Scolaris",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Pau Béarn Pyrénées Mobilités · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.idelis.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Pau",
+    "area": "CA Pau Béarn Pyrénées",
+    "region": "Nouvelle-Aquitaine",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#0BCB1A",
+    "map": {
+      "latitude": 43.31589,
+      "longitude": -0.37228,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.1783,
+        -0.5017,
+        43.4179,
+        -0.2431
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://opendata.idelis.fr/?file=GTFS_Scolaris/Data.GTFS.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Scolaris"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fichier-des-donnees-theoriques-du-reseau-scolaris-au-format-gtfs",
+      "id": "60c1562cdcedc99af52fcb48"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270708",
+      "realtime": {}
+    }
+  }
+}

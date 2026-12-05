@@ -1,18 +1,19 @@
 // Code generé par ia, controlé OK Bechir Abidi
 
-// Generation of the catalogue shipped with the application (app/networks/catalog/):
-//   networks/{id}.mbf      one MBF 2 network document per network (read by catalog/proxy.php)
-//   packs/{pack}.mbf       geographic packs (country, French region), at most 64 networks each
-//   index.json             compact list loaded by the application (no feed URL, a few hundred bytes per network)
-//   server.php             network → GTFS cache key, for coverage.php
-//   sources.json           stable identifiers (source key → network id), so ids never change between runs
+// Generation of the networks discovered in the open data catalogues, as plugins of the same kind as the base pack
+// (app/networks/), so the application and the server handle them exactly like the historical networks:
+//   {id}/network.mbf            MBF 2 network document (feed URLs without credentials)
+//   {id}/proxy-cors/proxy_*.php the base pack's feed stubs (upstream URL read from ../network.mbf by mbf-feed.php)
+//   packs/{pack}.mbf            geographic pack manifests (country, French region), at most 64 networks each
+//   packs/index.json            list of these packs (name, country, extent, networks), read by the application
+//   tools/mbf-catalog/config/ids.json  stable identifiers (source key → network id)
 // Idempotent: unchanged networks keep their file and version; manual overrides (config/overrides.json and
 // `catalog.preserve` paths of an existing document) are always reapplied; a network that fails temporarily keeps
 // its previous document.
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { readJSON, writeJSON, atomicWrite, slugify, sha1, round, log } from './util.mjs';
-import { classify } from './classify.mjs';
+import { readJSON, writeJSON, atomicWrite, slugify, sha1, round, log, nameKey } from './util.mjs';
+import { classify, level } from './classify.mjs';
 import { readResult } from './validate.mjs';
 import { frenchRegions, regionsFromAreas } from './geo.mjs';
 import { createClient } from './http.mjs';
@@ -84,45 +85,120 @@ function attribution(candidate, license) {
     return clip(['Données' + (producer ? ' : ' + producer : ''), via && 'via ' + via, license.name].filter(Boolean).join(' · '), 300);
 }
 
-// Credentials found in a producer URL (?apikey=…, ?key=…) never go into a public document: the URL is published
-// without them and they are written to catalog/secrets.php (server side, executed by PHP, never served as text), from
-// which the proxy appends them like ../mbf-secrets.php does for the base pack.
+// ------------------------------------------------------------------ Public feed URLs
+// A network document is public: a URL carrying credentials (?apikey=…, ?key=…) is never written into it, and the
+// tool does not keep any credential aside either (nothing to deploy separately). transport.data.gouv.fr publishes
+// a stable URL for every resource (www.data.gouv.fr/…/datasets/r/{id}, proxy.transport.data.gouv.fr/…) that
+// redirects to the producer, credentials included: that keyless URL is published instead. Without one, the feed
+// is not integrated (« authentification nécessaire »).
 const SECRET_PARAM = /^(api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|password|subscription[_-]?key)$/i;
-// Same encoding as PHP http_build_query (RFC 1738), so that the URL rebuilt by the proxy is known here.
-const phpEncode = value => encodeURIComponent(value).replace(/[!'()*~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, '+');
-export function splitSecrets(url) {
-    let parsed;
-    try { parsed = new URL(url); } catch { return { url, secret: null, upstream: url }; }
-    const secret = {};
-    for (const [name, value] of [...parsed.searchParams]) if (SECRET_PARAM.test(name)) secret[name] = value;
-    if (!Object.keys(secret).length) return { url, secret: null, upstream: url };
-    for (const name of Object.keys(secret)) parsed.searchParams.delete(name);
-    const publicUrl = parsed.toString();
-    const query = Object.entries(secret).map(([name, value]) => phpEncode(name) + '=' + phpEncode(value)).join('&');
-    return { url: publicUrl, secret, upstream: publicUrl + (publicUrl.includes('?') ? '&' : '?') + query };
+export function hasCredentials(url) {
+    try { return [...new URL(url).searchParams.keys()].some(name => SECRET_PARAM.test(name)); } catch { return true; }
 }
-function extractSecrets(document) {
-    const secrets = {};
-    const gtfs = splitSecrets(document.feeds.gtfs.url);
-    document.feeds.gtfs.url = gtfs.url;
-    if (gtfs.secret) secrets.gtfs = gtfs.secret;
-    for (const [type, feed] of Object.entries(document.feeds.gtfsRealtime || {})) {
-        if (!feed?.url) continue;
-        const split = splitSecrets(feed.url);
-        feed.url = split.url;
-        if (split.secret) secrets[type] = split.secret;
+export function publicFeedUrl(url, stableUrl) {
+    if (url && !hasCredentials(url)) return httpsUrl(url);
+    const fallback = httpsUrl(stableUrl);
+    return fallback && !hasCredentials(fallback) ? fallback : null;
+}
+
+// ------------------------------------------------------------------ Names
+// Catalogue names are often an operator (« Keolis », « TRANSDEV VAR », « keolis_littoral ») or a generic regional
+// brand shared by one dataset per department. The commercial name is taken from the dataset title then
+// (« Réseau urbain Ametis » → « Ametis »), and names shared by several networks get a qualifier.
+const OPERATOR_NAME = /^(?:keolis|transdev|ratp ?dev|car ?postal|transports? urbains?)\b|_|^belgian mobility company$/i;
+function titleName(title) {
+    const text = clip(title, 100);
+    const match = /^r[ée]seau (?:urbain|interurbain|de transport)(?: et scolaire)?\s*[-–:]?\s+(.+)$/i.exec(text);
+    return match ? match[1] : text || null;
+}
+export function displayName(candidate) {
+    let name = clip(candidate.name || candidate.title, 100);
+    if (candidate.source === 'mdb') {
+        // Mobility Database titles read « Operator (ACRONYM) – Provider »: the operator is the network.
+        const [operator, provider] = String(candidate.title || '').split(/\s+[–-]\s+/);
+        if (provider && nameKey(provider) === nameKey(name) && operator) {
+            const acronym = /\(([^()]{2,20})\)\s*$/.exec(operator)?.[1];
+            name = clip(acronym || operator, 100);
+        }
+        return name;
     }
-    return { secrets: Object.keys(secrets).length ? secrets : null, gtfsUpstream: gtfs.upstream };
+    const fromTitle = candidate.title ? titleName(candidate.title) : null;
+    // « GTFS modifié », « GTFS CAPSO »: the name of a file, not of a network.
+    if (fromTitle && (OPERATOR_NAME.test(name) || /^gtfs\b/i.test(name))) return fromTitle;
+    // « MOUVENBUS 2 »: a numbered variant of the commercial name given by the title.
+    if (fromTitle && /^(.+?)\s+\d$/.test(name) && compact(name.replace(/\s+\d$/, '')) === compact(fromTitle)) return fromTitle;
+    return name;
+}
+const KINDS = [[/scolaire/i, 'scolaire'], [/\bTAD\b|à la demande/i, 'à la demande'], [/interurbain/i, 'interurbain'], [/urbain/i, 'urbain']];
+const kindOf = candidate => KINDS.find(([pattern]) => pattern.test(candidate.title || '') || pattern.test(candidate.gtfs?.title || ''))?.[1] || null;
+const compact = value => nameKey(value).replace(/ /g, '');
+// Gives every network of a country a distinct name, in this order: kind of service (urbain, scolaire, à la
+// demande), commercial name from the dataset title, area or department, first operator. Returns Map(item → name).
+// `reserved`: names of the base pack ({ name, country }), kept as they are; a generated namesake is qualified.
+export function distinctNames(items, fixed = {}, reserved = []) {
+    const names = new Map(items.map(item => [item, fixed[item.entry.key] || displayName(item.entry.candidate)]));
+    const groups = new Map();
+    const taken = new Set(reserved.map(item => item.country + ':' + compact(item.name)));
+    for (const item of items) {
+        const key = item.place.country + ':' + compact(names.get(item));
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
+    }
+    const distinct = values => values.every(Boolean) && new Set(values.map(compact)).size === values.length;
+    for (const [key, group] of groups) {
+        if (group.length < 2 && !taken.has(key)) continue;
+        const kinds = group.map(item => kindOf(item.entry.candidate));
+        if (group.length > 1 && distinct(kinds)) {
+            group.forEach((item, i) => { if (kinds[i] !== 'urbain') names.set(item, names.get(item) + ' (' + kinds[i] + ')'); });
+            continue;
+        }
+        const titles = group.map(item => item.entry.candidate.title ? titleName(item.entry.candidate.title) : null);
+        // Titles that only name a department (« Gironde (33) ») are not network names.
+        if (group.length > 1 && distinct(titles) && !titles.some(title => /\(\d{2}[AB]?\)$/.test(title))) { group.forEach((item, i) => names.set(item, titles[i])); continue; }
+        // A local network is told apart by its area (« CC Terres Touloises »), a regional brand by department.
+        const areas = group.map(item => item.place.area && !item.place.area.includes(',') && item.place.area.length <= 60 ? item.place.area : null);
+        const departments = group.map(item => item.place.subdivision);
+        const towns = group.map(item => item.place.city);
+        const places = [group.length <= 3 ? areas : departments, group.length <= 3 ? towns : departments, departments, towns, areas].find(distinct);
+        if (places) { group.forEach((item, i) => names.set(item, names.get(item) + ' · ' + places[i])); continue; }
+        const operators = group.map(item => item.entry.result.gtfs.agencies?.[0]?.name);
+        if (distinct(operators)) group.forEach((item, i) => names.set(item, names.get(item) + ' · ' + clip(operators[i], 40)));
+    }
+    return names;
 }
 
-// Estimated positions (tools/mbf-realtime) for level C networks, enabled in config/estimated.json once the converter
-// runs on the server: { "enabled": true, "networks": "level-c" } or a list of identifiers.
-function estimationEnabled(estimated, entry, id) {
-    if (!estimated?.enabled || entry.level !== 'C') return false;
-    return estimated.networks === 'level-c' || (Array.isArray(estimated.networks) && estimated.networks.includes(id));
+// A dataset that publishes its regular GTFS and a GTFS-Flex description of its on-demand zones (« TAD zonal »)
+// is one network: the Flex resource is not integrated on its own.
+export function isFlexResource(candidate) {
+    return /gtfs[-_ ]?flex|[-_.]flex(?:[-_.]|$)|tad zonal/i.test([candidate.gtfs?.title, candidate.gtfs?.url].join(' '));
 }
 
-function networkDocument(entry, id, place, today, estimated = null) {
+// ------------------------------------------------------------------ Plugin files
+// The generated networks are plugins of the base pack's kind: app/networks/{id}/network.mbf and the same feed
+// stubs (proxy-cors/proxy_*.php), which read the upstream URL from ../network.mbf through mbf-feed.php.
+const STUBS = {
+    gtfs: ['proxy_gtfs.php', "$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'gtfs');\n$networkProxyDir = __DIR__;\nrequire dirname(__DIR__, 2) . '/gtfs-proxy.php';\n"],
+    vehiclePositions: ['proxy_vehpos.php', "$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'vehiclePositions');\nrequire dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';\n"],
+    tripUpdates: ['proxy_tripupdate.php', "$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'tripUpdates');\nrequire dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';\n"],
+    serviceAlerts: ['proxy_servicealerts.php', "$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'serviceAlerts');\nrequire dirname(__DIR__, 2) . '/gtfs-realtime-proxy.php';\n"],
+    geojson: ['proxy_geojson.php', "$url = (require dirname(__DIR__, 2) . '/mbf-feed.php')(dirname(__DIR__), 'geojson');\nrequire dirname(__DIR__, 2) . '/geojson-proxy.php';\n"]
+};
+const STUB_FILES = new Set(Object.values(STUBS).map(([name]) => name));
+const stubText = body => "<?php\n// Generated by tools/mbf-catalog. Upstream URL read from ../network.mbf; see ../../mbf-feed.php.\n" + body;
+export function pluginFiles(document) {
+    const realtime = document.feeds.gtfsRealtime || {};
+    const types = new Set(['gtfs']);
+    if (document.feeds.geojson?.url) types.add('geojson');
+    for (const type of ['vehiclePositions', 'tripUpdates', 'serviceAlerts']) {
+        if (realtime[type]?.url || realtime.combined?.entities?.includes(type)) types.add(type);
+    }
+    const files = new Map([['network.mbf', JSON.stringify(document, null, 2) + '\n']]);
+    for (const type of types) files.set('proxy-cors/' + STUBS[type][0], stubText(STUBS[type][1]));
+    return files;
+}
+const GENERATED_BY = 'My Bus Finder (catalogue automatique)';
+
+function networkDocument(entry, id, name, place, today) {
     const { candidate, result, chosen } = entry;
     const gtfs = result.gtfs;
     const license = candidate.license;
@@ -134,9 +210,9 @@ function networkDocument(entry, id, place, today, estimated = null) {
     const document = {
         formatVersion: 2, type: 'network', id, version: '1.0.0',
         metadata: {
-            name: clip(candidate.name || candidate.title, 100),
-            description: clip(candidate.title && candidate.title !== candidate.name ? candidate.title : '', 600) || undefined,
-            author: 'My Bus Finder (catalogue automatique)',
+            name: clip(name, 100),
+            description: clip(candidate.title && nameKey(candidate.title) !== nameKey(name) ? candidate.title : '', 600) || undefined,
+            author: GENERATED_BY,
             license: clip(license.id || license.name, 80),
             attribution: attribution(candidate, license),
             website: website || undefined,
@@ -158,7 +234,7 @@ function networkDocument(entry, id, place, today, estimated = null) {
         catalog: {
             operators: operators.slice(0, 8),
             modes,
-            capabilities: { level: entry.level, vehicleLocation: chosen.vehiclePositions ? 'gps' : estimationEnabled(estimated, entry, id) ? 'estimated' : 'none',
+            capabilities: { level: entry.level, vehicleLocation: chosen.vehiclePositions ? 'gps' : 'none',
                 tripUpdates: !!chosen.tripUpdates, serviceAlerts: !!chosen.serviceAlerts },
             source: { name: SOURCES[candidate.source]?.name || candidate.source, url: httpsUrl(candidate.pageUrl) || undefined, id: String(candidate.datasetId) },
             license: { id: license.id, url: httpsUrl(license.url) || undefined, policy: license.policy, obligations: license.obligations || undefined },
@@ -172,8 +248,8 @@ function networkDocument(entry, id, place, today, estimated = null) {
     // One URL carrying several entity types becomes a combined feed.
     const byUrl = new Map();
     for (const [type, feed] of Object.entries(chosen)) {
-        if (!byUrl.has(feed.url)) byUrl.set(feed.url, []);
-        byUrl.get(feed.url).push(type);
+        if (!byUrl.has(feed.publicUrl)) byUrl.set(feed.publicUrl, []);
+        byUrl.get(feed.publicUrl).push(type);
     }
     for (const [url, types] of byUrl) {
         if (types.length > 1 && !document.feeds.gtfsRealtime.combined) {
@@ -190,23 +266,52 @@ function networkDocument(entry, id, place, today, estimated = null) {
     return JSON.parse(JSON.stringify(document));
 }
 
-function chooseGtfsUrl(candidate, result) {
-    // The URL listed by the catalogue (producer URL when known); a mirror is never preferred to a producer URL.
-    return httpsUrl(candidate.gtfs.url) || httpsUrl(result.download?.finalUrl);
+// Resolves the published URLs of an integrated entry; false when its GTFS has no URL without credentials.
+function resolveUrls(entry) {
+    const { candidate, result } = entry;
+    entry.gtfsUrl = publicFeedUrl(candidate.gtfs.url || result.download?.finalUrl, candidate.gtfs.stableUrl);
+    if (!entry.gtfsUrl) return false;
+    for (const [type, feed] of Object.entries(entry.chosen || {})) {
+        const listed = (candidate.realtime || []).find(item => item.url === feed.url);
+        feed.publicUrl = publicFeedUrl(feed.url, listed?.stableUrl);
+        if (!feed.publicUrl) {
+            entry.rtIssues = [...(entry.rtIssues || []), type + ' : authentification nécessaire (aucune URL publique sans clé)'];
+            delete entry.chosen[type];
+        }
+    }
+    entry.level = level(entry.chosen || {});
+    return true;
 }
 
 export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     const discovered = await readJSON(path.join(config.cacheDir, 'candidates.json'), null);
     if (!discovered) throw new Error('Lancez d’abord « discover » puis « validate »');
-    const catalogDir = path.join(config.appDir, 'networks', 'catalog');
+    const networksDir = path.join(config.appDir, 'networks');
+    const packsDir = path.join(networksDir, 'packs');
     const overrides = await readJSON(path.join(config.configDir, 'overrides.json'), {});
-    const estimated = await readJSON(path.join(config.configDir, 'estimated.json'), null);
     const results = new Map();
     for (const candidate of [...discovered.existing, ...discovered.candidates]) {
         const result = await readResult(config.cacheDir, candidate.key);
         if (result) results.set(candidate.key, result);
     }
+    // Manual exclusions are applied here too, so a change takes effect without a new discovery.
+    const exclusions = await readJSON(path.join(config.configDir, 'exclusions.json'), { keys: {}, urls: {} });
+    for (const candidate of discovered.candidates) {
+        const reason = exclusions.keys?.[candidate.key] || exclusions.urls?.[candidate.gtfs?.url];
+        if (reason) candidate.excluded = reason;
+    }
     const entries = classify({ candidates: discovered.candidates, existing: discovered.existing, results });
+    // The Mobility Database mirrors some transport.data.gouv.fr resources (mdb:tdg-{resource}), often with a wrong
+    // country: the transport.data.gouv.fr dataset is the reference and decides for both.
+    for (const entry of entries) {
+        const mirrored = /^mdb:tdg-(\d+)$/.exec(entry.key)?.[1];
+        const original = mirrored && entries.find(item => item.candidate.source === 'tdg' && String(item.candidate.gtfs?.tdgId) === mirrored);
+        if (original && entry.decision === 'integrate') {
+            entry.decision = 'duplicate';
+            entry.duplicateOf = original.key;
+            entry.reasons.push('copie Mobility Database de ' + original.key + ' (décision de la source : ' + original.decision + ')');
+        }
+    }
     const today = new Date().toISOString().slice(0, 10);
 
     // Region of the French networks (geo.api.gouv.fr), subdivision of the others (catalogue metadata).
@@ -217,15 +322,18 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     const areaRegion = await regionsFromAreas(french.filter(entry => !lookup(entry.result.gtfs.center)?.region).map(entry => entry.candidate.areaCodes?.[0]).filter(Boolean),
         { client: geoClient, cacheDir: config.cacheDir });
 
-    const sources = await readJSON(path.join(catalogDir, 'sources.json'), { ids: {} });
-    const officialIds = new Set(discovered.existing.map(item => item.id));
-    const usedIds = new Set([...officialIds, ...Object.values(sources.ids)]);
-    const previousIndex = await readJSON(path.join(catalogDir, 'index.json'), { networks: [] });
-    const previousIds = new Set(previousIndex.networks.map(row => row.i));
+    // Identifiers of the base pack are reserved; the generator never writes into their directories.
+    const basePack = await readJSON(path.join(networksDir, 'pack.mbf'), { networks: [] });
+    const reserved = new Set((basePack.networks || []).map(file => file.split('/')[0]));
+    const idsFile = path.join(config.configDir, 'ids.json');
+    const ids = (await readJSON(idsFile, { ids: {} })).ids;
+    const previousIndex = await readJSON(path.join(packsDir, 'index.json'), { packs: [] });
+    const previousIds = new Set(previousIndex.packs.flatMap(pack => pack.networks || []));
 
     const networks = [];
     for (const entry of entries) {
         if (entry.decision !== 'integrate') continue;
+        if (!resolveUrls(entry)) { entry.decision = 'auth-required'; entry.reasons.push('GTFS sans URL publique sans clé'); continue; }
         const { candidate, result } = entry;
         const center = result.gtfs.center;
         let place;
@@ -240,46 +348,68 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
         } else {
             place = { country: candidate.country, region: candidate.subdivision || null, subdivision: candidate.subdivision || null, city: candidate.area || null, area: null };
         }
-        let id = sources.ids[candidate.key];
-        if (!id) {
-            const base = (place.country.toLowerCase() + '-' + (slugify(candidate.name, 48) || slugify(candidate.publisher, 48) || sha1(candidate.key).slice(0, 8))).replace(/-+$/, '');
-            id = base;
-            for (let n = 2; usedIds.has(id); n++) id = base.slice(0, 60) + '-' + n;
-            sources.ids[candidate.key] = id;
-            usedIds.add(id);
-        }
-        entry.id = id;
-        entry.gtfsUrl = chooseGtfsUrl(candidate, result);
-        if (!entry.gtfsUrl) { entry.decision = 'unverifiable'; entry.reasons.push('URL GTFS non HTTPS'); continue; }
         networks.push({ entry, place });
     }
+    for (const item of networks) {
+        const { entry } = item;
+        if (isFlexResource(entry.candidate) && networks.some(other => other !== item && other.entry.candidate.datasetId === entry.candidate.datasetId &&
+            other.entry.candidate.source === entry.candidate.source && !isFlexResource(other.entry.candidate))) {
+            entry.decision = 'duplicate';
+            entry.reasons.push('description GTFS-Flex (TAD zonal) d’un réseau intégré par son GTFS principal');
+        }
+    }
+    networks.splice(0, networks.length, ...networks.filter(item => item.entry.decision === 'integrate'));
+    // Names fixed by hand (config/overrides.json, « names »: source key → name) before identifiers are derived.
+    const baseNames = [];
+    for (const file of basePack.networks || []) {
+        const document = await readJSON(path.join(networksDir, file), null);
+        if (document?.metadata?.name) baseNames.push({ name: document.metadata.name, country: document.network?.country || 'FR' });
+    }
+    const names = distinctNames(networks, overrides.names || {}, baseNames);
+    const used = new Set([...reserved, ...Object.entries(ids).filter(([key]) => networks.some(item => item.entry.key === key)).map(([, id]) => id)]);
+    for (const item of networks) {
+        const { entry, place } = item;
+        item.name = names.get(item);
+        let id = ids[entry.key];
+        if (!id || reserved.has(id)) {
+            const base = (place.country.toLowerCase() + '-' + (slugify(item.name, 56) || sha1(entry.key).slice(0, 8))).replace(/-+$/, '');
+            id = base;
+            for (let n = 2; used.has(id); n++) id = base.slice(0, 58) + '-' + n;
+            ids[entry.key] = id;
+            used.add(id);
+        }
+        entry.id = id;
+    }
 
-    // Previously integrated networks that only fail temporarily keep their last document (prompt §18).
+    // Previously published networks that only fail temporarily keep their last document.
     const kept = [];
     const integratedIds = new Set(networks.map(item => item.entry.id));
-    for (const row of previousIndex.networks) {
-        if (integratedIds.has(row.i)) continue;
-        const entry = entries.find(item => sources.ids[item.key] === row.i);
-        const document = await readJSON(path.join(catalogDir, 'networks', row.i + '.mbf'), null);
-        if (!document) continue;
+    const previousPack = new Map(previousIndex.packs.flatMap(pack => (pack.networks || []).map(id => [id, pack])));
+    for (const id of previousIds) {
+        if (integratedIds.has(id) || reserved.has(id)) continue;
+        const key = Object.keys(ids).find(item => ids[item] === id);
+        const entry = entries.find(item => item.key === key);
+        const document = await readJSON(path.join(networksDir, id, 'network.mbf'), null);
+        if (!document || document.metadata?.author !== GENERATED_BY) continue;
+        // Published again under another identifier (renamed): not a temporary failure.
+        if (networks.some(item => item.entry.gtfsUrl === document.feeds?.gtfs?.url)) continue;
         const recent = Date.now() - Date.parse(document.catalog?.validatedAt || 0) < 7 * 86400000;
         const temporary = !entry || ['temporarily-unavailable', 'pending'].includes(entry.decision) || (entry.decision === 'invalid' && recent);
-        if (temporary && !['duplicate', 'excluded', 'license', 'aggregate'].includes(entry?.decision)) {
-            kept.push({ document, row, reason: entry ? entry.reasons.join(' ; ') : 'source absente de cette découverte' });
-            if (entry) entry.decision = 'kept', entry.id = row.i;
+        if (temporary && !['duplicate', 'excluded', 'license', 'aggregate', 'auth-required'].includes(entry?.decision) && !hasCredentials(document.feeds?.gtfs?.url)) {
+            kept.push({ document, pack: previousPack.get(id), reason: entry ? entry.reasons.join(' ; ') : 'source absente de cette découverte' });
+            if (entry) entry.decision = 'kept', entry.id = id;
         }
     }
 
     // Packs: French regions, other countries (split by subdivision above 64 networks).
-    const packOf = ({ entry, place }) => {
+    const packOf = ({ place }) => {
         if (place.french) {
             const region = place.region || 'Autres territoires';
             return { id: 'mybusfinder.fr.' + slugify(region, 24), name: 'France · ' + region, country: 'FR', region };
         }
-        return { id: 'mybusfinder.' + place.country.toLowerCase(), name: COUNTRY_NAMES[place.country] || place.country, country: place.country, region: null, entry };
+        return { id: 'mybusfinder.' + place.country.toLowerCase(), name: COUNTRY_NAMES[place.country] || place.country, country: place.country, region: null };
     };
     const packs = new Map();
-    const documents = new Map();
     for (const item of networks) {
         const pack = packOf(item);
         if (!packs.has(pack.id)) packs.set(pack.id, { ...pack, members: [] });
@@ -309,126 +439,103 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     }
 
     const overridesApplied = [];
-    const previousSecrets = await readJSON(path.join(config.cacheDir, 'catalog-secrets.json'), {});
-    const secrets = {};
-    const upstreamGtfs = new Map();
-    for (const { entry, place } of networks) {
-        let document = networkDocument(entry, entry.id, place, today, estimated);
-        const file = path.join(catalogDir, 'networks', entry.id + '.mbf');
-        const previous = await readJSON(file, null);
+    const documents = new Map();
+    for (const { entry, place, name } of networks) {
+        let document = networkDocument(entry, entry.id, name, place, today);
+        const previous = await readJSON(path.join(networksDir, entry.id, 'network.mbf'), null);
         for (const dotted of previous?.catalog?.preserve || []) {
             if (typeof dotted === 'string' && /^[a-zA-Z.]+$/.test(dotted)) setPath(document, dotted, getPath(previous, dotted));
         }
         if (previous?.catalog?.preserve) document.catalog.preserve = previous.catalog.preserve;
-        if (overrides[entry.id]) { deepMerge(document, overrides[entry.id]); overridesApplied.push(entry.id); }
-        const { secrets: documentSecrets, gtfsUpstream } = extractSecrets(document);
-        if (documentSecrets) secrets[entry.id] = documentSecrets;
-        upstreamGtfs.set(entry.id, gtfsUpstream);
+        if (overrides[entry.id] && entry.id !== 'names') { deepMerge(document, overrides[entry.id]); overridesApplied.push(entry.id); }
+        if (hasCredentials(document.feeds.gtfs.url) || Object.values(document.feeds.gtfsRealtime).some(feed => hasCredentials(feed.url))) {
+            throw new Error(entry.id + ' : URL avec identifiants après surcharge');
+        }
         if (previous) {
             const strip = doc => ({ ...doc, version: null, catalog: { ...doc.catalog, validatedAt: null } });
             document.version = same(strip(previous), strip(document)) ? previous.version : bumpPatch(previous.version);
+            if (document.version === previous.version) document.catalog.validatedAt = previous.catalog?.validatedAt || today;
         }
-        documents.set(entry.id, { document, entry, place, file });
+        documents.set(entry.id, { document, entry, place });
     }
-    for (const { document, row } of kept) {
-        documents.set(document.id, { document, kept: true, row });
-        if (previousSecrets[document.id]) secrets[document.id] = previousSecrets[document.id];
-        upstreamGtfs.set(document.id, previousSecrets[document.id]?.gtfs ? splitSecrets(document.feeds.gtfs.url + (document.feeds.gtfs.url.includes('?') ? '&' : '?') +
-            Object.entries(previousSecrets[document.id].gtfs).map(([name, value]) => phpEncode(name) + '=' + phpEncode(value)).join('&')).upstream : document.feeds.gtfs.url);
-    }
+    for (const { document, pack } of kept) documents.set(document.id, { document, kept: true, pack });
 
-    // Pack manifests and the compact index (rows sorted by pack then name for stable diffs).
+    // Pack manifests (sorted for stable diffs) and the list of packs read by the application.
     const packList = [...packs.values()].sort((a, b) => (a.country === 'FR' ? 0 : 1) - (b.country === 'FR' ? 0 : 1) || a.name.localeCompare(b.name, 'fr'));
-    const keptByPack = new Map();
-    for (const { row } of kept) {
-        const pack = previousIndex.packs?.[row.p];
+    for (const { document, pack } of kept) {
         if (!pack) continue;
         if (!packs.has(pack.id)) { packs.set(pack.id, { ...pack, members: [] }); packList.push(packs.get(pack.id)); }
-        if (!keptByPack.has(pack.id)) keptByPack.set(pack.id, []);
-        keptByPack.get(pack.id).push(row.i);
+        packs.get(pack.id).keptIds = [...(packs.get(pack.id).keptIds || []), document.id];
     }
-    const index = { formatVersion: 1, generated: today, packs: [], networks: [] };
+    const index = { formatVersion: 1, generated: today, packs: [] };
     const manifests = new Map();
     for (const pack of packList) {
-        const ids = [...pack.members.map(item => item.entry.id), ...(keptByPack.get(pack.id) || [])].sort();
-        if (!ids.length) continue;
-        const position = index.packs.length;
-        index.packs.push({ id: pack.id, name: pack.name, country: pack.country, region: pack.region || undefined });
+        const members = [...pack.members.map(item => item.entry.id), ...(pack.keptIds || [])].sort();
+        if (!members.length) continue;
+        const boxes = members.map(id => documents.get(id).document.network.coverage[0]);
+        index.packs.push({ id: pack.id, name: pack.name, country: pack.country, region: pack.region || undefined,
+            box: [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))].map(value => round(value, 3)),
+            networks: members });
         manifests.set(pack.id, {
             formatVersion: 2, type: 'pack', id: pack.id, name: clip(pack.name, 100), version: '1.0.0',
             description: clip('Réseaux ' + (pack.region ? 'de la région ' + pack.region : 'du pays ' + (COUNTRY_NAMES[pack.country] || pack.country)) + ' découverts et validés automatiquement (données ouvertes).', 600),
-            author: 'My Bus Finder (catalogue automatique)',
-            networks: ids.map(id => 'networks/' + id + '.mbf'),
+            author: GENERATED_BY,
+            networks: members.map(id => id + '/network.mbf'),
             compatibility: { minimumPluginFormatVersion: 2, minimumAppVersion: '20261201.1' }
         });
-        for (const id of ids) {
-            const item = documents.get(id);
-            const doc = item.document;
-            if (item.kept) { index.networks.push({ ...item.row, p: position }); continue; }
-            const rt = doc.feeds.gtfsRealtime;
-            const url = type => rt[type]?.url || (rt.combined?.entities?.includes(type) ? rt.combined.url : null);
-            // Estimated positions are served by the catalogue proxy from the converter's output (no upstream URL).
-            const estimatedPositions = doc.catalog.capabilities.vehicleLocation === 'estimated';
-            const flags = (url('vehiclePositions') || estimatedPositions ? 'v' : '') + (url('tripUpdates') ? 't' : '') + (url('serviceAlerts') ? 'a' : '') +
-                (url('vehiclePositions') && url('vehiclePositions') === url('tripUpdates') ? 'x' : '');
-            // A covered area made of a list of communes is too long for a list row: the main town names the place then.
-            const area = doc.network.area && !/,.*,/.test(doc.network.area) ? doc.network.area : null;
-            const town = doc.network.city || doc.network.area?.split(',')[0].trim() || undefined;
-            index.networks.push({
-                i: id, n: doc.metadata.name, p: position, c: area || town,
-                ct: area && town && town !== area ? town : undefined, r: doc.network.region || undefined,
-                a: doc.metadata.attribution || undefined,
-                k: doc.network.country, o: doc.catalog.operators.slice(0, 3).join(', ') || undefined,
-                l: [doc.network.map.latitude, doc.network.map.longitude, doc.network.map.zoom], b: doc.network.coverage[0],
-                t: doc.network.timezone, m: doc.catalog.modes.slice(0, 4), f: flags || undefined,
-                g: doc.catalog.capabilities.vehicleLocation === 'gps' ? 'gps' : doc.catalog.capabilities.vehicleLocation === 'estimated' ? 'est' : undefined,
-                lv: doc.catalog.capabilities.level, col: doc.network.defaultColor,
-                ri: [rt.vehiclePositions?.refreshInterval || rt.combined?.refreshInterval, rt.tripUpdates?.refreshInterval || rt.combined?.refreshInterval,
-                    rt.serviceAlerts?.refreshInterval].some(Boolean) ? [rt.vehiclePositions?.refreshInterval || rt.combined?.refreshInterval || (estimatedPositions ? REFRESH.tripUpdates : 0),
-                        rt.tripUpdates?.refreshInterval || rt.combined?.refreshInterval || 0, rt.serviceAlerts?.refreshInterval || 0] : undefined
-            });
-        }
     }
-    const indexText = JSON.stringify(index);
-    const server = '<?php\n// Generated by tools/mbf-catalog (do not edit): catalogue network => GTFS cache key (sha1 of the upstream URL).\nreturn [\'gtfs\' => [\n' +
-        [...documents.values()].map(({ document }) => `    '${document.id}' => '${sha1(upstreamGtfs.get(document.id) || document.feeds.gtfs.url)}',`).sort().join('\n') + '\n]];\n';
-    // JSON in a nowdoc: no PHP interpretation of the values; the file only returns the array when included.
-    const secretsPhp = '<?php\n// Generated by tools/mbf-catalog (do not edit, do not commit): credentials found in producer URLs, appended by proxy.php.\n' +
-        "if (!defined('MBF_CATALOG_PROXY')) { http_response_code(404); exit; }\nreturn json_decode(<<<'JSON'\n" + JSON.stringify(secrets) + '\nJSON, true);\n';
 
     const summary = { generated: today, integrated: networks.length, kept: kept.length, packs: index.packs.length, overridesApplied,
-        indexBytes: Buffer.byteLength(indexText) };
+        authRequired: entries.filter(entry => entry.decision === 'auth-required').length };
     if (write) {
-        // Remove the documents of networks that left the catalogue (definitive failures, duplicates found later…).
+        // Removes the generated files of networks that left the catalogue. Only files the generator writes are
+        // removed (a server-side cache directory, if any, is left alone), and never in a base pack directory.
         const keep = new Set(documents.keys());
-        await fs.mkdir(path.join(catalogDir, 'networks'), { recursive: true });
-        await fs.mkdir(path.join(catalogDir, 'packs'), { recursive: true });
-        for (const name of await fs.readdir(path.join(catalogDir, 'networks'))) {
-            if (name.endsWith('.mbf') && !keep.has(name.slice(0, -4))) await fs.rm(path.join(catalogDir, 'networks', name));
+        for (const id of previousIds) {
+            if (keep.has(id) || reserved.has(id) || !/^[a-z]{2}-[a-z0-9-]+$/.test(id)) continue;
+            const dir = path.join(networksDir, id);
+            const document = await readJSON(path.join(dir, 'network.mbf'), null);
+            if (document && document.metadata?.author !== GENERATED_BY) continue;
+            await fs.rm(path.join(dir, 'network.mbf'), { force: true });
+            for (const name of await fs.readdir(path.join(dir, 'proxy-cors')).catch(() => [])) {
+                if (STUB_FILES.has(name)) await fs.rm(path.join(dir, 'proxy-cors', name));
+            }
+            await fs.rmdir(path.join(dir, 'proxy-cors')).catch(() => {});
+            await fs.rmdir(dir).catch(() => {});
         }
-        for (const name of await fs.readdir(path.join(catalogDir, 'packs'))) {
-            if (name.endsWith('.mbf') && !manifests.has(name.slice(0, -4))) await fs.rm(path.join(catalogDir, 'packs', name));
+        for (const { document, kept: isKept } of documents.values()) {
+            if (isKept || reserved.has(document.id)) continue;
+            const dir = path.join(networksDir, document.id);
+            const files = pluginFiles(document);
+            await fs.mkdir(path.join(dir, 'proxy-cors'), { recursive: true });
+            for (const [name, text] of files) {
+                const file = path.join(dir, name);
+                if ((await fs.readFile(file, 'utf8').catch(() => null)) !== text) await atomicWrite(file, text);
+            }
+            // A feed that disappeared loses its stub.
+            for (const name of await fs.readdir(path.join(dir, 'proxy-cors'))) {
+                if (STUB_FILES.has(name) && !files.has('proxy-cors/' + name)) await fs.rm(path.join(dir, 'proxy-cors', name));
+            }
         }
-        for (const { document, file, kept: isKept } of documents.values()) {
-            if (isKept) continue;
-            const text = JSON.stringify(document, null, 2) + '\n';
-            const current = await fs.readFile(file, 'utf8').catch(() => null);
-            if (current !== text) await atomicWrite(file, text);
+        await fs.mkdir(packsDir, { recursive: true });
+        for (const name of await fs.readdir(packsDir)) {
+            if (name.endsWith('.mbf') && !manifests.has(name.slice(0, -4))) await fs.rm(path.join(packsDir, name));
         }
         for (const [id, manifest] of manifests) {
-            const file = path.join(catalogDir, 'packs', id + '.mbf');
+            const file = path.join(packsDir, id + '.mbf');
             const previous = await readJSON(file, null);
             if (previous && !same({ ...previous, version: null }, { ...manifest, version: null })) manifest.version = bumpPatch(previous.version);
             else if (previous) manifest.version = previous.version;
             const text = JSON.stringify(manifest, null, 2) + '\n';
             if ((await fs.readFile(file, 'utf8').catch(() => null)) !== text) await atomicWrite(file, text);
         }
-        await atomicWrite(path.join(catalogDir, 'index.json'), indexText);
-        await atomicWrite(path.join(catalogDir, 'server.php'), server);
-        await atomicWrite(path.join(catalogDir, 'secrets.php'), secretsPhp);
-        await fs.chmod(path.join(catalogDir, 'secrets.php'), 0o640);
-        await writeJSON(path.join(config.cacheDir, 'catalog-secrets.json'), secrets);
-        await writeJSON(path.join(catalogDir, 'sources.json'), { note: 'Identifiants stables générés par tools/mbf-catalog : ne pas modifier à la main.', ids: Object.fromEntries(Object.entries(sources.ids).sort()) });
+        const indexText = JSON.stringify(index) + '\n';
+        const indexFile = path.join(packsDir, 'index.json');
+        const previousText = await fs.readFile(indexFile, 'utf8').catch(() => null);
+        // The generation date alone does not rewrite the file.
+        if (!previousText || JSON.stringify({ ...JSON.parse(previousText), generated: null }) !== JSON.stringify({ ...index, generated: null })) await atomicWrite(indexFile, indexText);
+        await writeJSON(idsFile, { note: 'Identifiants stables générés par tools/mbf-catalog (clé de la source → identifiant) : ne pas modifier à la main.',
+            ids: Object.fromEntries(Object.entries(ids).sort()) });
     }
     const added = [...documents.keys()].filter(id => !previousIds.has(id));
     const removed = [...previousIds].filter(id => !documents.has(id));

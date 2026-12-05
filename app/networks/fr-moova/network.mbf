@@ -1,0 +1,84 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-moova",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Moova",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Réseau moova - Communauté d'Agglomération de Vesoul · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.moova-mobilites.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Vesoul",
+    "area": "CA de Vesoul",
+    "region": "Bourgogne-Franche-Comté",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#BEBDC8",
+    "map": {
+      "latitude": 47.62738,
+      "longitude": 6.14478,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        47.5239,
+        6.0346,
+        47.6696,
+        6.2376
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/0d6e6c56-8926-49b3-87e2-13c6f57c136b"
+    },
+    "gtfsRealtime": {
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/moova-vesoul-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/moova-vesoul-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "moova"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-du-reseau-moova-communaute-dagglomeration-de-vesoul-gtfs",
+      "id": "5cdac0058b4c4107cf50adaa"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

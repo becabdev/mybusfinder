@@ -1,0 +1,88 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-car-jaune",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Car Jaune",
+    "description": "Réseau interurbain Car Jaune",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Région Réunion · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.carjaune.re/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Cilaos",
+    "area": "La Réunion",
+    "region": "La Réunion",
+    "country": "FR",
+    "timezone": "Indian/Reunion",
+    "language": "fr",
+    "defaultColor": "#A5D152",
+    "map": {
+      "latitude": -21.1548,
+      "longitude": 55.479,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        -21.3804,
+        55.2193,
+        -20.8775,
+        55.8241
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://pysae.com/api/v2/groups/car-jaune/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://pysae.com/api/v2/groups/car-jaune/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "CAR JAUNE"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-au-format-gtfs-et-horaires-temps-reel-au-format-gtfs-rt-du-reseau-car-jaune-a-la-reunion",
+      "id": "5f3b576ef388432cf6071cc6"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270802",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

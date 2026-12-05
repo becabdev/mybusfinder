@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "ie-aircoach",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Aircoach",
+    "description": "Aircoach – Transport for Ireland (TFI) / National Transport Authority",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "National Transport Authority · Données : Aircoach · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.aircoach.ie/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "County Dublin",
+    "region": "Leinster",
+    "country": "IE",
+    "timezone": "Europe/London",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 53.3264,
+      "longitude": -6.22937,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        51.9013,
+        -8.4646,
+        54.9941,
+        -5.9363
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.transportforireland.ie/transitData/Data/GTFS_Aircoach.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Aircoach"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2640",
+      "id": "mdb-2640"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271204",
+      "realtime": {}
+    }
+  }
+}

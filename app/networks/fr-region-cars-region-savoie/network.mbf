@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-region-cars-region-savoie",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "REGION - cars Région Savoie",
+    "description": "Réseau interurbain - Savoie (73)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "ODbL-1.0",
+    "attribution": "Données : Région Auvergne-Rhône-Alpes · via transport.data.gouv.fr · Open Database License (ODbL) 1.0",
+    "website": "https://www.laregionvoustransporte.fr/",
+    "dataLicense": "https://opendatacommons.org/licenses/odbl/1-0/"
+  },
+  "network": {
+    "city": "Montagnole",
+    "area": "Savoie",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#DE5202",
+    "map": {
+      "latitude": 45.54396,
+      "longitude": 5.91534,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        45.4152,
+        5.6078,
+        45.7648,
+        6.2153
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.oura3.cityway.fr/dataflow/offre-tc/download?provider=SAVOIE&dataFormat=GTFS&dataProfil=OPENDATA"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "REGION - cars Région Savoie"
+    ],
+    "modes": [
+      "coach"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-interurbain-cars-region-savoie-73",
+      "id": "607862da7487e5d490677f14"
+    },
+    "license": {
+      "id": "ODbL-1.0",
+      "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "policy": "conditional",
+      "obligations": "Attribution ; partage à l’identique d’une base de données dérivée diffusée publiquement."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}

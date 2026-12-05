@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-brittany-ferries",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Brittany Ferries",
+    "description": "Réseau maritime Brittany Ferries",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Brittany Ferries · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.brittany-ferries.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "area": "Caen, Cherbourg-en-Cotentin, Le Havre, Ouistreham, Saint-Malo",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 49.48541,
+      "longitude": -3.07035,
+      "zoom": 8
+    },
+    "coverage": [
+      [
+        43.3538,
+        -8.3233,
+        52.2542,
+        0.1146
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/83427/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Brittany Ferries"
+    ],
+    "modes": [
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-des-traversees-brittany-ferries",
+      "id": "68d266d252e129fe5f600b5d"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271108",
+      "realtime": {}
+    }
+  }
+}

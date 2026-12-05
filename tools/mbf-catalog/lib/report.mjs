@@ -12,7 +12,7 @@ const REJECTIONS = {
     excluded: 'exclusion manuelle', invalid: 'GTFS invalide', expired: 'GTFS expiré', 'no-service': 'aucun service à venir',
     'temporarily-unavailable': 'temporairement indisponible', unverifiable: 'invérifiable (clé d’API, archive trop volumineuse…)',
     license: 'licence inconnue ou incompatible', aggregate: 'agrégat (doublonne des réseaux locaux)', duplicate: 'doublon',
-    pending: 'en attente de validation'
+    pending: 'en attente de validation', 'auth-required': 'authentification nécessaire (aucune URL publique sans clé)'
 };
 
 const countryName = code => COUNTRY_NAMES[code] || code;
@@ -20,7 +20,8 @@ const countryName = code => COUNTRY_NAMES[code] || code;
 async function load(config) {
     const classification = await readJSON(path.join(config.cacheDir, 'classification.json'), null);
     if (!classification) throw new Error('Aucune classification : lancer « generate » d’abord');
-    const index = await readJSON(path.join(config.appDir, 'networks', 'catalog', 'index.json'), { networks: [], packs: [] });
+    const list = await readJSON(path.join(config.appDir, 'networks', 'packs', 'index.json'), { packs: [] });
+    const index = { packs: list.packs, networks: list.packs.flatMap(pack => pack.networks.map(id => ({ i: id, p: pack.id }))) };
     return { classification, index };
 }
 
@@ -116,8 +117,7 @@ export async function stats(config) {
             try { const host = new URL(feed.url).host; hosts[host] = (hosts[host] || 0) + 1; } catch { /* No URL. */ }
         }
     }
-    const documents = await fs.readdir(path.join(config.appDir, 'networks', 'catalog', 'networks')).catch(() => []);
-    const sizes = await Promise.all(documents.map(async name => [name, (await fs.stat(path.join(config.appDir, 'networks', 'catalog', 'networks', name))).size]));
+    const sizes = await Promise.all(index.networks.map(async row => [row.i, (await fs.stat(path.join(config.appDir, 'networks', row.i, 'network.mbf'))).size]));
     sizes.sort((a, b) => b[1] - a[1]);
     const failing = entries.filter(entry => ['temporarily-unavailable', 'unverifiable'].includes(entry.validation?.state))
         .map(entry => `${entry.key} ${entry.name} : ${entry.validation.reason || entry.outcome}`);
@@ -132,7 +132,7 @@ export async function stats(config) {
         realtimeHosts: Object.entries(hosts).sort((a, b) => b[1] - a[1]).slice(0, 15),
         catalogue: { networks: index.networks.length, packs: index.packs.length,
             largestPack: Math.max(0, ...Object.values(count(index.networks, row => row.p))),
-            indexBytes: (await fs.stat(path.join(config.appDir, 'networks', 'catalog', 'index.json')).catch(() => ({ size: 0 }))).size,
+            indexBytes: (await fs.stat(path.join(config.appDir, 'networks', 'packs', 'index.json')).catch(() => ({ size: 0 }))).size,
             largestDocuments: sizes.slice(0, 5) },
         failing: failing.slice(0, 40), failingTotal: failing.length
     };

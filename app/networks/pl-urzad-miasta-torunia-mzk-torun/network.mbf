@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "pl-urzad-miasta-torunia-mzk-torun",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Urząd Miasta Torunia (MZK Toruń)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC0-1.0",
+    "attribution": "Données : Urząd Miasta Torunia (MZK Toruń) · via Mobility Database · Creative Commons Zero 1.0",
+    "website": "https://mzk-torun.pl/",
+    "dataLicense": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "network": {
+    "city": "Toruń",
+    "region": "Kuyavian-Pomeranian Voivodeship",
+    "country": "PL",
+    "timezone": "Europe/Warsaw",
+    "language": "pl",
+    "defaultColor": "#008BD0",
+    "map": {
+      "latitude": 53.02162,
+      "longitude": 18.62709,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        52.9307,
+        18.3433,
+        53.0889,
+        18.9166
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://mkuran.pl/gtfs/torun.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MZK Toruń"
+    ],
+    "modes": [
+      "bus",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2089",
+      "id": "mdb-2089"
+    },
+    "license": {
+      "id": "CC0-1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

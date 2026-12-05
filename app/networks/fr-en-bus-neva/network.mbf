@@ -1,0 +1,91 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-en-bus-neva",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "En bus NEVA",
+    "description": "Réseau urbain Néva",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat mixte Atoumod · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.granville-terre-mer.fr/mobilites/reseau-de-bus-neva/reseau-de-bus-urbain-neva-gratuit.html",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Granville",
+    "area": "CC de Granville, Terre et Mer",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#D41974",
+    "map": {
+      "latitude": 48.83743,
+      "longitude": -1.56687,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        48.7974,
+        -1.6099,
+        48.9201,
+        -1.3955
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/82721/download"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-alerts",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Néva (Granville Terre et Mer)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/neva-granville-terre-et-mer",
+      "id": "6787cc7c9e4b5b19e7d0e876"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "serviceAlerts": "empty",
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

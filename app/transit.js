@@ -838,7 +838,13 @@
         const start = withTiming ? performance.now() : null;
         try {
             const response = await fetch(url, { cache: 'no-store', ...fetchOptions, signal: controller.signal });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
+            if (!response.ok) {
+                // The server's delay before a retry (a GTFS still being prepared, a busy server) paces the client.
+                const error = new Error('HTTP ' + response.status);
+                error.status = response.status;
+                error.retryAfter = Math.min(3600, Number(response.headers?.get?.('retry-after')) || 0);
+                throw error;
+            }
             if (binary) {
                 const buffer = await response.arrayBuffer();
                 if (!withTiming) return buffer;
@@ -986,11 +992,7 @@
 
     function createSource(network, plugin, feeds) {
         const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
-        // Catalogue networks share one proxy (networks/catalog/proxy.php?n={id}&f={feed}); the networks of the base
-        // pack keep their own proxy directory.
-        const proxy = typeof feeds?.proxy === 'string' && /^networks\/catalog\/proxy\.php\?n=[a-z0-9-]+&f=$/.test(feeds.proxy) ? feeds.proxy : null;
-        const endpoint = (name, query) => proxy ? proxy + name + (query ? '&' + query : '')
-            : base + 'proxy_' + name + '.php' + (query ? '?' + query : '');
+        const endpoint = (name, query) => base + 'proxy_' + name + '.php' + (query ? '?' + query : '');
         const cache = new Map();
         const realtimeCache = new Map();
         const controller = new AbortController();
@@ -1210,7 +1212,6 @@
             // Not a background request: those only start below six active requests, which never happens while a few
             // visible networks poll their feeds, and the lines waited for seconds behind them. The low fetch priority
             // still lets the vehicle positions go first on the wire.
-            if (!adapter && proxy && !feeds.geojson) return Promise.reject(new Error('Tracés non publiés pour ce réseau'));
             return adapter ? adapter.query('geometry') : limitedRequest(endpoint('geojson'), {
                 cache: 'default', signal: controller.signal, priority: 'low', text: true
             });

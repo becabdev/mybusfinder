@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "pl-zyrardowskie-przewozy-autobusowe",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Żyrardowskie Przewozy Autobusowe",
+    "description": "Żyrardowskie Przewozy Autobusowe – Żyrardowskie Przewozy Autobusowe",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC0-1.0",
+    "attribution": "Données : Żyrardowskie Przewozy Autobusowe · via Mobility Database · Creative Commons Zero 1.0",
+    "website": "https://zpa.powiat-zyrardowski.pl/",
+    "dataLicense": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "network": {
+    "city": "Grodzisk Mazowiecki County",
+    "region": "Masovian Voivodeship",
+    "country": "PL",
+    "timezone": "Europe/Warsaw",
+    "language": "pl-pl",
+    "defaultColor": "#1DD719",
+    "map": {
+      "latitude": 52.05665,
+      "longitude": 20.44053,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        52.0176,
+        20.3833,
+        52.0872,
+        20.4876
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://github.com/minkowskimaciej/zyrardow/raw/main/zyrardow.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Żyrardowskie Przewozy Autobusowe"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3651",
+      "id": "mdb-3651"
+    },
+    "license": {
+      "id": "CC0-1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {}
+    }
+  }
+}

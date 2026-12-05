@@ -1,6 +1,5 @@
-// Tests of the catalogue tool (tools/mbf-catalog) and of the estimated-position converter (tools/mbf-realtime):
-// security of downloads and archives, CSV and GTFS validation, GTFS-RT codec, licences, classification, naming,
-// time zones, calendars, trips after midnight and position estimation. No network access.
+// Tests of the catalogue tool (tools/mbf-catalog): security of downloads and archives, CSV and GTFS validation,
+// GTFS-RT codec, licences, classification, naming, public URLs and generated plugin files. No network access.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -192,67 +191,57 @@ test('Mobility Database naming: authority names and "Powered by" credits are not
     assert.deepEqual(names, ['Dublin Bus', 'Luas', 'Irish Rail', 'VBB', 'Metro Ligero Oeste']);
 });
 
-test('Time zones: service day origin is noon minus 12 h, also on daylight saving days', async () => {
-    const { serviceOrigin, localDate, shiftDate, zoneOffset } = await tool('mbf-realtime/lib/estimator.mjs');
-    // 2026-03-29: Europe/Paris switches to summer time at 02:00; noon is 10:00 UTC, the origin 22:00 UTC the day before.
-    assert.equal(serviceOrigin('20260329', 'Europe/Paris'), Date.UTC(2026, 2, 28, 22) / 1000);
-    assert.equal(serviceOrigin('20261205', 'Europe/Paris'), Date.UTC(2026, 11, 4, 23) / 1000);
-    assert.equal(serviceOrigin('20261205', 'Europe/London'), Date.UTC(2026, 11, 5, 0) / 1000);
-    assert.equal(serviceOrigin('20261205', 'Indian/Reunion'), Date.UTC(2026, 11, 4, 20) / 1000);
-    assert.equal(zoneOffset(Date.UTC(2026, 6, 1), 'Europe/Helsinki'), 3 * 3600);
-    assert.equal(localDate(Date.UTC(2026, 11, 4, 23, 30), 'Europe/Paris'), '20261205');
-    assert.equal(shiftDate('20260301', -1), '20260228');
+test('Public URLs: a URL with credentials is replaced by its keyless stable URL, never published', async () => {
+    const { publicFeedUrl, hasCredentials } = await tool('mbf-catalog/lib/generate.mjs');
+    const stable = 'https://www.data.gouv.fr/api/1/datasets/r/10b87ffe-e6bb-494d-93df-bb6019e223d9';
+    assert.equal(publicFeedUrl('https://example.org/gtfs.zip', stable), 'https://example.org/gtfs.zip');
+    assert.equal(publicFeedUrl('https://example.org/static?apiKey=SECRET', stable), stable);
+    assert.equal(publicFeedUrl('https://example.org/static?Key=SECRET&OperatorCode=X', 'https://example.org/other?token=T'), null);
+    assert.equal(publicFeedUrl('https://example.org/static?subscription-key=S', null), null);
+    assert.equal(publicFeedUrl('http://example.org/gtfs.zip', null), null, 'HTTPS only');
+    assert.ok(hasCredentials('https://example.org/?access_token=1'));
+    assert.ok(!hasCredentials('https://example.org/?keyword=1&OperatorCode=2'));
 });
 
-test('Estimated positions: interpolation, delays, trips after midnight, cancellations and unknown trips', async () => {
-    const { buildModel } = await tool('mbf-realtime/lib/model.mjs');
-    const { estimateVehicles, serviceActive } = await tool('mbf-realtime/lib/estimator.mjs');
-    const model = await buildModel(gtfs(), { dates: ['20261204', '20261205', '20261206', '20261225'] });
-    assert.equal(serviceActive(model, 'WEEK', '20261205'), true);
-    assert.equal(serviceActive(model, 'WEEK', '20261225'), false, 'calendar_dates removal');
-    const origin = Date.UTC(2026, 11, 4, 23) / 1000; // 2026-12-05, Europe/Paris
-    const feed = entities => ({ entities: entities.map((tripUpdate, i) => ({ id: String(i), tripUpdate })) });
-    const at = (seconds, entities) => estimateVehicles(model, feed(entities), { now: (origin + seconds) * 1000, timeZone: 'Europe/Paris' });
-
-    // 08:05: halfway between S1 (08:00) and S2 (08:10), on the shape.
-    let { vehicles } = at(8 * 3600 + 300, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [] }]);
-    assert.equal(vehicles.length, 1);
-    assert.ok(Math.abs(vehicles[0].longitude - 7.27) < 0.001, vehicles[0].longitude);
-    assert.equal(vehicles[0].stopId, 'S2');
-    assert.equal(vehicles[0].trip.startDate, '20261205');
-    assert.equal(vehicles[0].bearing, 90);
-
-    // A 5-minute delay at S1 propagates: at 08:05 the bus is still at the first stop's departure point.
-    ({ vehicles } = at(8 * 3600 + 300, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [{ stopSequence: 1, departure: { delay: 300 } }] }]));
-    assert.ok(Math.abs(vehicles[0].longitude - 7.26) < 0.0005, vehicles[0].longitude);
-
-    // Dwelling at S2 between 08:10 and 08:11.
-    ({ vehicles } = at(8 * 3600 + 630, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [] }]));
-    assert.equal(vehicles[0].currentStatus, 1);
-
-    // Not started, ended, cancelled, unknown: no vehicle.
-    assert.equal(at(7 * 3600, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [] }]).vehicles.length, 0);
-    assert.equal(at(9 * 3600, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [] }]).vehicles.length, 0);
-    assert.equal(at(8 * 3600 + 300, [{ trip: { tripId: 'T1', scheduleRelationship: 3 }, stopTimeUpdates: [] }]).vehicles.length, 0);
-    const unknown = at(8 * 3600 + 300, [{ trip: { tripId: 'NOPE' }, stopTimeUpdates: [] }]);
-    assert.equal(unknown.vehicles.length, 0);
-    assert.equal(unknown.stats.unknownTrip, 1);
-
-    // 00:55 on 2026-12-06 belongs to the NIGHT trip of the 5th (24:50 -> 25:10), found without start_date.
-    ({ vehicles } = at(24 * 3600 + 3300, [{ trip: { tripId: 'NIGHT' }, stopTimeUpdates: [] }]));
-    assert.equal(vehicles.length, 1);
-    assert.equal(vehicles[0].trip.startDate, '20261205');
-    // Absolute arrival times from the producer win over the timetable.
-    ({ vehicles } = at(8 * 3600 + 300, [{ trip: { tripId: 'T1' }, stopTimeUpdates: [{ stopSequence: 2, arrival: { time: origin + 8 * 3600 + 300 } }] }]));
-    assert.equal(vehicles[0].stopId, 'S2');
-    assert.equal(vehicles[0].currentStatus, 1);
+test('Names: operators and numbered variants give way to the commercial name, shared names get a qualifier', async () => {
+    const { displayName, distinctNames, isFlexResource } = await tool('mbf-catalog/lib/generate.mjs');
+    assert.equal(displayName({ source: 'tdg', name: 'Keolis', title: 'Navette Aéroport de Bordeaux' }), 'Navette Aéroport de Bordeaux');
+    assert.equal(displayName({ source: 'tdg', name: 'KEOLIS AMIENS', title: 'Réseau urbain Ametis' }), 'Ametis');
+    assert.equal(displayName({ source: 'tdg', name: 'keolis_littoral', title: 'Réseau urbain - Navette Ariane' }), 'Navette Ariane');
+    assert.equal(displayName({ source: 'tdg', name: 'MOUVENBUS 2', title: "Réseau urbain Mouv'enbus" }), "Mouv'enbus");
+    assert.equal(displayName({ source: 'tdg', name: 'MOBIGO 21', title: 'Mobigo Côte-d’Or' }), 'MOBIGO 21');
+    assert.equal(displayName({ source: 'mdb', name: 'Belgian Mobility Company', title: 'Société des Transports Intercommunaux de Bruxelles (STIB / MIVB) – Belgian Mobility Company' }), 'STIB / MIVB');
+    const item = (key, name, title, place, agency = 'X') => ({ entry: { key, candidate: { source: 'tdg', name, title }, result: { gtfs: { agencies: [{ name: agency }] } } },
+        place: { country: 'FR', ...place } });
+    const regional = [item('a', 'Transports en Nouvelle-Aquitaine', 'Gironde (33)', { subdivision: 'Gironde' }),
+        item('b', 'Transports en Nouvelle-Aquitaine', 'Landes (40)', { subdivision: 'Landes' }),
+        item('c', 'Transports en Nouvelle-Aquitaine', 'Creuse (23)', { subdivision: 'Creuse' }),
+        item('d', 'Transports en Nouvelle-Aquitaine', 'Corrèze (19)', { subdivision: 'Corrèze' })];
+    assert.deepEqual([...distinctNames(regional).values()], ['Transports en Nouvelle-Aquitaine · Gironde', 'Transports en Nouvelle-Aquitaine · Landes',
+        'Transports en Nouvelle-Aquitaine · Creuse', 'Transports en Nouvelle-Aquitaine · Corrèze']);
+    const kinds = [item('e', 'CoqueliGO', 'Réseau scolaire CoqueliGO', {}), item('f', 'CoqueliGO', 'Réseau urbain CoqueliGO', {}), item('g', 'CoqueliGO', 'TAD réseau CoqueliGO', {})];
+    assert.deepEqual([...distinctNames(kinds).values()], ['CoqueliGO (scolaire)', 'CoqueliGO', 'CoqueliGO (à la demande)']);
+    const towns = [item('h', 'Colibri', 'Réseau urbain Colibri', { area: 'CC Terres Touloises' }), item('i', 'COLIBRI', 'Réseau urbain Colibri', { area: 'CC de Miribel et du Plateau' })];
+    assert.deepEqual([...distinctNames(towns).values()], ['Colibri · CC Terres Touloises', 'COLIBRI · CC de Miribel et du Plateau']);
+    assert.deepEqual([...distinctNames([towns[0]], { h: 'Colibri (Toul)' }).values()], ['Colibri (Toul)'], 'names fixed by hand');
+    // A namesake of a base pack network (TAM in Montpellier) is qualified; names that are file names are replaced.
+    assert.deepEqual([...distinctNames([item('j', 'TAM', 'Réseau urbain TAM', { area: 'CC de la Plaine de l’Ain' })], {}, [{ name: 'TAM', country: 'FR' }]).values()],
+        ['TAM · CC de la Plaine de l’Ain']);
+    assert.equal(displayName({ source: 'tdg', name: 'GTFS modifié', title: 'Réseau urbain TCL' }), 'TCL');
+    assert.ok(isFlexResource({ gtfs: { title: 'Description du TAD zonal (GTFS-Flex) - réseau Corolis' } }));
+    assert.ok(isFlexResource({ gtfs: { title: 'gtfs_setram_flex.zip' } }));
+    assert.ok(!isFlexResource({ gtfs: { title: 'Arrêts, horaires et parcours théoriques (GTFS)', url: 'https://example.org/flexibus.zip' } }));
 });
 
-test('Converter: stable partition of networks between workers', async () => {
-    const { partition } = await tool('mbf-realtime/estimate.mjs');
-    const networks = Array.from({ length: 50 }, (_, i) => ({ id: 'fr-net-' + i }));
-    const first = partition(networks, 3).map(share => share.map(item => item.id));
-    const again = partition([...networks].reverse(), 3).map(share => share.map(item => item.id).reverse());
-    assert.deepEqual(again, first);
-    assert.equal(first.flat().length, 50);
+test('Plugin files: the base pack layout, one stub per published feed', async () => {
+    const { pluginFiles } = await tool('mbf-catalog/lib/generate.mjs');
+    const document = { formatVersion: 2, type: 'network', id: 'fr-test', feeds: { gtfs: { url: 'https://example.org/g.zip' },
+        gtfsRealtime: { combined: { url: 'https://example.org/rt', entities: ['vehiclePositions', 'tripUpdates'] } } } };
+    const files = pluginFiles(document);
+    assert.deepEqual([...files.keys()].sort(), ['network.mbf', 'proxy-cors/proxy_gtfs.php', 'proxy-cors/proxy_tripupdate.php', 'proxy-cors/proxy_vehpos.php']);
+    // The same stub as the base pack: the URL is read from ../network.mbf, never from the request.
+    const base = fs.readFileSync(path.join(__dirname, '..', 'app/networks/palmbus/proxy-cors/proxy_gtfs.php'), 'utf8');
+    const strip = text => text.replace(/^\/\/.*\n/gm, '');
+    assert.equal(strip(files.get('proxy-cors/proxy_gtfs.php')), strip(base));
+    assert.equal(JSON.parse(files.get('network.mbf')).id, 'fr-test');
 });

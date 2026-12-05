@@ -18,7 +18,9 @@ function preferredUrl(resource) {
     const original = resource.original_url || '';
     const stable = resource.url || '';
     if (/^https:\/\/proxy\.transport\.data\.gouv\.fr\//.test(stable)) return stable;
-    if (/^https:\/\//.test(original) && !/^https:\/\/static\.data\.gouv\.fr\//.test(original) && !/transport\.data\.gouv\.fr\/resources\/\d+\/download/.test(original)) return original;
+    // A producer URL carrying credentials (?apikey=…) is never published: the stable URL redirects to it.
+    const credentials = /[?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|password|subscription[_-]?key)=/i.test(original);
+    if (/^https:\/\//.test(original) && !credentials && !/^https:\/\/static\.data\.gouv\.fr\//.test(original) && !/transport\.data\.gouv\.fr\/resources\/\d+\/download/.test(original)) return original;
     return /^https:\/\//.test(stable) ? stable : original;
 }
 

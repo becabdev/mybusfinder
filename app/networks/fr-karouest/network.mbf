@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-karouest",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Karouest",
+    "description": "Réseau urbain Kar'Ouest",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : SEMTO · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.karouest.re/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Paul",
+    "area": "CA Territoire de la Côte Ouest (TCO)",
+    "region": "La Réunion",
+    "country": "FR",
+    "timezone": "Indian/Reunion",
+    "language": "fr",
+    "defaultColor": "#FDC300",
+    "map": {
+      "latitude": -21.05779,
+      "longitude": 55.30231,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        -21.229,
+        55.2234,
+        -20.9243,
+        55.3843
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/c9c2f609-d0cd-4233-ad1b-cf86b9bf2dc8"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "KAROUEST"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-karouest",
+      "id": "601a4e7aa7c110b68de1b2b1"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

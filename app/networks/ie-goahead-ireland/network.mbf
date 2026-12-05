@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "ie-goahead-ireland",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "GoAhead Ireland",
+    "description": "GoAhead Ireland – Transport for Ireland (TFI) / National Transport Authority",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "National Transport Authority · Données : GoAhead Ireland · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://www.goaheadireland.ie/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "County Dublin",
+    "region": "Leinster",
+    "country": "IE",
+    "timezone": "Europe/London",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 53.33357,
+      "longitude": -6.2608,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        53.0795,
+        -7.1997,
+        53.5895,
+        -6.0638
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.transportforireland.ie/transitData/Data/GTFS_GoAhead.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Go-Ahead Ireland"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2639",
+      "id": "mdb-2639"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270605",
+      "realtime": {}
+    }
+  }
+}

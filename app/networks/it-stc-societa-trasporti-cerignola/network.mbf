@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "it-stc-societa-trasporti-cerignola",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "STC Società Trasporti Cerignola",
+    "description": "STC Società Trasporti Cerignola – Linea 4",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : STC Società Trasporti Cerignola · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://comune.cerignola.fg.it/servizio-trasporto-urbano-nuovi-orari/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Cerignola",
+    "region": "Apulia",
+    "country": "IT",
+    "timezone": "Europe/Rome",
+    "language": "it",
+    "defaultColor": "#EF6C00",
+    "map": {
+      "latitude": 41.26441,
+      "longitude": 15.89792,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        41.2601,
+        15.8585,
+        41.3942,
+        15.9183
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://raw.githubusercontent.com/Comune-di-Cerignola/trasporti-gtfs/main/Cerignola_static_gtfs.zip"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://zibus.superdriver.it/GTFSRT.WebApi/api/gtfs/TripUpdates/binary",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://zibus.superdriver.it/GTFSRT.WebApi/api/gtfs/VehiclePosition/binary",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Società Trasporti Cerignola s.c.a.r.l."
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-3659",
+      "id": "mdb-3659"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {
+        "tripUpdates": "empty",
+        "vehiclePositions": "empty"
+      }
+    }
+  }
+}

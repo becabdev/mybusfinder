@@ -362,6 +362,7 @@
             }).catch(error => {
                 if (entry.source !== source || source.signal?.aborted) return;
                 job.failures++;
+                job.retryAfter = error?.retryAfter > 0 ? error.retryAfter * 1000 : 0;
                 entry.errors.add(name);
                 if (name === 'core' && entry.plugin && !entry.cells?.length) entry.discoveryAt = now() + 60000;
                 onData('error', entry);
@@ -371,7 +372,7 @@
                 if (entry.source === source) {
                     job.pending = false;
                     const interval = name === 'core' ? intervals.core : source.interval(types[name], intervals[name]);
-                    const delay = job.failures ? Math.max(4000, Math.min(60000, interval * Math.pow(2, job.failures))) : interval;
+                    const delay = job.failures ? Math.max(4000, job.retryAfter || 0, Math.min(60000, interval * Math.pow(2, job.failures))) : interval;
                     job.next = Math.max(now(), date * 1000) + delay;
                     if (name === 'core') reconcile();
                     else pump();
