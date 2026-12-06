@@ -1303,8 +1303,10 @@
         function geometry() {
             // Not a background request: those only start below six active requests, which never happens while a few
             // visible networks poll their feeds, and the lines waited for seconds behind them. The low fetch priority
-            // still lets the vehicle positions go first on the wire.
-            return adapter ? adapter.query('geometry') : limitedRequest(endpoint('geojson'), {
+            // still lets the vehicle positions go first on the wire. A network without a GeoJSON map gets its lines from
+            // the shapes of its GTFS (gtfs-proxy.php, action geometry).
+            if (adapter) return adapter.query('geometry');
+            return limitedRequest(feeds && feeds.geojson === null ? endpoint('gtfs', 'action=geometry') : endpoint('geojson'), {
                 cache: 'default', signal: controller.signal, priority: 'low', text: true
             });
         }
