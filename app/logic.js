@@ -4960,7 +4960,13 @@ function applyMapView(activeMap = map) {
         // MapLibre keeps the tiles of five zoom levels around the view by default: flying to a vehicle (three or four
         // levels crossed) leaves hundreds of MB of parsed tiles and GPU buffers behind. One level is what a pan needs;
         // anything else comes back from the HTTP cache.
-        useLayer(L.maplibreGL({ style, minZoom: 6, maxZoom: 19, maxTileCacheZoomLevels: 1 }));
+        const layer = L.maplibreGL({ style, maxZoom: 19, maxTileCacheZoomLevels: 1 });
+        useLayer(layer);
+        // Leaflet drives this map (jumpTo on every move): MapLibre must take its view as is. Its own limits (a
+        // minimum zoom, the world filling the canvas) froze the basemap once zoomed out while the markers and the
+        // network labels kept following Leaflet.
+        const transform = layer.getMaplibreMap?.()?.transform;
+        if (transform && typeof transform.getConstrained === 'function') transform.getConstrained = (center, zoom) => ({ center, zoom });
     }).catch(error => { if (current()) console.warn('Fond de carte vectoriel indisponible', error); });
 }
 
@@ -11681,7 +11687,7 @@ function convexHull(points) {
     return [...half(points), ...half([...points].reverse())];
 }
 
-// Polygons ([[lat, lon], ...] each) of a network's sector.
+// Polygons ([[lat, lon], ...] each) of a network's sector: where its label goes, the view a click on it flies to.
 function sectorShape(entry) {
     if (entry.cells?.length) {
         let hull = sectorHulls.get(entry.cells);
@@ -11706,11 +11712,6 @@ function sectorShape(entry) {
     return boxes;
 }
 
-function sectorColor(entry) {
-    const color = entry.color || entry.document?.network.defaultColor || entry.plugin?.network.defaultColor;
-    return /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#3b82f6';
-}
-
 function renderNetworkSectors() {
     const context = networkManager?.context;
     if (!map || !context?.wide) {
@@ -11721,15 +11722,14 @@ function renderNetworkSectors() {
         }
         return;
     }
-    if (!map.getPane('networkSectors')) map.createPane('networkSectors').style.zIndex = 350;
     networkSectorLayer ||= L.layerGroup().addTo(map);
     const time = Date.now();
     const zoomTo = id => () => {
-        const bounds = networkSectors.get(id)?.polygon.getBounds();
+        const bounds = networkSectors.get(id)?.bounds;
         if (bounds?.isValid()) map.flyToBounds(bounds, { maxZoom: 13, padding: [24, 24] });
     };
     // Busiest networks first, then the nearest to the centre. A network whose label would overlap one already
-    // placed is left out (sector and label): it appears when the map gets closer, so the map stays readable.
+    // placed is left out: it appears when the map gets closer, so the map stays readable.
     const size = map.getSize();
     const center = size.divideBy(2);
     const candidates = [];
@@ -11755,24 +11755,15 @@ function renderNetworkSectors() {
         if (placed.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) continue;
         placed.push(box);
         kept.add(entry.id);
-        const color = sectorColor(entry);
         let sector = networkSectors.get(entry.id);
-        if (sector && (sector.shape !== shape || sector.color !== color)) {
-            networkSectorLayer.removeLayer(sector.polygon);
-            networkSectorLayer.removeLayer(sector.label);
-            sector = null;
-        }
-        const html = '<div class="network-sector-chip" style="--sector-color:' + color + '"><span class="network-sector-name">' + escapeTransitHtml(entry.name) +
+        const html = '<div class="network-sector-chip"><span class="network-sector-name">' + escapeTransitHtml(entry.name) +
             '</span>' + (detail ? '<span class="network-sector-count">' + escapeTransitHtml(detail) + '</span>' : '') + '</div>';
         const icon = () => L.divIcon({ className: 'network-sector-label', html, iconSize: [0, 0] });
         if (!sector) {
-            const polygon = L.polygon(shape, { pane: 'networkSectors', color, weight: 1.2, opacity: 0.75, fillColor: color, fillOpacity: 0.07,
-                className: 'network-sector' });
             const label = L.marker(anchor, { icon: icon(), keyboard: true, title: networkText('sectorZoom') + ' · ' + entry.name, riseOnHover: true });
-            polygon.on('click', zoomTo(entry.id));
             label.on('click', zoomTo(entry.id));
-            networkSectorLayer.addLayer(polygon).addLayer(label);
-            sector = { polygon, label, shape, color, html };
+            networkSectorLayer.addLayer(label);
+            sector = { label, html };
             networkSectors.set(entry.id, sector);
         } else {
             sector.label.setLatLng(anchor);
@@ -11781,10 +11772,10 @@ function renderNetworkSectors() {
                 sector.label.setIcon(icon());
             }
         }
+        sector.bounds = L.latLngBounds(shape.flat());
     }
     for (const [id, sector] of networkSectors) {
         if (kept.has(id)) continue;
-        networkSectorLayer.removeLayer(sector.polygon);
         networkSectorLayer.removeLayer(sector.label);
         networkSectors.delete(id);
     }

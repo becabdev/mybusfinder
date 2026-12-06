@@ -4204,8 +4204,7 @@ button.bs-departure-pill:focus-visible {
     cursor: help;
 }
 
-/* Wide view: one sector per network, with its name and its vehicles in service. */
-.network-sector { cursor: pointer; }
+/* Wide view: one label per network, with its name and its vehicles in service. */
 /* The label element itself is placed by Leaflet (its transform): the chip inside is centred on the point. */
 .network-sector-label { width: 0; height: 0; overflow: visible; }
 .network-sector-chip {
@@ -4216,7 +4215,6 @@ button.bs-departure-pill:focus-visible {
     max-width: 240px;
     padding: 4px 11px;
     border-radius: 12px;
-    border-left: 3px solid var(--sector-color, #3b82f6);
     background: rgba(255, 255, 255, 0.93);
     color: #1b1b1f;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
