@@ -3,19 +3,21 @@
 // must never start a national batch of downloads or stop-time indexing.
 header('Content-Type: application/json');
 header('Cache-Control: public, max-age=300, stale-while-revalidate=900');
-// The official networks are those of the official pack manifest (one directory per network).
+require_once __DIR__ . '/mbf-runtime.php';
+// The networks of the official pack manifest (historical and generated): one directory per network.
+$ids = [];
 $pack = json_decode((string)@file_get_contents(__DIR__ . '/pack.mbf'), true);
-$indexes = [];
 foreach ((array)($pack['networks'] ?? []) as $file) {
-    if (!is_string($file) || !preg_match('#^([a-z0-9-]+)/network\.mbf$#D', $file, $match)) continue;
-    $id = $match[1];
-    $directory = __DIR__ . '/' . $id . '/proxy-cors/cache/feed';
-    $path = $directory . '/coverage.json';
+    if (is_string($file) && preg_match('#^([a-z0-9-]+)/network\.mbf$#D', $file, $match)) $ids[] = $match[1];
+}
+$root = mbf_cache_root();
+$indexes = [];
+foreach (array_unique($ids) as $id) {
+    $directory = $root !== null ? $root . '/gtfs/' . $id : __DIR__ . '/' . $id . '/proxy-cors/cache';
+    $path = $directory . '/feed/coverage.json';
     $contents = @file_get_contents($path);
     if ($contents === false) continue;
     $cells = json_decode($contents, true);
-    if (is_array($cells) && $cells) $indexes[$id] = [
-        'cells' => $cells, 'generated' => @filemtime($path)
-    ];
+    if (is_array($cells) && $cells) $indexes[$id] = ['cells' => $cells, 'generated' => @filemtime($path)];
 }
 echo json_encode((object)$indexes);

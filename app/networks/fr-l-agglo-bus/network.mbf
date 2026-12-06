@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-l-agglo-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "L'agglo bus",
+    "description": "Réseau urbain l'agglobus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : L'agglo Foix-Varilhes · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Foix",
+    "area": "CA L'Agglo Foix-Varilhes",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#006CB5",
+    "map": {
+      "latitude": 42.96091,
+      "longitude": 1.61561,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        42.9172,
+        1.5583,
+        43.0802,
+        1.6483
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/8c9dd4f7-f6a2-4760-915e-89e8f9666c5b"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Foix Urbain"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-lagglo-bus-de-lagglo-foix-varilhes",
+      "id": "5bd9d098634f4139e42617c5"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270531",
+      "realtime": {}
+    }
+  }
+}

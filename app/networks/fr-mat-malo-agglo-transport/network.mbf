@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mat-malo-agglo-transport",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "MAT (Malo Agglo Transport)",
+    "description": "Réseau urbain MAT",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Transdev SMA Mobilités • MAT · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.reseau-mat.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Malo",
+    "area": "CA du Pays de Saint Malo Agglomération",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#009A93",
+    "map": {
+      "latitude": 48.63384,
+      "longitude": -1.96965,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        48.4866,
+        -2.0233,
+        48.7007,
+        -1.7982
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/3bd31fbe-93f4-432d-ade7-ee8d69897880"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/mat-st-malo-gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MAT"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-urbain-mat",
+      "id": "601033a9f8ef84fd317562ae"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

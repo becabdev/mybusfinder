@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-swindon-s-bus-company",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Swindon's Bus Company",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Swindon's Bus Company · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.tdtr.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Swindon",
+    "region": "England",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 51.5829,
+      "longitude": -1.82632,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        51.0832,
+        -2.3948,
+        51.9474,
+        -1.4453
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/swindonbus/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "GoSouthCoast",
+      "Thames Travel",
+      "Pulhams Coaches"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1952",
+      "id": "mdb-1952"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261223",
+      "realtime": {}
+    }
+  }
+}

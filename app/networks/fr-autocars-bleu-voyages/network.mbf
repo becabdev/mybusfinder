@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-autocars-bleu-voyages",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Autocars Bleu Voyages",
+    "description": "Réseau urbain OZ'CAR",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes Coeur du Var · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.groupe-beltrame.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Flassans-sur-Issole",
+    "area": "CC Coeur du Var",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#D6064F",
+    "map": {
+      "latitude": 43.37644,
+      "longitude": 6.24225,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        43.2977,
+        6.1815,
+        43.4509,
+        6.3425
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.pysae.com/api/v4/groups/lr-coeurduvar/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/lr-coeurduvar/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Autocars Bleu Voyages"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/ozcar-navette-intercommunale",
+      "id": "6a8d543c2b8a9654f9d65b4f"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20280630",
+      "realtime": {
+        "tripUpdates": "empty",
+        "vehiclePositions": "empty"
+      }
+    }
+  }
+}

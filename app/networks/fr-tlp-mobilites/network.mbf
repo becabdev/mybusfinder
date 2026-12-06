@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-tlp-mobilites",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TLP Mobilités",
+    "description": "Réseau urbain TLP",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : TLP Mobilités · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Tarbes",
+    "area": "CA Tarbes-Lourdes-Pyrénées",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#656564",
+    "map": {
+      "latitude": 43.22799,
+      "longitude": 0.06507,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.0847,
+        -0.0758,
+        43.2907,
+        0.1212
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/84f7501c-de7b-46d9-8e0c-14c30d9fa58b"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "TLP Mobilités 2020-2028"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-du-reseau-tarbes-lourdes-tlp-mobilites-gtfs",
+      "id": "66a90f08e6c2ab26341817a9"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270327",
+      "realtime": {}
+    }
+  }
+}

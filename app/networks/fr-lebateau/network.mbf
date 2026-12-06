@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-lebateau",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Lebateau",
+    "description": "Réseaux urbains de la Métropole Aix-Marseille-Provence",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Métropole d'Aix-Marseille-Provence · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.rtm.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Marseille",
+    "area": "Métropole d'Aix-Marseille-Provence",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#95358C",
+    "map": {
+      "latitude": 43.28036,
+      "longitude": 5.3265,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        43.2801,
+        5.307,
+        43.2946,
+        5.3741
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/2316529b-3075-4013-8b85-46777fefd56e"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Lebateau"
+    ],
+    "modes": [
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseaux-de-transports-en-commun-de-la-metropole-daix-marseille-provence-et-des-bouches-du-rhone",
+      "id": "5b3b3de988ee38708ada1789"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

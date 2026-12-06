@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "de-schweizer-reisen",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Schweizer Reisen",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "DL-DE-BY-2.0",
+    "attribution": "Datensatz der NVBW GmbH · Données : Schweizer Reisen · via Mobility Database · Datenlizenz Deutschland – Namensnennung 2.0 (tracés ODbL)",
+    "website": "https://www.vvs.de/fahrplan/",
+    "dataLicense": "https://www.govdata.de/dl-de/by-2-0"
+  },
+  "network": {
+    "city": "Landkreis Freudenstadt",
+    "region": "Baden-Württemberg",
+    "country": "DE",
+    "timezone": "Europe/Berlin",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 48.46769,
+      "longitude": 8.49807,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        47.7586,
+        8.0104,
+        49.1384,
+        9.1835
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.nvbw.de/fileadmin/user_upload/service/open_data/fahrplandaten_ohne_liniennetz/vgf.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "DB",
+      "Albtal-Verkehrs-Gesellschaft mbH",
+      "Friedrich Müller Omnibusunternehmen GmbH",
+      "RVS",
+      "Teinachtal-Reisen",
+      "RAB Zweig Bus",
+      "POG/RVS",
+      "Omnibusverkehr FDS"
+    ],
+    "modes": [
+      "bus",
+      "rail",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-774",
+      "id": "mdb-774"
+    },
+    "license": {
+      "id": "DL-DE-BY-2.0",
+      "url": "https://www.govdata.de/dl-de/by-2-0",
+      "policy": "conditional",
+      "obligations": "Mention « Datensatz der NVBW GmbH » ; shapes.txt sous ODbL (© OpenStreetMap-Mitwirkende)."
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261212",
+      "realtime": {}
+    }
+  }
+}

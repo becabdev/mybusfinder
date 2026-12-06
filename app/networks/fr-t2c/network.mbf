@@ -1,0 +1,81 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-t2c",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "T2C",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Clermont Auvergne Métropole · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.t2c.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Clermont-Ferrand",
+    "area": "Clermont Auvergne Métropole",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#4A80F5",
+    "map": {
+      "latitude": 45.77501,
+      "longitude": 3.10291,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        45.7049,
+        2.9851,
+        45.8543,
+        3.2603
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://opendata.clermontmetropole.eu/api/explore/v2.1/catalog/datasets/gtfs-smtc/files/400d7da94eaacb5e52c612f8ac28e420"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/t2c-clermont-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "T2C"
+    ],
+    "modes": [
+      "bus",
+      "tram"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/syndicat-mixte-des-transports-en-commun-de-lagglomeration-clermontoise-smtc-ac-reseau-t2c-gtfs-gtfs-rt",
+      "id": "6397c0fb7612df845fc8cd1f"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270214",
+      "realtime": {
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

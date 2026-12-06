@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-pass-o",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Pass'O",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Obernai",
+    "area": "CC du Pays de Sainte-Odile",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#E7A418",
+    "map": {
+      "latitude": 48.46177,
+      "longitude": 7.48915,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        48.4463,
+        7.4612,
+        48.473,
+        7.5163
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/80439/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "KEOLIS"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/fr-200052264-t0041-0000-1",
+      "id": "63b4c3d106d317f5caa80dc9"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

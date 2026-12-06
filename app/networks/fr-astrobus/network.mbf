@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-astrobus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Astrobus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Syndicat mixte Atoumod · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.astrobus.info/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Germain-de-Livet",
+    "area": "CA Lisieux Normandie",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#61C6F2",
+    "map": {
+      "latitude": 49.08728,
+      "longitude": 0.21832,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        48.9264,
+        -0.1333,
+        49.1956,
+        0.411
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/82140/download"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/astrobus-lisieux-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/astrobus-lisieux-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Astrobus (Lisieux Normandie)"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/astrobus-lisieux-normandie",
+      "id": "66a0ad19939764ceea2ac82b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270228",
+      "realtime": {
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-marineo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Marineo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'agglomération du Boulonnais · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.marineo.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Boulogne-sur-Mer",
+    "area": "CA du Boulonnais",
+    "region": "Hauts-de-France",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#0094AA",
+    "map": {
+      "latitude": 50.71316,
+      "longitude": 1.61444,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        50.5963,
+        1.5709,
+        50.7834,
+        1.708
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/boulogne/exports/medias.zip"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/marineo-boulonnais-gtfs-rt-alerts",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/marineo-boulonnais-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Marineo"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/horaires-theoriques-et-temps-reel-du-reseau-de-transport-marineo",
+      "id": "5b0d18ed88ee3836341f603d"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270703",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

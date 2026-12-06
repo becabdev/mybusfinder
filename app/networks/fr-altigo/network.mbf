@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-altigo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Altigo",
+    "description": "Réseau urbain et interurbain Altigo",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes du Briançonnais · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Briançon",
+    "area": "CC du Briançonnais",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#E589B8",
+    "map": {
+      "latitude": 44.91472,
+      "longitude": 6.62687,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        44.8682,
+        6.2832,
+        45.0551,
+        6.7329
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/3ee23301-f454-4175-ba53-4734c30d5245"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "ALTIGO"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/donnees-de-transport-en-commun-reseau-altigo-communaute-de-communes-du-brianconnais-format-gtfs",
+      "id": "63c562c646696c9cd83544b7"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270501",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-nemus-scolaire",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Némus (scolaire)",
+    "description": "Réseau scolaire de Flers",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : NEMUS (Réseau de transports de Flers Agglo) · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Flers",
+    "area": "CA Flers Agglo",
+    "region": "Normandie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 48.75217,
+      "longitude": -0.54546,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        48.5856,
+        -0.6833,
+        48.8729,
+        -0.347
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/e833d9ed-201b-4154-aa16-45bc00939571"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://flers-agglo.plateforme-2cloud.com/api/gtfsrt/2.0/tripupdates/FLERS-5197-3181-6523/bin?network=FA",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://flers-agglo.plateforme-2cloud.com/api/gtfsrt/2.0/vehiclepositions/FLERS-5197-3181-6523/bin?network=FA",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "FlersAgglo"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-nemus",
+      "id": "65a7f8a1a8c1f93f2f87dea9"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "tripUpdates": "empty",
+        "vehiclePositions": "empty"
+      }
+    }
+  }
+}

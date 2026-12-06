@@ -1,0 +1,10 @@
+[Unit]
+Description=My Bus Finder - vérification quotidienne des réseaux générés
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

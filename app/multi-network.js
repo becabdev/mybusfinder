@@ -10,6 +10,19 @@
     const preloadLifetime = 30000;
     const maxWarmNetworks = 6;
     const maxWarmRecords = 60000;
+    // Large catalogues: a catalogue network (entry.catalog) is only preloaded when it is near the view (about
+    // 165 km, the `maxPreloadCandidates` nearest), and at most `maxLiveNetworks` visible networks poll their
+    // feeds at once (the nearest to the centre of the map; a pinned network always counts). The networks of the
+    // base pack keep their historical behaviour (preloaded wherever they are, nearest first).
+    const maxPreloadDistance = 1.5;
+    const maxPreloadCandidates = 8;
+    const maxLiveNetworks = 12;
+    // Zoomed out (wide view), no network shows its vehicles: each one is a sector of the map with its name and the
+    // number of vehicles in service, counted for the `maxSummaryNetworks` nearest to the centre (a slow refresh, the
+    // positions only); the count of another network is the last one known, while it is recent.
+    const maxSummaryNetworks = 16;
+    const summaryInterval = 60000;
+    const scheduleInterval = 600000;
     const coverageLifetime = 30 * 86400000;
     const coverageKey = 'mbfCoverageV1';
     const preferencesKey = 'officialNetworkActivation';
@@ -104,7 +117,7 @@
             .longitude.map(([west, east]) => [latitude - radius, west, latitude + radius, east]);
     }
 
-    function create({ transport, storage, onData, onContext, now = Date.now,
+    function create({ transport, storage, onData, onContext, now = Date.now, shapeLookup = null,
         persistPreferences = value => storage?.setItem(preferencesKey, value) }) {
         const entries = new Map();
         const pins = new Map();
@@ -124,6 +137,23 @@
 
         function enabled(entry) {
             return entry.record ? (entry.override ?? entry.record.enabled) : official[entry.id] !== false;
+        }
+
+        // A network of the official packs without vehicle positions: its vehicles are placed from its timetable
+        // (estimated-vehicles.js), with its TripUpdates when it publishes them.
+        function estimates(entry) {
+            return !entry.plugin && !!entry.feeds?.gtfs && entry.feeds.vehpos === null && typeof transport.estimatePositions === 'function';
+        }
+
+        function estimate(entry) {
+            const time = now() / 1000;
+            const requireUpdates = !!entry.source?.available('tripupdate');
+            if (!entry.core || !entry.schedule || (requireUpdates && !entry.trips)) return null;
+            return transport.estimatePositions(entry.schedule, {
+                core: entry.core, now: time, requireUpdates,
+                updates: entry.trips ? transport.liveUpdates(entry.trips, time) : null,
+                shapeFor: shapeLookup ? id => shapeLookup(entry, id) : null
+            });
         }
 
         function saveCoverage(entry, cells) {
@@ -175,6 +205,7 @@
             entry.errors.clear();
             entry.positions = entry.trips = entry.serviceAlerts = null;
             if (dropCore) {
+                entry.schedule = null;
                 cancelPreload(entry);
                 removePreloaded(entry);
                 entry.core = null;
@@ -197,19 +228,46 @@
             const area = [], networks = [], warm = [], loadedPositions = [];
             let discovering = false;
 
+            // Visible enabled networks beyond the live budget stay listed but do not poll until the map gets closer.
+            let liveBudget = null;
+            let summary = new Set();
+            if (wide) {
+                const candidates = [];
+                for (const entry of entries.values()) {
+                    if (!pinned.has(entry.id) && enabled(entry) && (entry.feeds?.vehpos || estimates(entry)) && intersects(visible, entry)) candidates.push(entry);
+                }
+                candidates.sort((a, b) => distanceFromView(a) - distanceFromView(b));
+                summary = new Set(candidates.slice(0, maxSummaryNetworks));
+            }
+            if (!wide) {
+                const candidates = [];
+                for (const entry of entries.values()) {
+                    if (!pinned.has(entry.id) && enabled(entry) && intersects(entry.live ? retained : visible, entry)) candidates.push(entry);
+                }
+                if (candidates.length > maxLiveNetworks) {
+                    candidates.sort((a, b) => Number(!!b.live) - Number(!!a.live) || distanceFromView(a) - distanceFromView(b));
+                    liveBudget = new Set(candidates.slice(0, maxLiveNetworks));
+                }
+            }
             for (const entry of entries.values()) {
                 const wasLive = entry.live;
                 const isEnabled = enabled(entry);
                 const isVisible = intersects(wasLive ? retained : visible, entry);
                 if (isVisible) area.push(entry);
-                entry.live = isEnabled && (pinned.has(entry.id) || (!wide && isVisible));
+                entry.live = isEnabled && (pinned.has(entry.id) || (!wide && isVisible && (!liveBudget || liveBudget.has(entry))));
+                const wasSummary = entry.summary;
+                entry.summary = summary.has(entry);
+                // Leaving the detailed view: its vehicles go, the count starts from a slower source.
+                if (wasLive && !entry.live && entry.summary) discard(entry, false);
                 const discover = entry.plugin && !entry.cells?.length && !entry.core && now() >= (entry.discoveryAt || 0);
                 entry.near = isEnabled && !wide && (discover ||
                     (!entry.core && !entry.cells?.length && intersects(near, entry)));
                 if (entry.near && discover) discovering = true;
                 if (isVisible && isEnabled && !wide) networks.push(entry);
-                if (entry.live || entry.near) {
+                if (entry.live || entry.near || entry.summary) {
                     entry.source ||= transport.createSource(entry.id, entry.plugin, entry.feeds);
+                    // Back to the detailed view: the positions counted meanwhile are shown at once.
+                    if (entry.live && !wasLive && wasSummary && entry.positions) loadedPositions.push(entry);
                     if (entry.live) {
                         cancelPreload(entry);
                         const cached = preloaded.get(entry);
@@ -234,7 +292,7 @@
                     retainedRecords += entry.coreRecords;
                 }
             }
-            context = { wide, area, networks, discovering, enabled: [...entries.values()].filter(enabled).length };
+            context = { wide, area, networks, discovering, summary: [...summary], enabled: [...entries.values()].filter(enabled).length };
             onContext(context);
             for (const entry of loadedPositions) {
                 if (entry.live && entry.positions) onData('positions', entry);
@@ -297,6 +355,8 @@
             let request;
             try {
                 if (name === 'core') request = source.core();
+                else if (name === 'schedule') request = source.activeTrips();
+                else if (name === 'positions' && estimates(entry)) request = Promise.resolve(estimate(entry));
                 else if (name === 'trips' && source.tripUpdates) request = source.tripUpdates();
                 else request = source.realtime(types[name], name === 'positions');
             } catch (error) {
@@ -311,7 +371,12 @@
                         value = data.revision && data.revision === entry.core?.revision ? entry.core : data;
                         break;
                     case 'positions':
-                        value = transport.acceptVehiclePositions(entry.positions, data.message, time, data.timing);
+                        // An estimate waits for the timetable (and the trip updates); nothing changes meanwhile.
+                        if (data === null) return;
+                        value = data.estimated ? data : transport.acceptVehiclePositions(entry.positions, data.message, time, data.timing);
+                        break;
+                    case 'schedule':
+                        value = data;
                         break;
                     case 'trips':
                         value = transport.acceptTripUpdates(entry.trips, source.tripUpdates ? data : transport.normalizeFeed(data), time);
@@ -330,6 +395,23 @@
                 const recovered = entry.errors.delete(name);
                 entry[name] = value;
                 job.failures = 0;
+                if (name === 'positions') {
+                    entry.vehicleCount = value.vehicles.size;
+                    entry.countedAt = now();
+                }
+                if (estimates(entry) && name !== 'positions') {
+                    // A renewed timetable is read again; new inputs place the vehicles without waiting for the next tick.
+                    if (name === 'core' && entry.schedule && entry.schedule.revision !== value.revision) {
+                        entry.schedule = null;
+                        const schedule = entry.jobs.get('schedule');
+                        if (schedule && !schedule.pending) schedule.next = 0;
+                    }
+                    const positions = entry.jobs.get('positions');
+                    if (positions && changed) {
+                        if (positions.pending) positions.rerun = true;
+                        else positions.next = 0;
+                    }
+                }
                 if (name === 'core') {
                     entry.cachedAt = now();
                     if (changed) {
@@ -343,6 +425,7 @@
             }).catch(error => {
                 if (entry.source !== source || source.signal?.aborted) return;
                 job.failures++;
+                job.retryAfter = error?.retryAfter > 0 ? error.retryAfter * 1000 : 0;
                 entry.errors.add(name);
                 if (name === 'core' && entry.plugin && !entry.cells?.length) entry.discoveryAt = now() + 60000;
                 onData('error', entry);
@@ -351,9 +434,11 @@
                 else runningOther--;
                 if (entry.source === source) {
                     job.pending = false;
-                    const interval = name === 'core' ? intervals.core : source.interval(types[name], intervals[name]);
-                    const delay = job.failures ? Math.max(4000, Math.min(60000, interval * Math.pow(2, job.failures))) : interval;
-                    job.next = Math.max(now(), date * 1000) + delay;
+                    let interval = name === 'core' ? intervals.core : name === 'schedule' ? scheduleInterval : source.interval(types[name], intervals[name]);
+                    if (entry.summary && !entry.live) interval = Math.max(interval, summaryInterval);
+                    const delay = job.failures ? Math.max(4000, job.retryAfter || 0, Math.min(60000, interval * Math.pow(2, job.failures))) : interval;
+                    job.next = job.rerun ? now() : Math.max(now(), date * 1000) + delay;
+                    job.rerun = false;
                     if (name === 'core') reconcile();
                     else pump();
                 } else pump();
@@ -377,9 +462,17 @@
                     if (enabled(entry) && !context.wide && entry.plugin && entry.discoveryAt > time) next = Math.min(next, entry.discoveryAt);
                     continue;
                 }
-                const names = ['core'];
-                if (entry.live) for (const [name, type] of Object.entries(types)) {
-                    if (entry.source.available(type) && (name !== 'serviceAlerts' || alertsFor.has(entry.id))) names.push(name);
+                const estimated = estimates(entry);
+                // Counting the vehicles of a GPS network needs its positions only.
+                const names = entry.summary && !entry.live && !estimated ? [] : ['core'];
+                if (entry.live || entry.summary) {
+                    for (const [name, type] of Object.entries(types)) {
+                        if (!entry.source.available(type)) continue;
+                        if (name === 'serviceAlerts' && (!entry.live || !alertsFor.has(entry.id))) continue;
+                        if (name === 'trips' && !entry.live && !estimated) continue;
+                        names.push(name);
+                    }
+                    if (estimated) names.push('schedule', 'positions');
                 }
                 for (const name of names) {
                     if (!entry.jobs.has(name)) entry.jobs.set(name, { failures: 0, next: name === 'core' && entry.core ? entry.cachedAt + intervals.core : 0 });
@@ -403,9 +496,17 @@
                 task(entry, name, job);
             }
             if (preloads.size < maxParallelPreloads) {
-                const remaining = [...entries.values()].filter(entry => !entry.live && !entry.positionsRequested &&
-                    entry.hasPositions !== false && entry.feeds?.vehpos !== null && enabled(entry));
-                remaining.sort((a, b) => distanceFromView(a) - distanceFromView(b));
+                const base = [], nearest = [];
+                for (const entry of entries.values()) {
+                    if (entry.live || entry.summary || entry.hasPositions === false || entry.feeds?.vehpos === null || !enabled(entry)) continue;
+                    const distance = distanceFromView(entry);
+                    if (!entry.catalog) { if (!entry.positionsRequested) base.push({ entry, distance }); }
+                    else if (distance <= maxPreloadDistance) nearest.push({ entry, distance });
+                }
+                // Catalogue: only the nearest networks are candidates; a remote one is never preloaded.
+                nearest.sort((a, b) => a.distance - b.distance);
+                const remaining = [...base, ...nearest.slice(0, maxPreloadCandidates).filter(item => !item.entry.positionsRequested)]
+                    .sort((a, b) => a.distance - b.distance).map(item => item.entry);
                 for (const entry of remaining.slice(0, maxParallelPreloads - preloads.size)) preload(entry);
             }
             if (next < Infinity) {

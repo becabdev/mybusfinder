@@ -13,6 +13,10 @@
     const MAX_PACK_FILE = 32768;
     const MAX_PLUGINS = 20;
     const MAX_PACK_NETWORKS = 64;
+    // The official pack (app/networks/pack.mbf) also carries the networks generated from the open data catalogues
+    // (tools/mbf-catalog): only a trusted pack may be this large.
+    const MAX_OFFICIAL_PACK_NETWORKS = 1024;
+    const MAX_OFFICIAL_PACK_FILE = 256 * 1024;
     const MAX_PACK_VEHICLE_FILES = 64;
     const MAX_PROFILES = 500;
     const MAX_VEHICLES = 5000;
@@ -166,7 +170,7 @@
         const v = envelope(raw, 'network');
         const v2 = v === 2;
         const rootKeys = v2
-            ? ['format', 'formatVersion', 'type', 'id', 'version', 'metadata', 'network', 'feeds', 'options', 'links', 'integrations', 'vehicleDefinitions', 'compatibility']
+            ? ['format', 'formatVersion', 'type', 'id', 'version', 'metadata', 'network', 'feeds', 'options', 'links', 'integrations', 'vehicleDefinitions', 'compatibility', 'catalog']
             : ['format', 'formatVersion', 'pluginVersion', 'id', 'metadata', 'network', 'feeds', 'compatibility', 'options'];
         const root = object(raw, rootKeys, 'MBF');
         if (v2 ? has(root, 'format') && root.format !== FORMAT : root.format !== FORMAT) fail('format', 'signature MBF attendue');
@@ -285,7 +289,57 @@
             if (new Set(paths).size !== paths.length) fail('vehicleDefinitions', 'fichier en double');
             result.vehicleDefinitions = paths;
         }
+        if (v2 && has(root, 'catalog')) result.catalog = catalogInfo(root.catalog);
         if (new TextEncoder().encode(JSON.stringify(result)).length > MAX_FILE) fail('MBF', 'manifeste trop volumineux');
+        return result;
+    }
+
+    // Optional descriptive block written by the catalogue tool (tools/mbf-catalog): operators, modes, real-time
+    // capabilities, data source, licence and last validation. Informational only: it never changes which URL is
+    // requested, and documents without it stay valid (backward compatible).
+    const MODES = ['bus', 'coach', 'tram', 'metro', 'rail', 'ferry', 'trolleybus', 'cable', 'demand', 'other'];
+    const DAY_KEY = /^\d{4}-?\d{2}-?\d{2}$/;
+    function catalogInfo(raw) {
+        const field = 'catalog';
+        const value = object(raw, ['operators', 'modes', 'capabilities', 'source', 'license', 'validatedAt', 'validation', 'preserve'], field);
+        const result = {};
+        if (has(value, 'operators')) result.operators = list(value.operators, 8, field + '.operators').map((item, i) => string(item, 100, field + '.operators.' + i));
+        if (has(value, 'modes')) result.modes = list(value.modes, MODES.length, field + '.modes').map((item, i) => string(item, 12, field + '.modes.' + i, new RegExp('^(?:' + MODES.join('|') + ')$')));
+        if (has(value, 'capabilities')) {
+            const capabilities = object(value.capabilities, ['level', 'vehicleLocation', 'tripUpdates', 'serviceAlerts'], field + '.capabilities');
+            result.capabilities = {};
+            if (has(capabilities, 'level')) result.capabilities.level = string(capabilities.level, 1, field + '.capabilities.level', /^[A-E]$/);
+            if (has(capabilities, 'vehicleLocation')) result.capabilities.vehicleLocation = string(capabilities.vehicleLocation, 9, field + '.capabilities.vehicleLocation', /^(?:gps|estimated|none)$/);
+            for (const key of ['tripUpdates', 'serviceAlerts']) if (has(capabilities, key)) result.capabilities[key] = boolean(capabilities[key], field + '.capabilities.' + key);
+        }
+        if (has(value, 'source')) {
+            const source = object(value.source, ['name', 'url', 'id'], field + '.source');
+            result.source = {};
+            if (has(source, 'name')) result.source.name = string(source.name, 100, field + '.source.name');
+            if (has(source, 'url')) result.source.url = publicURL(source.url, field + '.source.url', { sameOrigin: true });
+            if (has(source, 'id')) result.source.id = string(source.id, 100, field + '.source.id');
+        }
+        if (has(value, 'license')) {
+            const license = object(value.license, ['id', 'url', 'policy', 'obligations'], field + '.license');
+            result.license = {};
+            if (has(license, 'id') && license.id !== null) result.license.id = string(license.id, 40, field + '.license.id');
+            if (has(license, 'url')) result.license.url = publicURL(license.url, field + '.license.url', { sameOrigin: true });
+            if (has(license, 'policy')) result.license.policy = string(license.policy, 12, field + '.license.policy', /^(?:ok|conditional|unknown|restricted)$/);
+            if (has(license, 'obligations')) result.license.obligations = string(license.obligations, 300, field + '.license.obligations');
+        }
+        if (has(value, 'validatedAt')) result.validatedAt = string(value.validatedAt, 10, field + '.validatedAt', DAY_KEY);
+        if (has(value, 'validation')) {
+            const validation = object(value.validation, ['static', 'staticEnd', 'realtime'], field + '.validation');
+            result.validation = {};
+            if (has(validation, 'static')) result.validation.static = string(validation.static, 24, field + '.validation.static', /^[a-z-]+$/);
+            if (has(validation, 'staticEnd')) result.validation.staticEnd = string(validation.staticEnd, 10, field + '.validation.staticEnd', DAY_KEY);
+            if (has(validation, 'realtime')) {
+                const realtime = object(validation.realtime, Object.values(FEEDS), field + '.validation.realtime');
+                result.validation.realtime = {};
+                for (const [key, status] of Object.entries(realtime)) result.validation.realtime[key] = string(status, 24, field + '.validation.realtime.' + key, /^[a-z-]+$/);
+            }
+        }
+        if (has(value, 'preserve')) result.preserve = list(value.preserve, 32, field + '.preserve').map((item, i) => string(item, 80, field + '.preserve.' + i, /^[A-Za-z.]+$/));
         return result;
     }
 
@@ -416,7 +470,7 @@
         }
         if (has(root, 'icon')) result.icon = image(root.icon, 'icon', trusted);
         if (has(root, 'homepage')) result.homepage = publicURL(root.homepage, 'homepage');
-        const networks = list(root.networks, MAX_PACK_NETWORKS, 'networks');
+        const networks = list(root.networks, trusted ? MAX_OFFICIAL_PACK_NETWORKS : MAX_PACK_NETWORKS, 'networks');
         if (!networks.length) fail('networks', 'un pack contient au moins un réseau');
         result.networks = networks.map((path, index) => documentPath(path, 'networks.' + index));
         const vehicles = list(has(root, 'vehicleDefinitions') ? root.vehicleDefinitions : [], MAX_PACK_VEHICLE_FILES, 'vehicleDefinitions');
@@ -444,7 +498,7 @@
             });
             if (new Set(result.dependencies.map(item => item.id)).size !== result.dependencies.length) fail('dependencies', 'dépendance en double');
         }
-        if (new TextEncoder().encode(JSON.stringify(result)).length > MAX_PACK_FILE) fail('MBF', 'manifeste de pack trop volumineux');
+        if (new TextEncoder().encode(JSON.stringify(result)).length > (trusted ? MAX_OFFICIAL_PACK_FILE : MAX_PACK_FILE)) fail('MBF', 'manifeste de pack trop volumineux');
         return result;
     }
 
@@ -474,7 +528,8 @@
     function parseDocument(text, options = {}, expected) {
         const value = decodeText(text, MAX_VEHICLES_FILE);
         const type = documentType(value) || expected;
-        if (type && text.length > limits[type]) fail('MBF', 'fichier de plus de ' + Math.round(limits[type] / 1024) + ' Kio');
+        const limit = type === 'pack' && options.trusted ? MAX_OFFICIAL_PACK_FILE : limits[type];
+        if (type && text.length > limit) fail('MBF', 'fichier de plus de ' + Math.round(limit / 1024) + ' Kio');
         return validateDocument(value, options, expected);
     }
 
@@ -559,7 +614,7 @@
         }
     }
 
-    const api = { FORMAT, FORMAT_VERSION, MIME, PACK_MIME, MAX_FILE, MAX_VEHICLES_FILE, MAX_PACK_FILE, MAX_PLUGINS, MAX_PACK_NETWORKS,
+    const api = { FORMAT, FORMAT_VERSION, MIME, PACK_MIME, MAX_FILE, MAX_VEHICLES_FILE, MAX_PACK_FILE, MAX_OFFICIAL_PACK_FILE, MAX_PLUGINS, MAX_PACK_NETWORKS, MAX_OFFICIAL_PACK_NETWORKS,
         MAX_PACK_VEHICLE_FILES, MAX_PROFILES, MAX_VEHICLES, DEFAULT_NETWORK, FEEDS, FEATURES, PROPULSION, VEHICLE_TYPES, DOCUMENT_PATH,
         validate, parse, validateVehicles, validatePack, validateDocument, parseDocument, documentType, compareVersions,
         feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes, safeId, cleanText, identifier };

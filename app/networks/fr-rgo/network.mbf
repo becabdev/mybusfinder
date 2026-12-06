@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-rgo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "rgo",
+    "description": "Réseau Mobilifées",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Roche aux Fées Communauté · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.rgo.com/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Essé",
+    "area": "CC Roche aux Fées Communauté",
+    "region": "Bretagne",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#2DA4DD",
+    "map": {
+      "latitude": 47.94903,
+      "longitude": -1.40163,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.8203,
+        -1.5383,
+        47.975,
+        -1.2233
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.pysae.com/api/v4/groups/rgo-roche-aux-fees/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/rgo-roche-aux-fees/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "rgo"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-du-reseau-mobilifees-roche-aux-fees-communaute",
+      "id": "6b0ecf8d4446960a7a1a94af"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "tripUpdates": "empty",
+        "vehiclePositions": "empty"
+      }
+    }
+  }
+}

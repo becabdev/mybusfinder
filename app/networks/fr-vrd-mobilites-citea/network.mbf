@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-vrd-mobilites-citea",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "VRD Mobilités - CITEA",
+    "description": "Réseau urbain Citéa",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Valence Romans Mobilités · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.valenceromansmobilites.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Valence",
+    "area": "CA Valence Romans Agglo",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#525252",
+    "map": {
+      "latitude": 44.94508,
+      "longitude": 4.94066,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        44.8165,
+        4.6851,
+        45.1796,
+        5.1849
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/46bf6b5c-68c1-4198-a982-caeee88540a3"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/citea-valence-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/citea-valence-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Valence Romans Mobilités"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/ce-jeu-de-donnees-contient-la-liste-des-arrets-des-horaires-et-des-parcours-theoriques-du-reseau-de-transport-urbain-et-interurbain-de-vrm",
+      "id": "649c3cc8d773e2df916455c7"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270627",
+      "realtime": {
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

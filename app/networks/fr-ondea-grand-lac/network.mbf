@@ -1,0 +1,86 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-ondea-grand-lac",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Ondéa Grand Lac",
+    "description": "Réseau urbain Ondéa",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Ondéa - COMPAGNIE DE TRANSPORT DU LAC DU BOURGET-CTLB · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.ondea-bus.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Aix-les-Bains",
+    "area": "CA Grand Lac",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#32A8CF",
+    "map": {
+      "latitude": 45.70179,
+      "longitude": 5.90967,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        45.5936,
+        5.7914,
+        45.9196,
+        6.0059
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/ctlb-aix-les-bains/exports/pan.zip"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/ondea-aix-les-bains-gtfs-rt-alerts",
+        "refreshInterval": 60
+      },
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/ondea-aix-les-bains-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Ondéa Grand Lac"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/ctlb-donnees-theoriques-et-rt-aix-les-bains-lac-du-bourget",
+      "id": "6026675fc02b24d37069f81a"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270331",
+      "realtime": {
+        "serviceAlerts": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-mobivie",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Mobivie",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : VICHY COMMUNAUTE · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Yzeure",
+    "area": "CA Vichy Communauté",
+    "region": "Auvergne-Rhône-Alpes",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#EA4F5D",
+    "map": {
+      "latitude": 46.53695,
+      "longitude": 3.36333,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        46.0871,
+        3.2879,
+        46.63,
+        3.4664
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://h36.hanoverdisplays.com/keolis_vichy/gtfs/prod/GTFS_Prod_keolis_vichy.zip"
+    },
+    "gtfsRealtime": {
+      "tripUpdates": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/mobivie-vichy-gtfs-rt-trip-update",
+        "refreshInterval": 15
+      },
+      "vehiclePositions": {
+        "url": "https://proxy.transport.data.gouv.fr/resource/mobivie-vichy-gtfs-rt-vehicle-position",
+        "refreshInterval": 8
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Mobivie"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/mobivie-reseau-urbain-vichy-communaute",
+      "id": "647897201acf3f0714b69227"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270829",
+      "realtime": {
+        "tripUpdates": "ok",
+        "vehiclePositions": "ok"
+      }
+    }
+  }
+}

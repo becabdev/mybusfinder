@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-grasse-sillages-reseau-scolaire",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Grasse Sillages Réseau scolaire",
+    "description": "Réseau urbain et scolaire Sillages",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'agglomération du Pays de Grasse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://sillages.paysdegrasse.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Grasse",
+    "area": "CA du Pays de Grasse",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 43.64469,
+      "longitude": 6.92394,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.5759,
+        6.6479,
+        43.8573,
+        6.9782
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/1580b34b-8ebe-42b1-b75c-a4ae41d579b7"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Grasse Sillages Réseau scolaire"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/lignes-regulieres-de-transports-sillages-en-pays-de-grasse-urbain-et-scolaire",
+      "id": "5bc59247634f417c808580b3"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "_comment": "Licences vérifiées manuellement, indexées par la valeur brute publiée par le catalogue source. Chaque entrée cite la page lue et la date de lecture. Une source absente de ce fichier et non reconnue reste « unknown » et n'est jamais intégrée automatiquement.",
+  "https://nap.transportes.gob.es/licencia-datos": {
+    "id": "ES-MITRAMS-LDA", "name": "Licencia de datos abiertos MITRAMS", "url": "https://nap.transportes.gob.es/licencia-datos", "policy": "conditional",
+    "credit": "Powered by MITRAMS", "obligations": "Citer MITRAMS (« Powered by MITRAMS » avec lien) ; données à jour ; partage sous la même licence ; la licence du producteur prévaut si plus stricte.",
+    "verified": { "on": "2026-12-05", "quote": "permiten la reutilización de los documentos sometidos a ellas para fines comerciales y no comerciales" }
+  },
+  "https://www.crtm.es/licencia-de-uso": {
+    "id": "ES-CRTM", "name": "Licencia de datos estáticos del CRTM", "url": "https://www.crtm.es/licencia-de-uso", "policy": "conditional",
+    "credit": "Powered by CRTM", "obligations": "Citer le CRTM (« Powered by CRTM » avec lien) ; partage sous la même licence ; métadonnées de mise à jour conservées.",
+    "verified": { "on": "2026-12-05", "quote": "para fines comerciales y no comerciales" }
+  },
+  "http://www.crtm.es/licencia-de-uso": {
+    "id": "ES-CRTM", "name": "Licencia de datos estáticos del CRTM", "url": "https://www.crtm.es/licencia-de-uso", "policy": "conditional",
+    "credit": "Powered by CRTM", "obligations": "Citer le CRTM (« Powered by CRTM » avec lien) ; partage sous la même licence ; métadonnées de mise à jour conservées.",
+    "verified": { "on": "2026-12-05", "quote": "para fines comerciales y no comerciales" }
+  },
+  "https://www.nvbw.de/open-data/fahrplandaten/fahrplandaten-mit-liniennetz": {
+    "id": "DL-DE-BY-2.0", "name": "Datenlizenz Deutschland – Namensnennung 2.0 (tracés ODbL)", "url": "https://www.govdata.de/dl-de/by-2-0", "policy": "conditional",
+    "credit": "Datensatz der NVBW GmbH", "obligations": "Mention « Datensatz der NVBW GmbH » ; shapes.txt sous ODbL (© OpenStreetMap-Mitwirkende).",
+    "verified": { "on": "2026-12-05", "quote": "Dieser Datensatz wird bereitgestellt unter der Lizenz „Datenlizenz Deutschland – Namensnennung – Version 2.0“." }
+  },
+  "https://www.nvbw.de/open-data/lizenz": {
+    "id": "DL-DE-BY-2.0", "name": "Datenlizenz Deutschland – Namensnennung 2.0 (tracés ODbL)", "url": "https://www.govdata.de/dl-de/by-2-0", "policy": "conditional",
+    "credit": "Datensatz der NVBW GmbH", "obligations": "Mention « Datensatz der NVBW GmbH » ; shapes.txt sous ODbL (© OpenStreetMap-Mitwirkende).",
+    "verified": { "on": "2026-12-05", "quote": "Dieser Datensatz wird bereitgestellt unter der Lizenz „Datenlizenz Deutschland – Namensnennung – Version 2.0“." }
+  },
+  "https://www.transportforireland.ie/transitData/PT_Data.html": {
+    "id": "CC-BY-4.0", "name": "Creative Commons BY 4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "policy": "ok",
+    "credit": "National Transport Authority",
+    "verified": { "on": "2026-12-05", "quote": "This data is licensed under CC BY 4.0 and is attributed to the National Transport Authority." }
+  },
+  "https://data.belgianmobility.io/en/terms.html": {
+    "id": "CC-BY-4.0", "name": "Creative Commons BY 4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "policy": "ok",
+    "verified": { "on": "2026-12-05", "quote": "This license allows free reuse — including commercial — provided that attribution is given" }
+  },
+  "https://opentransportdata.swiss/en/terms-of-use/#Definitions": {
+    "id": "CH-OTD", "name": "Conditions d'utilisation opentransportdata.swiss", "url": "https://opentransportdata.swiss/en/terms-of-use/", "policy": "conditional",
+    "credit": "Source : opentransportdata.swiss", "obligations": "Citer opentransportdata.swiss comme source ; données mises à jour régulièrement.",
+    "verified": { "on": "2026-12-05", "quote": "The data obtained can be processed, analysed and published, including incorporating additional data." }
+  },
+  "https://pid.cz/o-systemu/opendata/": {
+    "id": "CC-BY-4.0", "name": "Creative Commons BY 4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "policy": "ok",
+    "credit": "PID (ROPID)",
+    "verified": { "on": "2026-12-05", "quote": "Licence Creative Commons Uveďte původ 4.0 Mezinárodní" }
+  },
+  "https://www.vrs.de/fahren/fahrplanauskunft/opendata-/-openservice": {
+    "id": "DL-DE-ZERO-2.0", "name": "Datenlizenz Deutschland Zero 2.0", "url": "https://www.govdata.de/dl-de/zero-2-0", "policy": "ok",
+    "verified": { "on": "2026-12-05", "quote": "Diese können unter der Datenlizenz Deutschland Zero Version 2.0 verwendet werden." }
+  },
+  "https://gtfs.be/": {
+    "id": "GTFS-BE", "name": "GTFS.be (données ouvertes, licences des producteurs)", "url": "https://gtfs.be/", "policy": "conditional",
+    "credit": "Data gegenereerd door GTFS.be", "obligations": "Mention GTFS.be et des producteurs d'origine ; tracés SNCF Réseau sous ODbL.",
+    "verified": { "on": "2026-12-05", "quote": "Open data, vrij te gebruiken." }
+  }
+}

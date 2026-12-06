@@ -1,0 +1,88 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-cmonbus-ca-luberon-monts-de-vaucluse",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "CmonBus · CA Luberon Monts de Vaucluse",
+    "description": "Réseau urbain Cmonbus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : CA Luberon Monts de Vaucluse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.luberonmontsdevaucluse.fr/agglomeration/c-mon-bus",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Cavaillon",
+    "area": "CA Luberon Monts de Vaucluse",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#8D4CBF",
+    "map": {
+      "latitude": 43.83786,
+      "longitude": 5.04137,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        43.8162,
+        5.0063,
+        43.8826,
+        5.1055
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://app.pysae.com/api/v2/groups/cavaillon/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://app.pysae.com/api/v2/groups/cavaillon/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Cmonbus – LMV"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-reseau-cmonbus",
+      "id": "68c3dc0495a8ecbfd7f4819c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

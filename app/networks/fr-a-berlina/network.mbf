@@ -1,0 +1,72 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-a-berlina",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "A Berlina",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Collectivité de Corse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://cc-sudcorse.fr/a-berlina-transports-sud-corse/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Porto-Vecchio",
+    "area": "Corse-du-Sud",
+    "region": "Corse",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#4E7B3B",
+    "map": {
+      "latitude": 41.568,
+      "longitude": 9.27363,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        41.3894,
+        9.0132,
+        41.6989,
+        9.3476
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/a84de823-7cb2-4d87-917e-e2dda306d280"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "A Berlina"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-transport-horaires-des-lignes-de-la-communaute-de-communes-corse-du-sud-a-berlina",
+      "id": "64269d3ffdf344361a751199"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20301231",
+      "realtime": {}
+    }
+  }
+}

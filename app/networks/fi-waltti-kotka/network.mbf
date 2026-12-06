@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fi-waltti-kotka",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Waltti - Kotka",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC-BY-4.0",
+    "attribution": "Données : Waltti - Kotka · via Mobility Database · Creative Commons BY 4.0",
+    "website": "https://jonnejaminne.fi/",
+    "dataLicense": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "network": {
+    "city": "Kotka",
+    "region": "Kymenlaakso",
+    "country": "FI",
+    "timezone": "Europe/Helsinki",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 60.53346,
+      "longitude": 26.93577,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        60.4371,
+        26.5445,
+        60.7354,
+        27.3417
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://tvv.fra1.digitaloceanspaces.com/217.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Liikenne Vuorela Oy / Kotkan Seudun Liikenne",
+      "Kotkan Seudun Liikenne / Oy Pohjolan liikenne Ab",
+      "Kotkan Seudun Liikenne / KYMEN CHARTERLINE",
+      "Kotkan Seudun Liikenne / Taksikuljetukset Harri Vuolle Oy"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1127",
+      "id": "mdb-1127"
+    },
+    "license": {
+      "id": "CC-BY-4.0",
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270106",
+      "realtime": {}
+    }
+  }
+}

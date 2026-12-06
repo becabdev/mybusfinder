@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-transcove",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "TransCoVe",
+    "description": "Réseau urbain Trans'CoVe",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'Agglomération Ventoux Comtat Venaissin · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Carpentras",
+    "area": "CA Ventoux-Comtat-Venaissin (COVE)",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr-fr",
+    "defaultColor": "#FF0080",
+    "map": {
+      "latitude": 44.0649,
+      "longitude": 5.05484,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.978,
+        4.9731,
+        44.2074,
+        5.2396
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.datasud.fr/fr/dataset/datasets/2268/resource/7220/download/"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "TRANSCOVE"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-de-transport-transcove-de-la-communaute-dagglomeration-ventoux-comtat-venaissin",
+      "id": "5d155dbe9ce2e7713bf50c0e"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

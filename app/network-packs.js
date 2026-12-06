@@ -14,6 +14,8 @@
     const MAX_ARCHIVE_ENTRIES = 160;
     const MAX_EXPANDED = 6 * 1024 * 1024;
     const MAX_BUNDLE = 900 * 1024;
+    // pack.php: the official pack and its network documents (several hundred networks with the generated ones).
+    const MAX_OFFICIAL_BUNDLE = 4 * 1024 * 1024;
     const MAX_PACKS = 10;
     const MAX_CACHED_VEHICLE_FILES = 8;
     const REQUEST_TIMEOUT = 8000;
@@ -83,7 +85,7 @@
     async function readOfficialBundle(registry, options) {
         if (!registry.bundle) return null;
         try {
-            const value = JSON.parse(await readText(registry.base + registry.bundle, { ...options, limit: 512 * 1024 }));
+            const value = JSON.parse(await readText(registry.base + registry.bundle, { ...options, limit: MAX_OFFICIAL_BUNDLE }));
             return value && typeof value.pack === 'object' && value.documents && typeof value.documents === 'object' ? value : null;
         } catch (error) {
             if (options.signal?.aborted) throw error;
@@ -92,7 +94,7 @@
     }
 
     async function readSeparately(registry, options) {
-        const manifest = P.parseDocument(await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_PACK_FILE }), { trusted: true }, 'pack');
+        const manifest = P.parseDocument(await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_OFFICIAL_PACK_FILE }), { trusted: true }, 'pack');
         const documents = {};
         // HTTP/2 multiplexes these small requests on one connection: no artificial batching.
         await pool(manifest.networks, 24, async path => {
@@ -699,13 +701,15 @@
         for (const pack of packs) {
             const info = packInfo(pack);
             for (const { document } of pack.networks) {
-                entries.push({
+                const entry = {
                     id: document.id, signature: 'official:' + fingerprint(document),
                     name: document.metadata.name, region: region(document), location: mapPosition(document),
                     areas: document.network.coverage, alerts: !!P.feedFor(document, 'servicealerts'), feeds: proxyFeeds(document),
                     logo: document.network.logo ? pack.base + document.network.logo : null,
                     logoWhite: document.network.logoWhite ? pack.base + document.network.logoWhite : null, document, pack: info, packSource: pack
-                });
+                };
+                if (document.catalog) catalogEntry(entry);
+                entries.push(entry);
             }
         }
         return entries;
@@ -734,6 +738,35 @@
 
     function individualEntries(records) {
         return records.map(record => communityEntry(record.plugin, record, null, null));
+    }
+
+    // ---------------------------------------------------------------- Generated networks (tools/mbf-catalog)
+
+    // Networks discovered in the open data catalogues are ordinary networks of the official pack (one directory per
+    // network, {id}/network.mbf and the same proxy-cors feed stubs). Their document carries an optional `catalog`
+    // block: the network settings show what it gives (capabilities, operators, places) and the map engine preloads
+    // these networks only near the view (entry.catalog, see multi-network.js).
+    let countryNames;
+    function countryName(code) {
+        try { countryNames ||= new Intl.DisplayNames([scope.navigator?.language || 'fr', 'fr'], { type: 'region' }); return countryNames.of(code) || code; }
+        catch { return code; }
+    }
+
+    function catalogEntry(entry) {
+        const { document } = entry;
+        const capabilities = document.catalog?.capabilities || {};
+        const network = document.network;
+        const area = network.area && !/,.*,/.test(network.area) ? network.area : '';
+        entry.color = network.defaultColor || null;
+        entry.hasPositions = !!P.feedFor(document, 'vehpos');
+        entry.region = [area || network.city, network.region, network.country === 'FR' ? '' : countryName(network.country)].filter(Boolean).join(' · ');
+        entry.catalog = {
+            level: capabilities.level || 'D', location: entry.hasPositions ? 'gps' : 'estimated', realtime: !!P.feedFor(document, 'tripupdate'),
+            operator: (document.catalog?.operators || []).slice(0, 3).join(', '), modes: document.catalog?.modes || [], country: network.country,
+            countryName: countryName(network.country), regionName: network.region || '', city: area || network.city || '',
+            town: network.city && network.city !== area ? network.city : ''
+        };
+        return entry;
     }
 
     const api = { OFFICIAL, SNAPSHOT_KEY, MAX_ARCHIVE, MAX_BUNDLE, MAX_PACKS, isOfficialPack, loadOfficial, validateBundle, bundleNetworks,

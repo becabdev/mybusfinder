@@ -1,0 +1,75 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-fluo-grand-est-aube",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Fluo Grand Est · Aube",
+    "description": "Réseau interurbain Fluo Grand-Est - Aube (10)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Fluo Grand Est · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.fluo.grandest.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Parres-aux-Tertres",
+    "area": "Aube",
+    "region": "Grand Est",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#191998",
+    "map": {
+      "latitude": 48.28881,
+      "longitude": 4.14192,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        47.8643,
+        3.3025,
+        48.6746,
+        4.7936
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/80415/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Fluo Grand Est 10"
+    ],
+    "modes": [
+      "coach",
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/offre-de-transport-du-reseau-fluo-grand-est-aube-10",
+      "id": "63b4c3d25a09dd67fc9dde9b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270630",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-lisatis",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "LISATIS",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : SPL D'UN POINT A L'AUTRE · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.tarn.fr/mon-territoire/me-deplacer/transports",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Lavaur",
+    "area": "Lavaur",
+    "region": "Occitanie",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#2E5692",
+    "map": {
+      "latitude": 43.70036,
+      "longitude": 1.8123,
+      "zoom": 14
+    },
+    "coverage": [
+      [
+        43.6816,
+        1.7962,
+        43.7125,
+        1.8289
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://zenbus.net/gtfs/static/download.zip?dataset=lavaur"
+    },
+    "gtfsRealtime": {
+      "serviceAlerts": {
+        "url": "https://zenbus.net/gtfs/rt/poll.proto?dataset=lavaur",
+        "refreshInterval": 60
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Tarn mobilite"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-de-transport-urbain-lisatis",
+      "id": "6a3b7f4b40d43d3e99be5343"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270828",
+      "realtime": {
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

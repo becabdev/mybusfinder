@@ -1,0 +1,83 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-filibus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Filibus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Filibus - Chartres Métropole Transports · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Chartres",
+    "area": "CA Chartres Métropole",
+    "region": "Centre-Val de Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#99CC00",
+    "map": {
+      "latitude": 48.44012,
+      "longitude": 1.48037,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        48.2808,
+        1.3,
+        48.5694,
+        1.666
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/8d4c3e5c-1702-4649-b47a-b16c6016dcc6"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://gtfs.bus-tracker.fr/gtfs-rt/chartres",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Filibus"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/reseau-filibus",
+      "id": "5d307087634f4152aca84a8b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270702",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok"
+      }
+    }
+  }
+}

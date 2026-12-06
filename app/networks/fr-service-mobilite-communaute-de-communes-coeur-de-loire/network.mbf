@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-service-mobilite-communaute-de-communes-coeur-de-loire",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Service mobilité - Communauté de communes Cœur de Loire",
+    "description": "Réseau urbain Papillon",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes Cœur de Loire · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.coeurdeloire.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Cosne-Cours-sur-Loire",
+    "area": "CC Coeur de Loire",
+    "region": "Bourgogne-Franche-Comté",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "defaultColor": "#E50A61",
+    "map": {
+      "latitude": 47.4057,
+      "longitude": 2.92814,
+      "zoom": 13
+    },
+    "coverage": [
+      [
+        47.3537,
+        2.8992,
+        47.4369,
+        2.9826
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.pysae.com/api/v4/groups/coeur-de-loire/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/coeur-de-loire/gtfs-rt",
+        "refreshInterval": 15,
+        "entities": [
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Service mobilité - Communauté de communes Cœur de Loire"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "C",
+      "vehicleLocation": "none",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/donnees-du-reseau-de-bus-papillon-a-cosne-cours-sur-loire",
+      "id": "698db559cc87c3cf7bded873"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

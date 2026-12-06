@@ -1,5 +1,9 @@
 <?php
 if (!isset($networkProxyDir, $url)) { http_response_code(404); exit; }
+require_once __DIR__ . '/mbf-http.php';
+require_once __DIR__ . '/mbf-runtime.php';
+if (!defined('MBF_GTFS_MAX_ARCHIVE')) define('MBF_GTFS_MAX_ARCHIVE', 300 * 1024 * 1024);
+if (!defined('MBF_GTFS_MAX_EXPANDED')) define('MBF_GTFS_MAX_EXPANDED', 4 * 1024 * 1024 * 1024);
 @ini_set('memory_limit', '1024M');
 set_time_limit(180);
 
@@ -163,8 +167,21 @@ function gtfsIndexShapes($path) {
 function gtfsBuild($zipPath, $path) {
     if (!mkdir($path)) throw new RuntimeException('Création du cache GTFS impossible');
     $zip = new ZipArchive();
-    if ($zip->open($zipPath, ZipArchive::CHECKCONS) !== true) throw new RuntimeException('Archive GTFS invalide');
+    $opened = $zip->open($zipPath, ZipArchive::CHECKCONS);
+    // Some producers' ZIP writers leave local headers slightly different from the central directory (ER_INCONS)
+    // while the content is intact: such an archive is read normally; libzip still checks the CRC and size of every
+    // entry on extraction, and the guards below do not depend on this check.
+    if ($opened === ZipArchive::ER_INCONS) $opened = $zip->open($zipPath);
+    if ($opened !== true) throw new RuntimeException('Archive GTFS invalide');
     try {
+        // Only these fixed root names are ever extracted (no path from the archive is used: no Zip Slip), and their
+        // declared expanded size is bounded before extraction (zip bombs).
+        $expanded = 0;
+        foreach (['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies', 'shapes'] as $name) {
+            $stat = $zip->statName($name . '.txt');
+            if ($stat !== false) $expanded += (int)$stat['size'];
+        }
+        if ($expanded > MBF_GTFS_MAX_EXPANDED) throw new RuntimeException('GTFS décompressé trop volumineux');
         foreach (['agency', 'routes', 'stops', 'trips', 'calendar', 'calendar_dates', 'stop_times', 'frequencies'] as $name) {
             $file = $name . '.txt';
             if ($zip->locateName($file) === false) {
@@ -478,6 +495,163 @@ function gtfsStopJourneys($feed, $stops, $services, $extraTrips, $routeFilter) {
     return (object)$result;
 }
 
+// Seconds since the start of the service day ("25:10:00" → 90600), null when absent or invalid.
+function gtfsSeconds($time) {
+    if (!is_string($time) || !preg_match('/^(\d{1,3}):([0-5]\d):([0-5]\d)$/D', trim($time), $match)) return null;
+    return (int)$match[1] * 3600 + (int)$match[2] * 60 + (int)$match[3];
+}
+
+// Timeline of every trip, for the networks that publish no vehicle positions (the application estimates them from
+// the timetable): timeline.ndjson holds one line per trip (route, direction, headsign, shape, stop times in seconds,
+// frequencies), timeline.idx one line per trip "service \t first second \t last second \t offset \t length", read as
+// a stream so that a large network is never decoded as a whole. Built once per cache generation, on first use.
+function gtfsTimeline($path) {
+    $index = $path . '/timeline.idx';
+    if (is_file($index)) return $index;
+    $lock = fopen($path . '/timeline.lock', 'c');
+    if (!$lock) throw new RuntimeException('Verrou des horaires indisponible');
+    try {
+        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou des horaires indisponible');
+        clearstatcache(true, $index);
+        if (!is_file($index)) gtfsBuildTimeline($path);
+    } finally {
+        fclose($lock);
+    }
+    return $index;
+}
+
+function gtfsBuildTimeline($path) {
+    $meta = [];
+    foreach (gtfsRows($path . '/trips.txt') as $row) {
+        $id = $row['trip_id'] ?? '';
+        if ($id === '' || ($row['route_id'] ?? '') === '') continue;
+        // One compact string per trip: a large network keeps hundreds of thousands of them during the build.
+        $meta[$id] = gtfsJson([$row['route_id'], $row['service_id'] ?? '', $row['direction_id'] ?? '', $row['trip_headsign'] ?? '', $row['shape_id'] ?? '']);
+    }
+    $frequencies = is_file($path . '/frequencies.json') ? gtfsRead($path . '/frequencies.json') : [];
+    $lines = tempnam($path, 'timeline-');
+    $indexes = tempnam($path, 'timeline-');
+    if ($lines === false || $indexes === false) throw new RuntimeException('Fichier temporaire GTFS indisponible');
+    $out = $idx = null;
+    try {
+        $out = fopen($lines, 'wb');
+        $idx = fopen($indexes, 'wb');
+        if (!$out || !$idx) throw new RuntimeException('Index horaire non inscriptible');
+        $offset = 0;
+        // The stop times are already split by route (stops-{bucket}.ndjson): one bucket in memory at a time.
+        foreach (glob($path . '/stops-*.ndjson') as $bucket) {
+            $trips = [];
+            $rows = fopen($bucket, 'r');
+            if (!$rows) throw new RuntimeException('Index des horaires illisible');
+            try {
+                while (($line = fgets($rows)) !== false) {
+                    $record = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                    if (!isset($meta[$record[1]])) continue;
+                    $trips[$record[1]] = ($trips[$record[1]] ?? '') . $line;
+                }
+            } finally {
+                fclose($rows);
+            }
+            foreach ($trips as $trip => $text) {
+                $stops = [];
+                foreach (explode("\n", rtrim($text, "\n")) as $line) {
+                    $record = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                    $distance = $record[9] ?? '';
+                    $stops[(int)$record[3]] = [(string)$record[2], (int)$record[3], gtfsSeconds($record[4]), gtfsSeconds($record[5]),
+                        is_numeric($distance) && is_finite((float)$distance) ? (float)$distance : null, (string)$record[6], (string)$record[7]];
+                }
+                ksort($stops, SORT_NUMERIC);
+                $stops = array_values($stops);
+                $first = $last = null;
+                foreach ($stops as $stop) {
+                    foreach ([$stop[2], $stop[3]] as $time) {
+                        if ($time === null) continue;
+                        $first = $first === null ? $time : min($first, $time);
+                        $last = $last === null ? $time : max($last, $time);
+                    }
+                }
+                if ($first === null || count($stops) < 2) continue;
+                $slots = [];
+                foreach ($frequencies[$trip] ?? [] as $slot) {
+                    $start = gtfsSeconds($slot['start_time'] ?? '');
+                    $end = gtfsSeconds($slot['end_time'] ?? '');
+                    $headway = (int)($slot['headway_secs'] ?? 0);
+                    if ($start !== null && $end !== null && $end > $start && $headway > 0) $slots[] = [$start, $end, $headway];
+                }
+                [$route, $service, $direction, $headsign, $shape] = json_decode($meta[$trip], true);
+                $span = [$first, $last];
+                if ($slots) {
+                    // Frequency-based trip: its stop times are a template, run from each slot start to its end.
+                    $span = [min(array_column($slots, 0)), max(array_column($slots, 1)) + $last - $first];
+                }
+                $text = gtfsJson([(string)$trip, $route, $direction, $headsign, $shape, $stops, $slots ?: null]) . "\n";
+                if (fwrite($out, $text) !== strlen($text)) throw new RuntimeException('Écriture de l’index horaire impossible');
+                $row = rawurlencode((string)$service) . "\t" . $span[0] . "\t" . $span[1] . "\t" . $offset . "\t" . (strlen($text) - 1) . "\n";
+                if (fwrite($idx, $row) !== strlen($row)) throw new RuntimeException('Écriture de l’index horaire impossible');
+                $offset += strlen($text);
+            }
+            unset($trips);
+        }
+        $closed = [fclose($out), fclose($idx)];
+        $out = $idx = null;
+        if (in_array(false, $closed, true)) throw new RuntimeException('Écriture de l’index horaire incomplète');
+        // The index is published last: its presence means the timeline is complete.
+        if (!rename($lines, $path . '/timeline.ndjson') || !rename($indexes, $path . '/timeline.idx')) {
+            throw new RuntimeException('Publication de l’index horaire impossible');
+        }
+    } finally {
+        if (is_resource($out)) fclose($out);
+        if (is_resource($idx)) fclose($idx);
+        if (is_file($lines)) unlink($lines);
+        if (is_file($indexes)) unlink($indexes);
+    }
+}
+
+// Trips running on the given service days around the given moment. $days: [['seconds' => seconds since the start of
+// that service day, 'services' => active service ids], ...]; a trip is returned when its span meets
+// [seconds - $before, seconds + $after]. Each result carries the index of its day ("d") and its timeline line ("t").
+function gtfsActiveTrips($feed, $days, $before, $after, $limit) {
+    $wanted = [];
+    foreach ($days as $position => $day) {
+        foreach ($day['services'] as $service) $wanted[rawurlencode($service)][] = $position;
+    }
+    $rows = fopen(gtfsTimeline($feed), 'r');
+    if (!$rows) throw new RuntimeException('Index horaire illisible');
+    $selected = [];
+    $truncated = false;
+    try {
+        while (($line = fgets($rows)) !== false) {
+            $tab = strpos($line, "\t");
+            $service = substr($line, 0, $tab);
+            if (!isset($wanted[$service])) continue;
+            [, $first, $last, $offset, $length] = explode("\t", rtrim($line, "\n"));
+            foreach ($wanted[$service] as $position) {
+                $seconds = $days[$position]['seconds'];
+                if ((int)$first > $seconds + $after || (int)$last < $seconds - $before) continue;
+                if (count($selected) >= $limit) {
+                    $truncated = true;
+                    break 2;
+                }
+                $selected[] = [$position, (int)$offset, (int)$length];
+            }
+        }
+    } finally {
+        fclose($rows);
+    }
+    $file = fopen($feed . '/timeline.ndjson', 'rb');
+    if (!$file) throw new RuntimeException('Index horaire illisible');
+    $items = [];
+    try {
+        foreach ($selected as [$position, $offset, $length]) {
+            if (fseek($file, $offset) !== 0) throw new RuntimeException('Index horaire illisible');
+            $items[] = '{"d":' . $position . ',"t":' . fread($file, $length) . '}';
+        }
+    } finally {
+        fclose($file);
+    }
+    return '{"truncated":' . ($truncated ? 'true' : 'false') . ',"trips":[' . implode(',', $items) . ']}';
+}
+
 function gtfsCacheNeedsRefresh($cache, $feed) {
     if (!is_file($feed . '/core.json')) return true;
     if (time() - filemtime($feed . '/core.json') < 4 * 86400 && is_file($feed . '/shape-index-ready')) return false;
@@ -508,19 +682,15 @@ function gtfsRefresh($cache, $feed, $url) {
         if (!is_dir($feed) && is_file($legacyZip) && time() - filemtime($legacyZip) < 4 * 86400) {
             $archive = $legacyZip;
         } else {
-            $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20]]));
-            if (!$source) throw new RuntimeException('Téléchargement GTFS impossible');
+            // Hardened download (public HTTPS only, checked redirects, bounded size); see mbf-http.php.
             try {
-                $target = fopen($temporary, 'wb');
-                if (!$target) throw new RuntimeException('Archive GTFS non inscriptible');
-                try {
-                    if (!stream_copy_to_stream($source, $target)) throw new RuntimeException('Archive GTFS vide');
-                } finally {
-                    fclose($target);
-                }
-            } finally {
-                fclose($source);
+                $response = mbf_http_fetch($url, ['file' => $temporary, 'timeout' => 150, 'maxBytes' => MBF_GTFS_MAX_ARCHIVE]);
+            } catch (Throwable $error) {
+                throw new RuntimeException('Téléchargement GTFS impossible (' . $error->getMessage() . ')', 0, $error);
             }
+            $GLOBALS['mbfGtfsDownload'] = ['upstream' => $response['status'], 'bytes' => $response['size'] ?? null];
+            if ($response['status'] < 200 || $response['status'] >= 300) throw new RuntimeException('Téléchargement GTFS impossible (HTTP ' . $response['status'] . ')');
+            if (!$response['size']) throw new RuntimeException('Archive GTFS vide');
             $archive = $temporary;
         }
         gtfsRemoveGeneration($next);
@@ -534,7 +704,8 @@ function gtfsRefresh($cache, $feed, $url) {
         gtfsRemoveGeneration($previous);
     } catch (Throwable $error) {
         if (!is_file($feed . '/core.json')) throw $error;
-        error_log('GTFS conservé après échec de mise à jour : ' . $error->getMessage());
+        // The last valid cache stays in service.
+        mbf_log('gtfs-refresh-failed', $GLOBALS['mbfNetwork'] ?? 'unknown', ['kept' => true, 'cause' => $error->getMessage()] + ($GLOBALS['mbfGtfsDownload'] ?? []));
     } finally {
         gtfsRemoveGeneration($next);
         if (is_file($temporary)) unlink($temporary);
@@ -542,34 +713,76 @@ function gtfsRefresh($cache, $feed, $url) {
 }
 
 if (!isset($_GET['action'])) {
-    $headers = isset($_SERVER['HTTP_X_CONTENT_ONLY_HEADER']) ? 'Range: bytes=0-51200' : '';
-    $source = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 20, 'header' => $headers]]));
-    if (!$source) {
-        http_response_code(502);
+    // Raw archive pass-through (historical clients). Disabled for the catalogue networks, whose archives are only
+    // served through the indexed actions below.
+    if (!empty($gtfsNoPassthrough)) {
+        http_response_code(400);
         exit;
     }
-    header('Content-Type: application/zip');
-    fpassthru($source);
-    fclose($source);
+    $partial = isset($_SERVER['HTTP_X_CONTENT_ONLY_HEADER']);
+    $sent = false;
+    try {
+        $response = mbf_http_fetch($url, [
+            'timeout' => 60, 'maxBytes' => $partial ? 51201 : MBF_GTFS_MAX_ARCHIVE, 'headers' => $partial ? ['Range: bytes=0-51200'] : [],
+            'write' => function ($chunk) use (&$sent) {
+                if (!$sent) { header('Content-Type: application/zip'); $sent = true; }
+                echo $chunk;
+            }
+        ]);
+        if (!$sent && ($response['status'] < 200 || $response['status'] >= 300)) http_response_code(502);
+    } catch (Throwable $error) {
+        if (!$sent) http_response_code(502);
+    }
     exit;
 }
 
 header('Content-Type: application/json');
 $lock = null;
+$buildSlot = null;
+$mbfNetwork = mbf_network_id($networkProxyDir);
+// Answer of a request that cannot be served now: the client retries after the given delay (multi-network.js).
+function gtfsUnavailable(string $reason, int $retryAfter): void
+{
+    http_response_code(503);
+    header('Retry-After: ' . $retryAfter);
+    header('Cache-Control: no-store');
+    echo gtfsJson(['error' => 'Données GTFS indisponibles', 'reason' => $reason]);
+}
 try {
-    $cache = $networkProxyDir . '/cache';
-    if (!is_dir($cache) && !@mkdir($cache, 0755, true) && !is_dir($cache)) {
-        throw new RuntimeException('Cache GTFS indisponible');
-    }
+    if (!is_string($url) || $url === '') throw new RuntimeException('feed-not-configured');
+    $cache = mbf_cache_dir($networkProxyDir, 'gtfs');
     $lock = fopen($cache . '/gtfs.lock', 'c');
     $feed = $cache . '/feed';
     if (!$lock || !flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
     if (gtfsCacheNeedsRefresh($cache, $feed)) {
-        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
-        clearstatcache();
-        gtfsRefresh($cache, $feed, $url);
-        if (!flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
-        clearstatcache();
+        $cold = !is_file($feed . '/core.json');
+        // Downloads and indexations are bounded for the whole server. A cold network waits for a slot (the client
+        // retries); a network with a valid cache keeps serving it and refreshes later.
+        $buildSlot = mbf_build_slot();
+        if (!$buildSlot && $cold) {
+            mbf_log('gtfs-busy', $mbfNetwork, ['action' => $_GET['action'] ?? '']);
+            gtfsUnavailable('busy', 20);
+            exit;
+        }
+        if ($buildSlot) {
+            if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou GTFS indisponible');
+            clearstatcache();
+            // A build outlives a client that gives up (proxy timeout): the next request finds the result.
+            ignore_user_abort(true);
+            $started = microtime(true);
+            $hadCache = is_file($feed . '/core.json');
+            gtfsRefresh($cache, $feed, $url);
+            clearstatcache();
+            if (!$hadCache || filemtime($feed . '/core.json') >= (int)$started) {
+                mbf_log('gtfs-built', $mbfNetwork, ['cold' => !$hadCache, 'host' => mbf_host($url), 'ms' => (int)round((microtime(true) - $started) * 1000),
+                    'core_bytes' => @filesize($feed . '/core.json')] + ($GLOBALS['mbfGtfsDownload'] ?? []));
+            }
+            flock($buildSlot, LOCK_UN);
+            fclose($buildSlot);
+            $buildSlot = null;
+            if (!flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
+            clearstatcache();
+        }
     }
     $revision = (string)filemtime($feed . '/core.json');
     header('X-GTFS-Revision: ' . $revision);
@@ -662,6 +875,43 @@ try {
             }
             echo $data;
             break;
+        case 'active_trips':
+            // Positions estimated from the timetable (networks without vehicle positions).
+            $query = json_decode(file_get_contents('php://input', false, null, 0, 1024 * 1024), true);
+            $days = $query['days'] ?? null;
+            $before = $query['before'] ?? null;
+            $after = $query['after'] ?? null;
+            $valid = is_array($days) && count($days) >= 1 && count($days) <= 8 && is_int($before) && is_int($after) &&
+                $before >= 0 && $before <= 7200 && $after >= 0 && $after <= 7200;
+            $services = 0;
+            foreach ($valid ? $days : [] as $day) {
+                $valid = $valid && is_array($day) && is_int($day['seconds'] ?? null) && $day['seconds'] >= 0 && $day['seconds'] <= 8 * 86400 &&
+                    is_array($day['services'] ?? null) && count(array_filter($day['services'], 'is_string')) === count($day['services']);
+                $services += $valid ? count($day['services']) : 0;
+            }
+            if (!$valid || $services > 20000) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Recherche de courses invalide']);
+                break;
+            }
+            $days = array_values(array_map(fn($day) => ['seconds' => $day['seconds'], 'services' => array_values($day['services'])], $days));
+            // Users of a network ask for the same minute: one answer per request for a minute, shared on disk.
+            $key = $feed . '/active-' . sha1(gtfsJson([$days, $before, $after])) . '.json';
+            $data = is_file($key) && time() - filemtime($key) < 60 ? file_get_contents($key) : false;
+            if ($data === false) {
+                $data = gtfsActiveTrips($feed, $days, $before, $after, 6000);
+                foreach (glob($feed . '/active-*.json') ?: [] as $old) {
+                    if (time() - @filemtime($old) > 120) @unlink($old);
+                }
+                try { gtfsWrite($key, $data); } catch (Throwable $error) { /* Served without the shared copy. */ }
+            }
+            header('Vary: Accept-Encoding');
+            if (gtfsAcceptsGzip()) {
+                header('Content-Encoding: gzip');
+                $data = gzencode($data, 5);
+            }
+            echo $data;
+            break;
         case 'stop_times_by_trips':
             $ids = $_POST['trip_id'] ?? ($_POST['trip_ids'] ?? $_GET['trip_ids'] ?? '');
             if (is_string($ids)) $ids = explode(',', $ids);
@@ -715,9 +965,15 @@ try {
             echo gtfsJson(['error' => 'Action invalide']);
     }
 } catch (Throwable $error) {
-    error_log('GTFS : ' . $error->getMessage());
-    http_response_code(503);
-    echo gtfsJson(['error' => 'Données GTFS indisponibles']);
+    $message = $error->getMessage();
+    // Cause given to the client as a short code (no URL, path or credential); the details go to the server log.
+    $reason = $message === 'cache-unwritable' || strpos($message, 'Verrou') === 0 ? 'server-cache'
+        : ($message === 'feed-not-configured' ? 'not-configured'
+        : (strpos($message, 'momentanément') !== false ? 'retry-later'
+        : (strpos($message, 'Téléchargement') === 0 || strpos($message, 'HTTP') !== false ? 'upstream' : 'invalid-gtfs')));
+    mbf_log('gtfs-error', $mbfNetwork ?? 'unknown', ['reason' => $reason, 'host' => mbf_host($url ?? null), 'cause' => $message] + ($GLOBALS['mbfGtfsDownload'] ?? []));
+    if (!headers_sent()) gtfsUnavailable($reason, $reason === 'retry-later' || $reason === 'upstream' ? 300 : 60);
 } finally {
+    if (is_resource($buildSlot)) { flock($buildSlot, LOCK_UN); fclose($buildSlot); }
     if (is_resource($lock)) fclose($lock);
 }

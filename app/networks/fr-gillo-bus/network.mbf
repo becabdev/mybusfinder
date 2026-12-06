@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-gillo-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Gillo'bus",
+    "description": "Réseau urbain Hilagobus et Gillobus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Pays de Saint Gilles Croix de Vie Agglomération · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://payssaintgilles.fr/transports/transports-en-commun/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Saint-Gilles-Croix-de-Vie",
+    "area": "CA du Pays de Saint-Gilles-Croix-de-Vie",
+    "region": "Pays de la Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#0669B3",
+    "map": {
+      "latitude": 46.69598,
+      "longitude": -1.93125,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        46.6058,
+        -1.9782,
+        46.772,
+        -1.7599
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/34972a83-5b0f-4f99-b9b7-19593a4c6e1d"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {
+    "routeShapes": false
+  },
+  "catalog": {
+    "operators": [
+      "Nombalais"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/transport-urbain",
+      "id": "65d359cdddf78448b0329094"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}

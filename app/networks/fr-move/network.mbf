@@ -1,0 +1,87 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-move",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "MOVE",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Alliance Atlantique · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://move-vendomois.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Vendôme",
+    "area": "CA Territoires Vendômois",
+    "region": "Centre-Val de Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#CB4335",
+    "map": {
+      "latitude": 47.79857,
+      "longitude": 1.06054,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        47.7449,
+        0.6865,
+        47.8294,
+        1.1018
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.pysae.com/api/v4/groups/vendome/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://pysae.com/api/v2/groups/vendome/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MOVE"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-move-vendome",
+      "id": "63b5402bf7fee11e3a3daa4c"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20330831",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

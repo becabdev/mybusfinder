@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-aleop-yeu-continent",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Aléop Yeu-Continent",
+    "description": "Réseau maritime Yeu-Continent",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Région des Pays de la Loire · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://www.yeu-continent.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "area": "L'Île-d'Yeu",
+    "region": "Pays de la Loire",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#1F527B",
+    "map": {
+      "latitude": 46.72563,
+      "longitude": -2.34727,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        46.7256,
+        -2.3473,
+        46.8935,
+        -2.1392
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/b57c66f2-ecaf-4934-a530-753bcb8aad04"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Aléop Yeu-Continent"
+    ],
+    "modes": [
+      "ferry"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/arrets-horaires-et-circuit-de-la-lignes-yeu-continent-gtfs",
+      "id": "60dbb68115ee71ae81f9ae1b"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {}
+    }
+  }
+}

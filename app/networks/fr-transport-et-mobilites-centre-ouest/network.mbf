@@ -1,0 +1,74 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-transport-et-mobilites-centre-ouest",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Transport et Mobilités Centre-Ouest",
+    "description": "Réseau urbain TMCO",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté de Communes du Centre-Ouest · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "website": "https://tmco.yt/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Chiconi",
+    "area": "CC du Centre-Ouest",
+    "region": "Mayotte",
+    "country": "FR",
+    "timezone": "Indian/Mayotte",
+    "language": "fr",
+    "defaultColor": "#BF0A0A",
+    "map": {
+      "latitude": -12.82519,
+      "longitude": 45.115,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        -12.8547,
+        45.0554,
+        -12.7507,
+        45.1406
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://transport.data.gouv.fr/resources/83891/download"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Transport et Mobilités Centre-Ouest"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/gtfs-reseau-de-transport-tmco-3co-mayotte",
+      "id": "69a55f80efa5f1d03cb1e9a0"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271231",
+      "realtime": {}
+    }
+  }
+}

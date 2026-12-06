@@ -1,0 +1,76 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-newport-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Newport Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Newport Bus · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.nt0.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Newport",
+    "region": "Wales",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 51.61306,
+      "longitude": -2.94438,
+      "zoom": 10
+    },
+    "coverage": [
+      [
+        51.4769,
+        -3.1878,
+        52.0629,
+        -2.486
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/newportbus/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Newport Bus",
+      "Operated by Cardiff Bus",
+      "Monmouthshire Council",
+      "Operated by D Belfitt Commercials",
+      "NTO"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1945",
+      "id": "mdb-1945"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20271201",
+      "realtime": {}
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "pl-miejski-zaklad-komunikacji-w-wejherowie-mzk-wejherowo",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Miejski Zakład Komunikacji w Wejherowie (MZK Wejherowo)",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "CC0-1.0",
+    "attribution": "Données : Miejski Zakład Komunikacji w Wejherowie (MZK Wejherowo) · via Mobility Database · Creative Commons Zero 1.0",
+    "dataLicense": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "network": {
+    "city": "Wejherowo County",
+    "region": "Pomeranian Voivodeship",
+    "country": "PL",
+    "timezone": "Europe/Warsaw",
+    "language": "pl",
+    "defaultColor": "#478AC9",
+    "map": {
+      "latitude": 54.60562,
+      "longitude": 18.2467,
+      "zoom": 12
+    },
+    "coverage": [
+      [
+        54.5693,
+        18.0993,
+        54.6404,
+        18.4004
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://mkuran.pl/gtfs/wejherowo.zip"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "MZK Wejherowo"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-2084",
+      "id": "mdb-2084"
+    },
+    "license": {
+      "id": "CC0-1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20261231",
+      "realtime": {}
+    }
+  }
+}

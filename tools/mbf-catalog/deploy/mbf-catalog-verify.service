@@ -1,0 +1,22 @@
+# Daily check of the published networks (URLs, proxy stubs, real-time feeds): writes reports/status.{json,md} only.
+# It never generates nor modifies the networks: generation is a development step whose result is committed.
+# Install: copy both units to /etc/systemd/system/, adjust User and WorkingDirectory, then
+#   systemctl daemon-reload && systemctl enable --now mbf-catalog-verify.timer
+[Unit]
+Description=My Bus Finder - vérification des réseaux générés
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/var/www/mybusfinder
+ExecStart=/usr/bin/node tools/mbf-catalog/cli.mjs verify --cache /tmp/mbf-catalog-cache
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+TimeoutStartSec=1h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/mybusfinder/tools/mbf-catalog/reports

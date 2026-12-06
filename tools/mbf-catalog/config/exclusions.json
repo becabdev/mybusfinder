@@ -1,0 +1,14 @@
+{
+  "_comment": "Exclusions manuelles. keys : clés de candidats (tdg:<resource>, mdb:<id>) ; urls : URL GTFS. Un réseau exclu n'est jamais intégré et son motif apparaît dans le rapport.",
+  "keys": {
+    "mdb:mdb-1868": "flux TEC non officiel : doublon du flux officiel LETEC (mdb:mdb-3676)",
+    "tdg:151b2c7b-e8a9-4873-909e-d376eaeeb1e0": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:27cc46db-561f-42c4-8ab2-8436e64c9921": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:2ccfe3e5-8e1d-47a6-9d68-a2e3d16f63b1": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:4001fba7-6078-4345-8859-f424b787c3a7": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:5c995d2c-8e79-4e40-b4a6-c0583c647201": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:6f4787d8-30d8-4a75-845a-1e1dfb71c15a": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS",
+    "tdg:a5f952a8-e0d1-439d-9881-b98fb6c202bb": "l'URL publique sans clé (data.gouv.fr) redirige vers une URL HTTP non chiffrée (exs.mobigo2.cityway.fr), refusée par le proxy : à réintégrer quand le producteur servira en HTTPS"
+  },
+  "urls": {}
+}

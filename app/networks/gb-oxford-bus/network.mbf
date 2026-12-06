@@ -1,0 +1,79 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "gb-oxford-bus",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Oxford Bus",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "OGL-UK-3.0",
+    "attribution": "Données : Oxford Bus · via Mobility Database · Open Government Licence v3.0",
+    "website": "https://www.cslb.co.uk/",
+    "dataLicense": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "network": {
+    "city": "Oxfordshire",
+    "region": "England",
+    "country": "GB",
+    "timezone": "Europe/London",
+    "language": "en",
+    "defaultColor": "#2563EB",
+    "map": {
+      "latitude": 51.74993,
+      "longitude": -1.29577,
+      "zoom": 9
+    },
+    "coverage": [
+      [
+        51.4174,
+        -2.1373,
+        52.0608,
+        -0.4695
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://data.discoverpassenger.com/operator/oxfordbus/dataset/current/download/gtfs"
+    },
+    "gtfsRealtime": {}
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Carousel Buses",
+      "OXBC",
+      "Pulhams Coaches",
+      "Thames Travel",
+      "Thames Transit Ltd",
+      "Cheltenham & Gloucester Omnibus Company",
+      "Red Rose Travel",
+      "Khan Wali"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "D",
+      "vehicleLocation": "none",
+      "tripUpdates": false,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "Mobility Database",
+      "url": "https://mobilitydatabase.org/feeds/gtfs/mdb-1947",
+      "id": "mdb-1947"
+    },
+    "license": {
+      "id": "OGL-UK-3.0",
+      "url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-05",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20281127",
+      "realtime": {}
+    }
+  }
+}
