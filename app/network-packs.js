@@ -761,7 +761,7 @@
         entry.hasPositions = !!P.feedFor(document, 'vehpos');
         entry.region = [area || network.city, network.region, network.country === 'FR' ? '' : countryName(network.country)].filter(Boolean).join(' · ');
         entry.catalog = {
-            level: capabilities.level || 'D', location: entry.hasPositions ? 'gps' : 'none', realtime: !!P.feedFor(document, 'tripupdate'),
+            level: capabilities.level || 'D', location: entry.hasPositions ? 'gps' : 'estimated', realtime: !!P.feedFor(document, 'tripupdate'),
             operator: (document.catalog?.operators || []).slice(0, 3).join(', '), modes: document.catalog?.modes || [], country: network.country,
             countryName: countryName(network.country), regionName: network.region || '', city: area || network.city || '',
             town: network.city && network.city !== area ? network.city : ''

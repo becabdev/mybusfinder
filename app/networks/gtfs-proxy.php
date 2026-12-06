@@ -495,6 +495,163 @@ function gtfsStopJourneys($feed, $stops, $services, $extraTrips, $routeFilter) {
     return (object)$result;
 }
 
+// Seconds since the start of the service day ("25:10:00" → 90600), null when absent or invalid.
+function gtfsSeconds($time) {
+    if (!is_string($time) || !preg_match('/^(\d{1,3}):([0-5]\d):([0-5]\d)$/D', trim($time), $match)) return null;
+    return (int)$match[1] * 3600 + (int)$match[2] * 60 + (int)$match[3];
+}
+
+// Timeline of every trip, for the networks that publish no vehicle positions (the application estimates them from
+// the timetable): timeline.ndjson holds one line per trip (route, direction, headsign, shape, stop times in seconds,
+// frequencies), timeline.idx one line per trip "service \t first second \t last second \t offset \t length", read as
+// a stream so that a large network is never decoded as a whole. Built once per cache generation, on first use.
+function gtfsTimeline($path) {
+    $index = $path . '/timeline.idx';
+    if (is_file($index)) return $index;
+    $lock = fopen($path . '/timeline.lock', 'c');
+    if (!$lock) throw new RuntimeException('Verrou des horaires indisponible');
+    try {
+        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou des horaires indisponible');
+        clearstatcache(true, $index);
+        if (!is_file($index)) gtfsBuildTimeline($path);
+    } finally {
+        fclose($lock);
+    }
+    return $index;
+}
+
+function gtfsBuildTimeline($path) {
+    $meta = [];
+    foreach (gtfsRows($path . '/trips.txt') as $row) {
+        $id = $row['trip_id'] ?? '';
+        if ($id === '' || ($row['route_id'] ?? '') === '') continue;
+        // One compact string per trip: a large network keeps hundreds of thousands of them during the build.
+        $meta[$id] = gtfsJson([$row['route_id'], $row['service_id'] ?? '', $row['direction_id'] ?? '', $row['trip_headsign'] ?? '', $row['shape_id'] ?? '']);
+    }
+    $frequencies = is_file($path . '/frequencies.json') ? gtfsRead($path . '/frequencies.json') : [];
+    $lines = tempnam($path, 'timeline-');
+    $indexes = tempnam($path, 'timeline-');
+    if ($lines === false || $indexes === false) throw new RuntimeException('Fichier temporaire GTFS indisponible');
+    $out = $idx = null;
+    try {
+        $out = fopen($lines, 'wb');
+        $idx = fopen($indexes, 'wb');
+        if (!$out || !$idx) throw new RuntimeException('Index horaire non inscriptible');
+        $offset = 0;
+        // The stop times are already split by route (stops-{bucket}.ndjson): one bucket in memory at a time.
+        foreach (glob($path . '/stops-*.ndjson') as $bucket) {
+            $trips = [];
+            $rows = fopen($bucket, 'r');
+            if (!$rows) throw new RuntimeException('Index des horaires illisible');
+            try {
+                while (($line = fgets($rows)) !== false) {
+                    $record = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                    if (!isset($meta[$record[1]])) continue;
+                    $trips[$record[1]] = ($trips[$record[1]] ?? '') . $line;
+                }
+            } finally {
+                fclose($rows);
+            }
+            foreach ($trips as $trip => $text) {
+                $stops = [];
+                foreach (explode("\n", rtrim($text, "\n")) as $line) {
+                    $record = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                    $distance = $record[9] ?? '';
+                    $stops[(int)$record[3]] = [(string)$record[2], (int)$record[3], gtfsSeconds($record[4]), gtfsSeconds($record[5]),
+                        is_numeric($distance) && is_finite((float)$distance) ? (float)$distance : null, (string)$record[6], (string)$record[7]];
+                }
+                ksort($stops, SORT_NUMERIC);
+                $stops = array_values($stops);
+                $first = $last = null;
+                foreach ($stops as $stop) {
+                    foreach ([$stop[2], $stop[3]] as $time) {
+                        if ($time === null) continue;
+                        $first = $first === null ? $time : min($first, $time);
+                        $last = $last === null ? $time : max($last, $time);
+                    }
+                }
+                if ($first === null || count($stops) < 2) continue;
+                $slots = [];
+                foreach ($frequencies[$trip] ?? [] as $slot) {
+                    $start = gtfsSeconds($slot['start_time'] ?? '');
+                    $end = gtfsSeconds($slot['end_time'] ?? '');
+                    $headway = (int)($slot['headway_secs'] ?? 0);
+                    if ($start !== null && $end !== null && $end > $start && $headway > 0) $slots[] = [$start, $end, $headway];
+                }
+                [$route, $service, $direction, $headsign, $shape] = json_decode($meta[$trip], true);
+                $span = [$first, $last];
+                if ($slots) {
+                    // Frequency-based trip: its stop times are a template, run from each slot start to its end.
+                    $span = [min(array_column($slots, 0)), max(array_column($slots, 1)) + $last - $first];
+                }
+                $text = gtfsJson([(string)$trip, $route, $direction, $headsign, $shape, $stops, $slots ?: null]) . "\n";
+                if (fwrite($out, $text) !== strlen($text)) throw new RuntimeException('Écriture de l’index horaire impossible');
+                $row = rawurlencode((string)$service) . "\t" . $span[0] . "\t" . $span[1] . "\t" . $offset . "\t" . (strlen($text) - 1) . "\n";
+                if (fwrite($idx, $row) !== strlen($row)) throw new RuntimeException('Écriture de l’index horaire impossible');
+                $offset += strlen($text);
+            }
+            unset($trips);
+        }
+        $closed = [fclose($out), fclose($idx)];
+        $out = $idx = null;
+        if (in_array(false, $closed, true)) throw new RuntimeException('Écriture de l’index horaire incomplète');
+        // The index is published last: its presence means the timeline is complete.
+        if (!rename($lines, $path . '/timeline.ndjson') || !rename($indexes, $path . '/timeline.idx')) {
+            throw new RuntimeException('Publication de l’index horaire impossible');
+        }
+    } finally {
+        if (is_resource($out)) fclose($out);
+        if (is_resource($idx)) fclose($idx);
+        if (is_file($lines)) unlink($lines);
+        if (is_file($indexes)) unlink($indexes);
+    }
+}
+
+// Trips running on the given service days around the given moment. $days: [['seconds' => seconds since the start of
+// that service day, 'services' => active service ids], ...]; a trip is returned when its span meets
+// [seconds - $before, seconds + $after]. Each result carries the index of its day ("d") and its timeline line ("t").
+function gtfsActiveTrips($feed, $days, $before, $after, $limit) {
+    $wanted = [];
+    foreach ($days as $position => $day) {
+        foreach ($day['services'] as $service) $wanted[rawurlencode($service)][] = $position;
+    }
+    $rows = fopen(gtfsTimeline($feed), 'r');
+    if (!$rows) throw new RuntimeException('Index horaire illisible');
+    $selected = [];
+    $truncated = false;
+    try {
+        while (($line = fgets($rows)) !== false) {
+            $tab = strpos($line, "\t");
+            $service = substr($line, 0, $tab);
+            if (!isset($wanted[$service])) continue;
+            [, $first, $last, $offset, $length] = explode("\t", rtrim($line, "\n"));
+            foreach ($wanted[$service] as $position) {
+                $seconds = $days[$position]['seconds'];
+                if ((int)$first > $seconds + $after || (int)$last < $seconds - $before) continue;
+                if (count($selected) >= $limit) {
+                    $truncated = true;
+                    break 2;
+                }
+                $selected[] = [$position, (int)$offset, (int)$length];
+            }
+        }
+    } finally {
+        fclose($rows);
+    }
+    $file = fopen($feed . '/timeline.ndjson', 'rb');
+    if (!$file) throw new RuntimeException('Index horaire illisible');
+    $items = [];
+    try {
+        foreach ($selected as [$position, $offset, $length]) {
+            if (fseek($file, $offset) !== 0) throw new RuntimeException('Index horaire illisible');
+            $items[] = '{"d":' . $position . ',"t":' . fread($file, $length) . '}';
+        }
+    } finally {
+        fclose($file);
+    }
+    return '{"truncated":' . ($truncated ? 'true' : 'false') . ',"trips":[' . implode(',', $items) . ']}';
+}
+
 function gtfsCacheNeedsRefresh($cache, $feed) {
     if (!is_file($feed . '/core.json')) return true;
     if (time() - filemtime($feed . '/core.json') < 4 * 86400 && is_file($feed . '/shape-index-ready')) return false;
@@ -711,6 +868,43 @@ try {
             $items = [];
             foreach ($shapes as $id => $shape) $items[] = gtfsJson((string)$id) . ':' . $shape;
             $data = '{' . implode(',', $items) . '}';
+            header('Vary: Accept-Encoding');
+            if (gtfsAcceptsGzip()) {
+                header('Content-Encoding: gzip');
+                $data = gzencode($data, 5);
+            }
+            echo $data;
+            break;
+        case 'active_trips':
+            // Positions estimated from the timetable (networks without vehicle positions).
+            $query = json_decode(file_get_contents('php://input', false, null, 0, 1024 * 1024), true);
+            $days = $query['days'] ?? null;
+            $before = $query['before'] ?? null;
+            $after = $query['after'] ?? null;
+            $valid = is_array($days) && count($days) >= 1 && count($days) <= 8 && is_int($before) && is_int($after) &&
+                $before >= 0 && $before <= 7200 && $after >= 0 && $after <= 7200;
+            $services = 0;
+            foreach ($valid ? $days : [] as $day) {
+                $valid = $valid && is_array($day) && is_int($day['seconds'] ?? null) && $day['seconds'] >= 0 && $day['seconds'] <= 8 * 86400 &&
+                    is_array($day['services'] ?? null) && count(array_filter($day['services'], 'is_string')) === count($day['services']);
+                $services += $valid ? count($day['services']) : 0;
+            }
+            if (!$valid || $services > 20000) {
+                http_response_code(400);
+                echo gtfsJson(['error' => 'Recherche de courses invalide']);
+                break;
+            }
+            $days = array_values(array_map(fn($day) => ['seconds' => $day['seconds'], 'services' => array_values($day['services'])], $days));
+            // Users of a network ask for the same minute: one answer per request for a minute, shared on disk.
+            $key = $feed . '/active-' . sha1(gtfsJson([$days, $before, $after])) . '.json';
+            $data = is_file($key) && time() - filemtime($key) < 60 ? file_get_contents($key) : false;
+            if ($data === false) {
+                $data = gtfsActiveTrips($feed, $days, $before, $after, 6000);
+                foreach (glob($feed . '/active-*.json') ?: [] as $old) {
+                    if (time() - @filemtime($old) > 120) @unlink($old);
+                }
+                try { gtfsWrite($key, $data); } catch (Throwable $error) { /* Served without the shared copy. */ }
+            }
             header('Vary: Accept-Encoding');
             if (gtfsAcceptsGzip()) {
                 header('Content-Encoding: gzip');

@@ -990,6 +990,50 @@
         return buffer.byteLength < 24 * 1024 || !tripWorkerWarm ? decode(buffer) : normalizeBinaryTrips(buffer, signal, true);
     }
 
+    const clock = seconds => [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+        .map(value => String(value).padStart(2, '0')).join(':');
+
+    // One trip of the server timeline: [trip, route, direction, headsign, shape, stops, frequency slots], each stop
+    // [stop, sequence, arrival, departure, shape distance, pickup type, drop-off type] in seconds of its service day.
+    // The stops without a time (not timepoints) get one in proportion of the distance (or of the stop count) between
+    // their timed neighbours.
+    function scheduleTemplate(line) {
+        if (!Array.isArray(line) || line.length < 6 || typeof line[0] !== 'string' || !Array.isArray(line[5]) || line[5].length < 2) return null;
+        const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+        const stops = [];
+        for (const row of line[5]) {
+            if (!Array.isArray(row) || typeof row[0] !== 'string') return null;
+            const arrival = number(row[2]), departure = number(row[3]);
+            stops.push({ stopId: row[0], sequence: Number(row[1]), arrival: arrival ?? departure, departure: departure ?? arrival,
+                distance: number(row[4]), pickupType: String(row[5] ?? ''), dropOffType: String(row[6] ?? '') });
+        }
+        const timed = stops.map((stop, index) => stop.arrival === null ? -1 : index).filter(index => index >= 0);
+        if (!timed.length || timed[0] !== 0 || timed[timed.length - 1] !== stops.length - 1) return null;
+        for (let k = 1; k < timed.length; k++) {
+            const a = timed[k - 1], b = timed[k];
+            const span = stops[b].arrival - stops[a].departure;
+            const byDistance = stops.slice(a, b + 1).every(stop => stop.distance !== null) && stops[b].distance > stops[a].distance;
+            for (let i = a + 1; i < b; i++) {
+                const share = byDistance ? (stops[i].distance - stops[a].distance) / (stops[b].distance - stops[a].distance) : (i - a) / (b - a);
+                stops[i].arrival = stops[i].departure = Math.round(stops[a].departure + span * share);
+            }
+        }
+        for (let i = 1; i < stops.length; i++) {
+            stops[i].arrival = Math.max(stops[i].arrival, stops[i - 1].departure);
+            stops[i].departure = Math.max(stops[i].departure, stops[i].arrival);
+        }
+        const slots = Array.isArray(line[6]) ? line[6].filter(slot => Array.isArray(slot) && slot.length >= 3 &&
+            slot.every(Number.isFinite) && slot[1] > slot[0] && slot[2] >= 30) : null;
+        return {
+            tripId: line[0], routeId: String(line[1] ?? ''), directionId: line[2] === '' || line[2] == null ? null : Number(line[2]),
+            headsign: String(line[3] ?? ''), shapeId: line[4] === '' || line[4] == null ? null : String(line[4]),
+            stops, last: stops[stops.length - 1].arrival, slots: slots?.length ? slots : null,
+            // The shape of what VehiclePrediction.locateStops reads.
+            raw: stops.map(stop => ({ stop_id: stop.stopId, stop_sequence: stop.sequence, shape_dist_traveled: stop.distance ?? '',
+                pickup_type: stop.pickupType, drop_off_type: stop.dropOffType }))
+        };
+    }
+
     function createSource(network, plugin, feeds) {
         const base = 'networks/' + encodeURIComponent(network) + '/proxy-cors/';
         const endpoint = (name, query) => base + 'proxy_' + name + '.php' + (query ? '?' + query : '');
@@ -1134,6 +1178,54 @@
             return { core: metadata, routes: [...routes].map(([id, data]) =>
                 [id, normalizeRoute({ ...data, trips: [...data.trips.values()] })]) };
         }
+        // Trips running around now, read from the server's timeline: the networks that publish no vehicle positions
+        // have their vehicles placed from the timetable (estimated-vehicles.js). `before` keeps the trips that should
+        // have ended (a delay can still hold them on the road), `after` the next departures.
+        async function activeTrips({ before = 1800, after = 1800 } = {}) {
+            if (adapter) throw new Error('Courses en cours indisponibles pour ce réseau');
+            const metadata = await core();
+            const current = generation;
+            const now = Date.now() / 1000;
+            const zone = metadata.timezone;
+            const today = dateKey(now, zone);
+            const daysBack = Math.max(1, Math.min(7, Math.floor(Number(metadata.serviceDaysBack)) || 2));
+            const days = [];
+            for (let offset = -daysBack; offset <= 0; offset++) {
+                const date = shiftDate(today, offset);
+                const start = serviceStart(date, zone);
+                const services = [...servicesOn(metadata, date)].sort();
+                // Rounded to the minute: the users of a network share the server's answer.
+                if (services.length && Number.isFinite(start)) days.push({ date, start, seconds: Math.floor((now - start) / 60) * 60, services });
+            }
+            const schedule = { from: now - before, until: now + after, trips: [], truncated: false, revision: metadata.revision };
+            if (!days.length) return schedule;
+            const body = JSON.stringify({ days: days.map(({ seconds, services }) => ({ seconds, services })), before, after: after + 60 });
+            const result = await json('action=active_trips', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+            if (generation !== current || (result.revision && metadata.revision && result.revision !== metadata.revision)) {
+                throw new Error('Les horaires GTFS ont été renouvelés');
+            }
+            schedule.truncated = result.data?.truncated === true;
+            for (const item of Array.isArray(result.data?.trips) ? result.data.trips : []) {
+                const day = days[item?.d];
+                const template = day && scheduleTemplate(item.t);
+                if (!template) continue;
+                const origin = template.stops[0].departure;
+                const starts = template.slots ? template.slots.flatMap(([start, end, headway]) => {
+                    const list = [];
+                    for (let time = start; time < end && list.length < 2000; time += headway) list.push(time);
+                    return list;
+                }) : [origin];
+                for (const start of starts) {
+                    const base = day.start + start - origin;
+                    if (base + template.last < schedule.from || base + origin > schedule.until) continue;
+                    schedule.trips.push({ tripId: template.tripId, routeId: template.routeId, directionId: template.directionId,
+                        headsign: template.headsign, shapeId: template.shapeId, startDate: day.date, startSeconds: start,
+                        startTime: clock(start), base, template });
+                }
+            }
+            return schedule;
+        }
+
         function realtime(type = 'tripupdate', withTiming = false, decoder = decode) {
             return loadRealtime(type, withTiming, decoder);
         }
@@ -1216,7 +1308,7 @@
                 cache: 'default', signal: controller.signal, priority: 'low', text: true
             });
         }
-        return { core, route, forStops, realtime, tripUpdates, preloadPositions, batch, geometry, available, interval,
+        return { core, route, forStops, activeTrips, realtime, tripUpdates, preloadPositions, batch, geometry, available, interval,
             signal: controller.signal, dispose: () => controller.abort() };
     }
 
@@ -1225,7 +1317,8 @@
         isFresh, liveUpdates, normalizeFeed, normalizeRoute, collectDepartures, createSource, decode, responseTiming,
         vehicleJourney, vehicleUpcomingStops, vehicleServesUpcomingStop, observedStopSequence, sameTripDescriptor,
         request, limitedRequest, direction, minutesUntil, lastPassengerStop,
-        acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
+        acceptTripUpdates, acceptVehiclePositions, acceptServiceAlerts, scheduleTemplate,
+        estimatePositions: (...args) => scope.EstimatedVehicles.positions(...args), activeServiceAlerts, localizedAlertText, validateSnapshot, createPoll
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = Transit;
     else scope.Transit = Transit;

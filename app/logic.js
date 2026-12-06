@@ -9891,7 +9891,8 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                 <div class="vehicle-main-content">
                     <div class="vehicle-popup-heading">
                         <div class="vehicle-popup-heading-text">
-                            <p class="vehicle-network-name">${escapeTransitHtml(networkName(networkOf(id)) + (estimatedPositions(networkOf(id)) ? ' · ' + networkText('estimatedPosition') : ''))}</p>
+                            <p class="vehicle-network-name">${escapeTransitHtml(networkName(networkOf(id)))}</p>
+                            ${networkManager?.entries.get(networkOf(id))?.positions?.estimated ? `<span class="vehicle-estimated-pill" title="${escapeTransitHtml(networkText('estimatedPositionHint'))}">${escapeTransitHtml(networkText('capabilityEstimated'))}</span>` : ''}
                             <p class="line-title">${t("line")} ${escapeTransitHtml(lineName[line] || t("unknownarrival"))}</p>
                             <p class="vehicle-direction" id="popup-direction-${escapeTransitHtml(id)}">➜ ${escapeTransitHtml(lastStopName)}</p>
                         </div>
@@ -11628,6 +11629,7 @@ function updateNetworkContext(context) {
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
     refreshAlertDemand();
+    scheduleNetworkSectors();
     if (networkSettingsView) networkSettingsView();
     updateLinesDisplay();
     updateMenu();
@@ -11643,6 +11645,148 @@ function updateNetworkContext(context) {
         reportNetworks = reportedNetworks;
         if (reportNetworks.size) startReportsListener();
         else stopReportsListener();
+    }
+}
+
+// Wide view (zoomed out): no vehicle is drawn; each enabled network on screen is a sector of the map, its coverage
+// (the hull of its stops when they are known, its declared extent otherwise), labelled with its name and the number
+// of vehicles in service (counted by the network engine for the nearest networks, MultiNetwork summary mode; the
+// last count of another network while it is recent). Labels that would overlap give way to the busiest networks.
+const SECTOR_COUNT_LIFETIME = 5 * 60000;
+let networkSectorLayer = null;
+let networkSectorFrame = null;
+const networkSectors = new Map();
+const sectorHulls = new WeakMap();
+
+function scheduleNetworkSectors() {
+    if (networkSectorFrame != null || !map) return;
+    networkSectorFrame = requestAnimationFrame(() => {
+        networkSectorFrame = null;
+        renderNetworkSectors();
+    });
+}
+
+function convexHull(points) {
+    points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const half = list => {
+        const out = [];
+        for (const point of list) {
+            while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], point) <= 0) out.pop();
+            out.push(point);
+        }
+        out.pop();
+        return out;
+    };
+    return [...half(points), ...half([...points].reverse())];
+}
+
+// Polygons ([[lat, lon], ...] each) of a network's sector.
+function sectorShape(entry) {
+    if (entry.cells?.length) {
+        let hull = sectorHulls.get(entry.cells);
+        if (!hull) {
+            const size = 0.05;
+            const corners = [];
+            for (const id of entry.cells) {
+                const lat = Math.round(id / 10000), lon = id - lat * 10000;
+                corners.push([lat * size, lon * size], [lat * size + size, lon * size], [lat * size, lon * size + size], [lat * size + size, lon * size + size]);
+            }
+            hull = [convexHull(corners)];
+            sectorHulls.set(entry.cells, hull);
+        }
+        return hull;
+    }
+    if (!entry.areas?.length) return [];
+    let boxes = sectorHulls.get(entry.areas);
+    if (!boxes) {
+        boxes = entry.areas.map(([south, west, north, east]) => [[south, west], [north, west], [north, east], [south, east]]);
+        sectorHulls.set(entry.areas, boxes);
+    }
+    return boxes;
+}
+
+function sectorColor(entry) {
+    const color = entry.color || entry.document?.network.defaultColor || entry.plugin?.network.defaultColor;
+    return /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#3b82f6';
+}
+
+function renderNetworkSectors() {
+    const context = networkManager?.context;
+    if (!map || !context?.wide) {
+        if (networkSectorLayer) {
+            networkSectorLayer.remove();
+            networkSectorLayer = null;
+            networkSectors.clear();
+        }
+        return;
+    }
+    if (!map.getPane('networkSectors')) map.createPane('networkSectors').style.zIndex = 350;
+    networkSectorLayer ||= L.layerGroup().addTo(map);
+    const time = Date.now();
+    const zoomTo = id => () => {
+        const bounds = networkSectors.get(id)?.polygon.getBounds();
+        if (bounds?.isValid()) map.flyToBounds(bounds, { maxZoom: 13, padding: [24, 24] });
+    };
+    // Busiest networks first, then the nearest to the centre. A network whose label would overlap one already
+    // placed is left out (sector and label): it appears when the map gets closer, so the map stays readable.
+    const size = map.getSize();
+    const center = size.divideBy(2);
+    const candidates = [];
+    for (const entry of context.area) {
+        if (!networkManager.enabled(entry)) continue;
+        const shape = sectorShape(entry);
+        if (!shape.length) continue;
+        const count = entry.countedAt && time - entry.countedAt < SECTOR_COUNT_LIFETIME ? entry.vehicleCount : null;
+        const anchor = entry.location ? L.latLng(entry.location.latitude, entry.location.longitude) : L.latLngBounds(shape.flat()).getCenter();
+        const point = map.latLngToContainerPoint(anchor);
+        if (point.x < -100 || point.y < -40 || point.x > size.x + 100 || point.y > size.y + 40) continue;
+        candidates.push({ entry, shape, count, anchor, point });
+    }
+    candidates.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || a.point.distanceTo(center) - b.point.distanceTo(center));
+    const placed = [];
+    const kept = new Set();
+    for (const { entry, shape, count, anchor, point } of candidates) {
+        const countText = count == null ? '' : count + ' ' + networkText(count > 1 ? 'sectorVehicles' : 'sectorVehicle');
+        const estimated = entry.positions?.estimated || (entry.feeds?.vehpos === null && !entry.plugin);
+        const detail = countText && estimated ? countText + ' · ' + networkText('sectorEstimated') : countText;
+        const width = Math.min(240, Math.max(entry.name.length * 7.4, detail.length * 6.2) + 28), height = detail ? 42 : 28;
+        const box = { left: point.x - width / 2 - 4, right: point.x + width / 2 + 4, top: point.y - height / 2 - 4, bottom: point.y + height / 2 + 4 };
+        if (placed.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) continue;
+        placed.push(box);
+        kept.add(entry.id);
+        const color = sectorColor(entry);
+        let sector = networkSectors.get(entry.id);
+        if (sector && (sector.shape !== shape || sector.color !== color)) {
+            networkSectorLayer.removeLayer(sector.polygon);
+            networkSectorLayer.removeLayer(sector.label);
+            sector = null;
+        }
+        const html = '<div class="network-sector-chip" style="--sector-color:' + color + '"><span class="network-sector-name">' + escapeTransitHtml(entry.name) +
+            '</span>' + (detail ? '<span class="network-sector-count">' + escapeTransitHtml(detail) + '</span>' : '') + '</div>';
+        const icon = () => L.divIcon({ className: 'network-sector-label', html, iconSize: [0, 0] });
+        if (!sector) {
+            const polygon = L.polygon(shape, { pane: 'networkSectors', color, weight: 1.2, opacity: 0.75, fillColor: color, fillOpacity: 0.07,
+                className: 'network-sector' });
+            const label = L.marker(anchor, { icon: icon(), keyboard: true, title: networkText('sectorZoom') + ' · ' + entry.name, riseOnHover: true });
+            polygon.on('click', zoomTo(entry.id));
+            label.on('click', zoomTo(entry.id));
+            networkSectorLayer.addLayer(polygon).addLayer(label);
+            sector = { polygon, label, shape, color, html };
+            networkSectors.set(entry.id, sector);
+        } else {
+            sector.label.setLatLng(anchor);
+            if (sector.html !== html) {
+                sector.html = html;
+                sector.label.setIcon(icon());
+            }
+        }
+    }
+    for (const [id, sector] of networkSectors) {
+        if (kept.has(id)) continue;
+        networkSectorLayer.removeLayer(sector.polygon);
+        networkSectorLayer.removeLayer(sector.label);
+        networkSectors.delete(id);
     }
 }
 
@@ -11685,6 +11829,11 @@ function centerDiscoveredNetwork(entry) {
 }
 
 function networkDataChanged(kind, entry) {
+    // Wide view: a network counted for its sector only shows its count.
+    if (entry.summary && !entry.live && kind !== 'removed' && kind !== 'core') {
+        scheduleNetworkSectors();
+        return;
+    }
     if (kind === 'removed') {
         const id = entry.id;
         unmountNetworkStatic(entry);
@@ -11793,6 +11942,8 @@ function main() {
     apparaitrelelogo();
     networkManager = MultiNetwork.create({
         transport: Transit, storage: localStorage, onData: networkDataChanged, onContext: updateNetworkContext,
+        // Estimated positions follow the shapes already loaded for the vehicles on the map (prediction geometry).
+        shapeLookup: (entry, id) => entry.predictionGeometry?.shapes.get(id)?.shape || null,
         persistPreferences: value => window.MBF_Auth.saveSetting(MultiNetwork.preferencesKey, value)
     });
     registerMapNetworks();
@@ -11991,9 +12142,6 @@ function officialEntry(id) {
     return officialNetworks.get(id) || null;
 }
 
-function estimatedPositions(id) {
-    return networkManager?.entries.get(id)?.catalog?.location === 'estimated';
-}
 
 // Networks chosen recently on this device, most recent first (identifiers only).
 const recentNetworksKey = 'mbfRecentNetworks';
@@ -12118,7 +12266,10 @@ const networkLabels = {
     networkUnavailable: 'Données momentanément indisponibles', noVehiclesHere: 'Aucun véhicule en service dans cette zone.',
     networkSearch: 'Rechercher un réseau, une ville ou un exploitant', recentNetworks: 'Récents', nearbyNetworks: 'À proximité',
     catalogNetworks: 'Catalogue', capabilityGps: 'GPS', capabilityEstimated: 'Position estimée', capabilityRealtime: 'Horaires temps réel',
-    capabilityStatic: 'Horaires théoriques', estimatedPosition: 'position estimée',
+    capabilityStatic: 'Horaires théoriques',
+    estimatedPositionHint: 'Ce réseau ne publie pas la position de ses véhicules : elle est déduite des horaires (et des retards annoncés quand le réseau les publie).',
+    sectorVehicle: 'véhicule en service', sectorVehicles: 'véhicules en service',
+    sectorEstimated: 'positions estimées', sectorZoom: 'Afficher les véhicules de ce réseau',
     refineNetworkSearch: 'D’autres réseaux correspondent : précisez la recherche.'
 };
 function networkText(key) {
@@ -12361,7 +12512,7 @@ function openNetworkSwitcher() {
             if (location === 'gps') badges.push(['gps', networkText('capabilityGps')]);
             else if (location === 'estimated') badges.push(['estimated', networkText('capabilityEstimated')]);
             if (realtime) badges.push(['realtime', networkText('capabilityRealtime')]);
-            if (level === 'D' && location === 'none' && !realtime) badges.push(['static', networkText('capabilityStatic')]);
+            if (level === 'D' && !realtime) badges.push(['static', networkText('capabilityStatic')]);
             for (const [key, label] of badges) {
                 const badge = document.createElement('span');
                 badge.className = 'network-pack-badge';
