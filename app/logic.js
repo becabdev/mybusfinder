@@ -11615,7 +11615,7 @@ function requireEnabledNetwork(id) {
 
 function updateNetworkContext(context) {
     visibleNetworkIds = new Set(context.networks.map(entry => entry.id));
-    const geometryCandidates = context.networks.filter(entry => !entry.plugin && !(entry.catalog && !entry.feeds?.geojson) && entry.source?.available('vehpos') &&
+    const geometryCandidates = context.networks.filter(entry => !entry.plugin && entry.source?.available('vehpos') &&
         (!entry.positions || entry.positions.vehicles.size) && !entry.errors.has('positions') &&
         !entry.geometry && !entry.geometryRequest && entry.geometryPayload == null);
     geometryCandidates.sort((a, b) => (a.location ? distanceToNetwork(a) : Infinity) - (b.location ? distanceToNetwork(b) : Infinity));

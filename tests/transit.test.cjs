@@ -637,3 +637,16 @@ test('les téléchargements de fiches laissent passer les requêtes des transpor
     controller.abort();
     assert((await queued).every(result => result.status === 'rejected' && result.reason.name === 'AbortError'));
 });
+
+test('les tracés : la carte GeoJSON du réseau, sinon les shapes de son GTFS', async t => {
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async url => {
+        requests.push(url);
+        return new Response('{"type":"FeatureCollection","features":[]}');
+    });
+    const feeds = geojson => ({ gtfs: 'https://example.org/gtfs.zip', vehpos: 'https://example.org/vp', tripupdate: null,
+        servicealerts: null, geojson, timezone: 'Europe/Paris', intervals: {} });
+    await Transit.createSource('withmap', null, feeds('https://example.org/lines.geojson')).geometry();
+    await Transit.createSource('withoutmap', null, feeds(null)).geometry();
+    assert.deepEqual(requests, ['networks/withmap/proxy-cors/proxy_geojson.php', 'networks/withoutmap/proxy-cors/proxy_gtfs.php?action=geometry']);
+});

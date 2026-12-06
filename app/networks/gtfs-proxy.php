@@ -652,6 +652,70 @@ function gtfsActiveTrips($feed, $days, $before, $after, $limit) {
     return '{"truncated":' . ($truncated ? 'true' : 'false') . ',"trips":[' . implode(',', $items) . ']}';
 }
 
+// Lines drawn from shapes.txt, for a network that publishes no GeoJSON map: a FeatureCollection of the shapes its
+// trips follow (route_id, route_type), built once per GTFS generation like the timeline.
+const MBF_GEOMETRY_MAX_FEATURES = 1500;
+const MBF_GEOMETRY_MAX_POINTS = 100000;
+
+function gtfsGeometry($path) {
+    $file = $path . '/geometry.json';
+    if (is_file($file)) return $file;
+    $lock = fopen($path . '/geometry.lock', 'c');
+    if (!$lock) throw new RuntimeException('Verrou des tracés indisponible');
+    try {
+        if (!flock($lock, LOCK_EX)) throw new RuntimeException('Verrou des tracés indisponible');
+        clearstatcache(true, $file);
+        if (!is_file($file)) gtfsWrite($file, gtfsBuildGeometry($path));
+    } finally {
+        fclose($lock);
+    }
+    return $file;
+}
+
+function gtfsBuildGeometry($path) {
+    $types = [];
+    foreach (gtfsRows($path . '/routes.txt') as $row) {
+        $id = $row['route_id'] ?? '';
+        if ($id !== '') $types[$id] = $row['route_type'] ?? '';
+    }
+    // Trips per (line, shape): the most used shape of every line comes first, so that every line is drawn before the
+    // variants when a large network reaches the limits.
+    $pairs = [];
+    foreach (gtfsRows($path . '/trips.txt') as $row) {
+        $route = $row['route_id'] ?? '';
+        $shape = $row['shape_id'] ?? '';
+        if ($route === '' || $shape === '' || !isset($types[$route])) continue;
+        $key = gtfsJson([$route, $shape]);
+        $pairs[$key] = ($pairs[$key] ?? 0) + 1;
+    }
+    $byRoute = [];
+    foreach ($pairs as $key => $count) {
+        [$route, $shape] = json_decode($key, true);
+        $byRoute[$route][] = [$shape, $count];
+    }
+    $ranked = [];
+    foreach ($byRoute as $route => $shapes) {
+        usort($shapes, fn($a, $b) => $b[1] <=> $a[1]);
+        foreach ($shapes as $rank => [$shape, $count]) $ranked[] = [$rank, -$count, (string)$route, (string)$shape];
+    }
+    sort($ranked);
+    $features = [];
+    $points = 0;
+    foreach ($ranked as [, , $route, $shape]) {
+        if (count($features) >= MBF_GEOMETRY_MAX_FEATURES) break;
+        $file = $path . '/shape-' . hash('sha256', $shape) . '.json';
+        if (!is_file($file)) continue;
+        $line = [];
+        foreach (gtfsRead($file) as $point) $line[] = [round($point[1], 5), round($point[0], 5)];
+        if ($points + count($line) > MBF_GEOMETRY_MAX_POINTS) continue;
+        $points += count($line);
+        $type = $types[$route];
+        $features[] = '{"type":"Feature","properties":' . gtfsJson(['route_id' => $route, 'route_type' => $type === '' ? null : $type]) .
+            ',"geometry":{"type":"LineString","coordinates":' . gtfsJson($line) . '}}';
+    }
+    return '{"type":"FeatureCollection","features":[' . implode(',', $features) . ']}';
+}
+
 function gtfsCacheNeedsRefresh($cache, $feed) {
     if (!is_file($feed . '/core.json')) return true;
     if (time() - filemtime($feed . '/core.json') < 4 * 86400 && is_file($feed . '/shape-index-ready')) return false;
@@ -795,6 +859,9 @@ try {
             break;
         case 'trip_index':
             gtfsSendFile($feed . '/trip_routes.json');
+            break;
+        case 'geometry':
+            gtfsSendFile(gtfsGeometry($feed));
             break;
         case 'info':
             $sizes = [];
