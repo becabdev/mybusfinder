@@ -6,11 +6,13 @@
 // rewrites them.
 import path from 'node:path';
 import { readJSON } from './util.mjs';
+import { readBasePack } from './base-pack.mjs';
 
 export async function existingCandidates(appDir) {
-    const pack = await readJSON(path.join(appDir, 'networks', 'pack.mbf'), { networks: [] });
+    // The generated networks of the same pack are the catalogue's own output, not references.
+    const { historical } = await readBasePack(appDir);
     const out = [];
-    for (const file of pack.networks || []) {
+    for (const file of historical) {
         const document = await readJSON(path.join(appDir, 'networks', file), null);
         if (!document) continue;
         const realtime = [];

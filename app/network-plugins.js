@@ -13,6 +13,10 @@
     const MAX_PACK_FILE = 32768;
     const MAX_PLUGINS = 20;
     const MAX_PACK_NETWORKS = 64;
+    // The official pack (app/networks/pack.mbf) also carries the networks generated from the open data catalogues
+    // (tools/mbf-catalog): only a trusted pack may be this large.
+    const MAX_OFFICIAL_PACK_NETWORKS = 1024;
+    const MAX_OFFICIAL_PACK_FILE = 256 * 1024;
     const MAX_PACK_VEHICLE_FILES = 64;
     const MAX_PROFILES = 500;
     const MAX_VEHICLES = 5000;
@@ -466,7 +470,7 @@
         }
         if (has(root, 'icon')) result.icon = image(root.icon, 'icon', trusted);
         if (has(root, 'homepage')) result.homepage = publicURL(root.homepage, 'homepage');
-        const networks = list(root.networks, MAX_PACK_NETWORKS, 'networks');
+        const networks = list(root.networks, trusted ? MAX_OFFICIAL_PACK_NETWORKS : MAX_PACK_NETWORKS, 'networks');
         if (!networks.length) fail('networks', 'un pack contient au moins un réseau');
         result.networks = networks.map((path, index) => documentPath(path, 'networks.' + index));
         const vehicles = list(has(root, 'vehicleDefinitions') ? root.vehicleDefinitions : [], MAX_PACK_VEHICLE_FILES, 'vehicleDefinitions');
@@ -494,7 +498,7 @@
             });
             if (new Set(result.dependencies.map(item => item.id)).size !== result.dependencies.length) fail('dependencies', 'dépendance en double');
         }
-        if (new TextEncoder().encode(JSON.stringify(result)).length > MAX_PACK_FILE) fail('MBF', 'manifeste de pack trop volumineux');
+        if (new TextEncoder().encode(JSON.stringify(result)).length > (trusted ? MAX_OFFICIAL_PACK_FILE : MAX_PACK_FILE)) fail('MBF', 'manifeste de pack trop volumineux');
         return result;
     }
 
@@ -524,7 +528,8 @@
     function parseDocument(text, options = {}, expected) {
         const value = decodeText(text, MAX_VEHICLES_FILE);
         const type = documentType(value) || expected;
-        if (type && text.length > limits[type]) fail('MBF', 'fichier de plus de ' + Math.round(limits[type] / 1024) + ' Kio');
+        const limit = type === 'pack' && options.trusted ? MAX_OFFICIAL_PACK_FILE : limits[type];
+        if (type && text.length > limit) fail('MBF', 'fichier de plus de ' + Math.round(limit / 1024) + ' Kio');
         return validateDocument(value, options, expected);
     }
 
@@ -609,7 +614,7 @@
         }
     }
 
-    const api = { FORMAT, FORMAT_VERSION, MIME, PACK_MIME, MAX_FILE, MAX_VEHICLES_FILE, MAX_PACK_FILE, MAX_PLUGINS, MAX_PACK_NETWORKS,
+    const api = { FORMAT, FORMAT_VERSION, MIME, PACK_MIME, MAX_FILE, MAX_VEHICLES_FILE, MAX_PACK_FILE, MAX_OFFICIAL_PACK_FILE, MAX_PLUGINS, MAX_PACK_NETWORKS, MAX_OFFICIAL_PACK_NETWORKS,
         MAX_PACK_VEHICLE_FILES, MAX_PROFILES, MAX_VEHICLES, DEFAULT_NETWORK, FEEDS, FEATURES, PROPULSION, VEHICLE_TYPES, DOCUMENT_PATH,
         validate, parse, validateVehicles, validatePack, validateDocument, parseDocument, documentType, compareVersions,
         feedFor, runtimeId, customId, networkId, publicURL, publicFetch, readBytes, safeId, cleanText, identifier };

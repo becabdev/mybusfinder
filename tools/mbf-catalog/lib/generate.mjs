@@ -4,8 +4,8 @@
 // (app/networks/), so the application and the server handle them exactly like the historical networks:
 //   {id}/network.mbf            MBF 2 network document (feed URLs without credentials)
 //   {id}/proxy-cors/proxy_*.php the base pack's feed stubs (upstream URL read from ../network.mbf by mbf-feed.php)
-//   packs/{pack}.mbf            geographic pack manifests (country, French region), at most 64 networks each
-//   packs/index.json            list of these packs (name, country, extent, networks), read by the application
+//   pack.mbf                    the official pack « My Bus Finder Base »: its historical networks (kept as they are,
+//                               first) followed by the generated ones (recognised by their author)
 //   tools/mbf-catalog/config/ids.json  stable identifiers (source key → network id)
 // Idempotent: unchanged networks keep their file and version; manual overrides (config/overrides.json and
 // `catalog.preserve` paths of an existing document) are always reapplied; a network that fails temporarily keeps
@@ -13,14 +13,13 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { readJSON, writeJSON, atomicWrite, slugify, sha1, round, log, nameKey } from './util.mjs';
+import { GENERATED_BY, readBasePack } from './base-pack.mjs';
 import { classify, level } from './classify.mjs';
 import { readResult } from './validate.mjs';
 import { frenchRegions, regionsFromAreas } from './geo.mjs';
 import { createClient } from './http.mjs';
-import { COUNTRY_NAMES } from './countries.mjs';
 import { SOURCES } from './sources.mjs';
 
-const MAX_PACK = 64;
 const TERRITORY_NAMES = { GP: 'Guadeloupe', MQ: 'Martinique', GF: 'Guyane', RE: 'La Réunion', YT: 'Mayotte', PM: 'Saint-Pierre-et-Miquelon',
     NC: 'Nouvelle-Calédonie', PF: 'Polynésie française', BL: 'Saint-Barthélemy', MF: 'Saint-Martin', WF: 'Wallis-et-Futuna' };
 const REFRESH = { vehiclePositions: 8, tripUpdates: 15, serviceAlerts: 60 };
@@ -196,7 +195,6 @@ export function pluginFiles(document) {
     for (const type of types) files.set('proxy-cors/' + STUBS[type][0], stubText(STUBS[type][1]));
     return files;
 }
-const GENERATED_BY = 'My Bus Finder (catalogue automatique)';
 
 function networkDocument(entry, id, name, place, today) {
     const { candidate, result, chosen } = entry;
@@ -287,7 +285,6 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     const discovered = await readJSON(path.join(config.cacheDir, 'candidates.json'), null);
     if (!discovered) throw new Error('Lancez d’abord « discover » puis « validate »');
     const networksDir = path.join(config.appDir, 'networks');
-    const packsDir = path.join(networksDir, 'packs');
     const overrides = await readJSON(path.join(config.configDir, 'overrides.json'), {});
     const results = new Map();
     for (const candidate of [...discovered.existing, ...discovered.candidates]) {
@@ -322,13 +319,13 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     const areaRegion = await regionsFromAreas(french.filter(entry => !lookup(entry.result.gtfs.center)?.region).map(entry => entry.candidate.areaCodes?.[0]).filter(Boolean),
         { client: geoClient, cacheDir: config.cacheDir });
 
-    // Identifiers of the base pack are reserved; the generator never writes into their directories.
-    const basePack = await readJSON(path.join(networksDir, 'pack.mbf'), { networks: [] });
-    const reserved = new Set((basePack.networks || []).map(file => file.split('/')[0]));
+    // Identifiers of the historical networks of the base pack are reserved; the generator never writes into their
+    // directories. The generated networks already listed in the pack are the previous generation.
+    const basePack = await readBasePack(config.appDir);
+    const reserved = new Set(basePack.historical.map(file => file.split('/')[0]));
     const idsFile = path.join(config.configDir, 'ids.json');
     const ids = (await readJSON(idsFile, { ids: {} })).ids;
-    const previousIndex = await readJSON(path.join(packsDir, 'index.json'), { packs: [] });
-    const previousIds = new Set(previousIndex.packs.flatMap(pack => pack.networks || []));
+    const previousIds = new Set(basePack.generated);
 
     const networks = [];
     for (const entry of entries) {
@@ -341,7 +338,7 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
             const geo = lookup(center);
             const territory = result.gtfs.territory || 'FR';
             // Overseas regions (GP, MQ, GF, RE, YT) are part of France; overseas collectivities keep their own ISO
-            // code. All of them are listed in the French packs.
+            // code. All of them count as French.
             place = { country: ['FR', 'GP', 'MQ', 'GF', 'RE', 'YT'].includes(territory) ? 'FR' : territory,
                 region: geo?.region || areaRegion(candidate.areaCodes?.[0]) || TERRITORY_NAMES[territory] || null, subdivision: geo?.department || null,
                 city: geo?.commune || null, area: candidate.area || null, french: true };
@@ -361,7 +358,7 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     networks.splice(0, networks.length, ...networks.filter(item => item.entry.decision === 'integrate'));
     // Names fixed by hand (config/overrides.json, « names »: source key → name) before identifiers are derived.
     const baseNames = [];
-    for (const file of basePack.networks || []) {
+    for (const file of basePack.historical) {
         const document = await readJSON(path.join(networksDir, file), null);
         if (document?.metadata?.name) baseNames.push({ name: document.metadata.name, country: document.network?.country || 'FR' });
     }
@@ -384,7 +381,6 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
     // Previously published networks that only fail temporarily keep their last document.
     const kept = [];
     const integratedIds = new Set(networks.map(item => item.entry.id));
-    const previousPack = new Map(previousIndex.packs.flatMap(pack => (pack.networks || []).map(id => [id, pack])));
     for (const id of previousIds) {
         if (integratedIds.has(id) || reserved.has(id)) continue;
         const key = Object.keys(ids).find(item => ids[item] === id);
@@ -396,45 +392,8 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
         const recent = Date.now() - Date.parse(document.catalog?.validatedAt || 0) < 7 * 86400000;
         const temporary = !entry || ['temporarily-unavailable', 'pending'].includes(entry.decision) || (entry.decision === 'invalid' && recent);
         if (temporary && !['duplicate', 'excluded', 'license', 'aggregate', 'auth-required'].includes(entry?.decision) && !hasCredentials(document.feeds?.gtfs?.url)) {
-            kept.push({ document, pack: previousPack.get(id), reason: entry ? entry.reasons.join(' ; ') : 'source absente de cette découverte' });
+            kept.push({ document, reason: entry ? entry.reasons.join(' ; ') : 'source absente de cette découverte' });
             if (entry) entry.decision = 'kept', entry.id = id;
-        }
-    }
-
-    // Packs: French regions, other countries (split by subdivision above 64 networks).
-    const packOf = ({ place }) => {
-        if (place.french) {
-            const region = place.region || 'Autres territoires';
-            return { id: 'mybusfinder.fr.' + slugify(region, 24), name: 'France · ' + region, country: 'FR', region };
-        }
-        return { id: 'mybusfinder.' + place.country.toLowerCase(), name: COUNTRY_NAMES[place.country] || place.country, country: place.country, region: null };
-    };
-    const packs = new Map();
-    for (const item of networks) {
-        const pack = packOf(item);
-        if (!packs.has(pack.id)) packs.set(pack.id, { ...pack, members: [] });
-        packs.get(pack.id).members.push(item);
-    }
-    for (const [packId, pack] of [...packs]) {
-        if (pack.members.length <= MAX_PACK) continue;
-        packs.delete(packId);
-        const groups = new Map();
-        for (const item of pack.members) {
-            const sub = item.place.subdivision || 'Autres';
-            if (!groups.has(sub)) groups.set(sub, []);
-            groups.get(sub).push(item);
-        }
-        // Small subdivisions are merged so the selector keeps a manageable number of packs.
-        let bucket = null, part = 1;
-        for (const [sub, members] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
-            if (members.length >= 12 || !bucket || bucket.members.length + members.length > MAX_PACK) {
-                bucket = { id: packId + '.' + (members.length >= 12 ? slugify(sub, 24) || 'part-' + part++ : 'part-' + part++),
-                    name: pack.name + ' · ' + (members.length >= 12 ? sub : pack.country === 'FR' ? 'autres départements' : 'autres régions'),
-                    country: pack.country, region: pack.region || (members.length >= 12 ? sub : null), members: [] };
-                while (packs.has(bucket.id)) bucket.id += '-' + part++;
-                packs.set(bucket.id, bucket);
-            }
-            for (const member of members.slice(0, MAX_PACK - bucket.members.length)) bucket.members.push(member);
         }
     }
 
@@ -458,34 +417,14 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
         }
         documents.set(entry.id, { document, entry, place });
     }
-    for (const { document, pack } of kept) documents.set(document.id, { document, kept: true, pack });
+    for (const { document } of kept) documents.set(document.id, { document, kept: true });
 
-    // Pack manifests (sorted for stable diffs) and the list of packs read by the application.
-    const packList = [...packs.values()].sort((a, b) => (a.country === 'FR' ? 0 : 1) - (b.country === 'FR' ? 0 : 1) || a.name.localeCompare(b.name, 'fr'));
-    for (const { document, pack } of kept) {
-        if (!pack) continue;
-        if (!packs.has(pack.id)) { packs.set(pack.id, { ...pack, members: [] }); packList.push(packs.get(pack.id)); }
-        packs.get(pack.id).keptIds = [...(packs.get(pack.id).keptIds || []), document.id];
-    }
-    const index = { formatVersion: 1, generated: today, packs: [] };
-    const manifests = new Map();
-    for (const pack of packList) {
-        const members = [...pack.members.map(item => item.entry.id), ...(pack.keptIds || [])].sort();
-        if (!members.length) continue;
-        const boxes = members.map(id => documents.get(id).document.network.coverage[0]);
-        index.packs.push({ id: pack.id, name: pack.name, country: pack.country, region: pack.region || undefined,
-            box: [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))].map(value => round(value, 3)),
-            networks: members });
-        manifests.set(pack.id, {
-            formatVersion: 2, type: 'pack', id: pack.id, name: clip(pack.name, 100), version: '1.0.0',
-            description: clip('Réseaux ' + (pack.region ? 'de la région ' + pack.region : 'du pays ' + (COUNTRY_NAMES[pack.country] || pack.country)) + ' découverts et validés automatiquement (données ouvertes).', 600),
-            author: GENERATED_BY,
-            networks: members.map(id => id + '/network.mbf'),
-            compatibility: { minimumPluginFormatVersion: 2, minimumAppVersion: '20261201.1' }
-        });
-    }
+    // The official pack: its historical networks as they are, then the generated ones (sorted for stable diffs).
+    const generatedPaths = [...documents.keys()].filter(id => !reserved.has(id)).sort().map(id => id + '/network.mbf');
+    const pack = { ...basePack.manifest, networks: [...basePack.historical, ...generatedPaths] };
+    if (!same(pack.networks, basePack.manifest.networks)) pack.version = bumpPatch(basePack.manifest.version);
 
-    const summary = { generated: today, integrated: networks.length, kept: kept.length, packs: index.packs.length, overridesApplied,
+    const summary = { generated: today, integrated: networks.length, kept: kept.length, packNetworks: pack.networks.length, overridesApplied,
         authRequired: entries.filter(entry => entry.decision === 'auth-required').length };
     if (write) {
         // Removes the generated files of networks that left the catalogue. Only files the generator writes are
@@ -517,29 +456,14 @@ export async function buildCatalog(config, { write = !config.dryRun } = {}) {
                 if (STUB_FILES.has(name) && !files.has('proxy-cors/' + name)) await fs.rm(path.join(dir, 'proxy-cors', name));
             }
         }
-        await fs.mkdir(packsDir, { recursive: true });
-        for (const name of await fs.readdir(packsDir)) {
-            if (name.endsWith('.mbf') && !manifests.has(name.slice(0, -4))) await fs.rm(path.join(packsDir, name));
-        }
-        for (const [id, manifest] of manifests) {
-            const file = path.join(packsDir, id + '.mbf');
-            const previous = await readJSON(file, null);
-            if (previous && !same({ ...previous, version: null }, { ...manifest, version: null })) manifest.version = bumpPatch(previous.version);
-            else if (previous) manifest.version = previous.version;
-            const text = JSON.stringify(manifest, null, 2) + '\n';
-            if ((await fs.readFile(file, 'utf8').catch(() => null)) !== text) await atomicWrite(file, text);
-        }
-        const indexText = JSON.stringify(index) + '\n';
-        const indexFile = path.join(packsDir, 'index.json');
-        const previousText = await fs.readFile(indexFile, 'utf8').catch(() => null);
-        // The generation date alone does not rewrite the file.
-        if (!previousText || JSON.stringify({ ...JSON.parse(previousText), generated: null }) !== JSON.stringify({ ...index, generated: null })) await atomicWrite(indexFile, indexText);
+        const packText = JSON.stringify(pack, null, 2) + '\n';
+        if ((await fs.readFile(basePack.file, 'utf8').catch(() => null)) !== packText) await atomicWrite(basePack.file, packText);
         await writeJSON(idsFile, { note: 'Identifiants stables générés par tools/mbf-catalog (clé de la source → identifiant) : ne pas modifier à la main.',
             ids: Object.fromEntries(Object.entries(ids).sort()) });
     }
     const added = [...documents.keys()].filter(id => !previousIds.has(id));
     const removed = [...previousIds].filter(id => !documents.has(id));
-    return { entries, documents, index, summary: { ...summary, added: added.length, removed: removed.length, removedIds: removed } };
+    return { entries, documents, pack, summary: { ...summary, added: added.length, removed: removed.length, removedIds: removed } };
 }
 
 export async function generate(config) {

@@ -1,6 +1,6 @@
 // Run with MBF_BROWSER=/path/to/chromium node tests/catalog-browser.cjs.
 // Serves the working tree (PHP endpoints answer 404: no data is needed; the packs are then read document by
-// document) and checks, in a real browser, that the generated packs (app/networks/packs/) join the map without
+// document) and checks, in a real browser, that the generated networks of the official pack join the map without
 // loading any network data, that a generated network can be the start network, and that the network settings stay
 // small with many networks.
 const assert = require('node:assert/strict');
@@ -13,13 +13,11 @@ const { setTimeout: pause } = require('node:timers/promises');
 
 const root = path.resolve(__dirname, '..');
 const buildVersion = /'([^']+)'/.exec(fs.readFileSync(path.join(root, 'build.js'), 'utf8'))[1];
-const list = JSON.parse(fs.readFileSync(path.join(root, 'app/networks/packs/index.json'), 'utf8'));
+const basePack = JSON.parse(fs.readFileSync(path.join(root, 'app/networks/pack.mbf'), 'utf8'));
 const document = id => JSON.parse(fs.readFileSync(path.join(root, 'app/networks', id, 'network.mbf'), 'utf8'));
-const generated = list.packs.flatMap(pack => pack.networks.map(id => {
-    const doc = document(id);
-    return { i: id, n: doc.metadata.name, k: doc.network.country, ct: doc.network.city, o: (doc.catalog.operators || []).join(', '),
-        lv: doc.catalog.capabilities.level, g: doc.catalog.capabilities.vehicleLocation };
-}));
+const generated = basePack.networks.map(file => file.split('/')[0]).map(id => [id, document(id)]).filter(([, doc]) => doc.catalog).map(([id, doc]) =>
+    ({ i: id, n: doc.metadata.name, k: doc.network.country, ct: doc.network.city, o: (doc.catalog.operators || []).join(', '),
+        lv: doc.catalog.capabilities.level, g: doc.catalog.capabilities.vehicleLocation }));
 const index = { networks: generated };
 const media = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
     '.mbf': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.wav': 'audio/wav' };
@@ -106,21 +104,20 @@ async function run() {
         assert.equal(await evaluate('window.ACTIVE_NETWORK'), start.i, 'catalogue start network kept');
         const registered = await evaluate('[...networkManager.entries.values()].filter(entry => entry.catalog).length');
         assert.ok(registered >= index.networks.length - 20, 'catalogue registered: ' + registered);
-        // Only the networks on screen (at most the live budget) ask for data.
+        // Only the networks on screen (at most the live budget, 12) and the nearest preload candidates (8) ask for data.
         await pause(1500);
         const ids = new Set(index.networks.map(row => row.i));
         const proxied = new Set(requests.map(item => /^\/app\/networks\/([a-z0-9-]+)\/proxy-cors\//.exec(item)?.[1]).filter(id => ids.has(id)));
-        assert.ok(proxied.size <= 12, 'catalogue networks requested: ' + proxied.size);
+        assert.ok(proxied.size <= 12 + 8, 'catalogue networks requested: ' + [...proxied].join(', '));
 
-        // Network settings: catalogue packs are folded and create no row; the search is capped.
+        // Network settings: the official pack (with the generated networks) is folded and creates no row; the search is capped.
         await evaluate('openNetworkSwitcher()');
         await expect(`document.querySelector('#network-switcher-overlay .network-pack[data-pack]')`);
         const folded = await evaluate(`({
             titles: [...document.querySelectorAll('#network-switcher-overlay h3')].map(node => node.textContent),
             rows: document.querySelectorAll('#network-switcher-overlay .network-setting-row').length
         })`);
-        assert.ok(folded.titles.includes('Catalogue · France'), JSON.stringify(folded.titles));
-        assert.ok(folded.titles[folded.titles.indexOf('Catalogue · France') + 1]?.startsWith('Catalogue · '), 'other countries follow France');
+        assert.ok(folded.titles.includes('Packs officiels') && !folded.titles.some(title => title.startsWith('Catalogue')), JSON.stringify(folded.titles));
         assert.ok(folded.rows < 60, 'rows before any search: ' + folded.rows);
 
         const search = async value => evaluate(`(() => {

@@ -14,6 +14,8 @@
     const MAX_ARCHIVE_ENTRIES = 160;
     const MAX_EXPANDED = 6 * 1024 * 1024;
     const MAX_BUNDLE = 900 * 1024;
+    // pack.php: the official pack and its network documents (several hundred networks with the generated ones).
+    const MAX_OFFICIAL_BUNDLE = 4 * 1024 * 1024;
     const MAX_PACKS = 10;
     const MAX_CACHED_VEHICLE_FILES = 8;
     const REQUEST_TIMEOUT = 8000;
@@ -83,7 +85,7 @@
     async function readOfficialBundle(registry, options) {
         if (!registry.bundle) return null;
         try {
-            const value = JSON.parse(await readText(registry.base + registry.bundle, { ...options, limit: 512 * 1024 }));
+            const value = JSON.parse(await readText(registry.base + registry.bundle, { ...options, limit: MAX_OFFICIAL_BUNDLE }));
             return value && typeof value.pack === 'object' && value.documents && typeof value.documents === 'object' ? value : null;
         } catch (error) {
             if (options.signal?.aborted) throw error;
@@ -92,7 +94,7 @@
     }
 
     async function readSeparately(registry, options) {
-        const manifest = P.parseDocument(await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_PACK_FILE }), { trusted: true }, 'pack');
+        const manifest = P.parseDocument(await readText(registry.base + registry.manifest, { ...options, limit: P.MAX_OFFICIAL_PACK_FILE }), { trusted: true }, 'pack');
         const documents = {};
         // HTTP/2 multiplexes these small requests on one connection: no artificial batching.
         await pool(manifest.networks, 24, async path => {
@@ -699,13 +701,15 @@
         for (const pack of packs) {
             const info = packInfo(pack);
             for (const { document } of pack.networks) {
-                entries.push({
+                const entry = {
                     id: document.id, signature: 'official:' + fingerprint(document),
                     name: document.metadata.name, region: region(document), location: mapPosition(document),
                     areas: document.network.coverage, alerts: !!P.feedFor(document, 'servicealerts'), feeds: proxyFeeds(document),
                     logo: document.network.logo ? pack.base + document.network.logo : null,
                     logoWhite: document.network.logoWhite ? pack.base + document.network.logoWhite : null, document, pack: info, packSource: pack
-                });
+                };
+                if (document.catalog) catalogEntry(entry);
+                entries.push(entry);
             }
         }
         return entries;
@@ -736,97 +740,36 @@
         return records.map(record => communityEntry(record.plugin, record, null, null));
     }
 
-    // ---------------------------------------------------------------- Generated packs (tools/mbf-catalog)
+    // ---------------------------------------------------------------- Generated networks (tools/mbf-catalog)
 
-    // Networks discovered in the open data catalogues are plugins of the same kind as the base pack: one directory
-    // per network ({id}/network.mbf and the same proxy-cors feed stubs), grouped in packs (packs/{pack}.mbf, one per
-    // country or French region). They are read by the same loader and validators as the base pack and become the
-    // same network entries; only two things differ: they load in the background after the base pack (the list,
-    // packs/index.json, gives each pack's networks and extent), and the map engine preloads them only near the view
-    // (entry.catalog, see multi-network.js). Their packs are official: they cannot be removed, each network can
-    // still be disabled in « Mes réseaux ».
-    const GENERATED = Object.freeze({ base: 'networks/', index: 'packs/index.json' });
-    const MAX_GENERATED_INDEX = 512 * 1024;
-    const GENERATED_PACK = /^mybusfinder(?:\.[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?){1,3}$/;
-    const NETWORK_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
-    const COUNTRY = /^[A-Z]{2}$/;
-    const text = (value, max) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)
-        ? value.trim() : '';
+    // Networks discovered in the open data catalogues are ordinary networks of the official pack (one directory per
+    // network, {id}/network.mbf and the same proxy-cors feed stubs). Their document carries an optional `catalog`
+    // block: the network settings show what it gives (capabilities, operators, places) and the map engine preloads
+    // these networks only near the view (entry.catalog, see multi-network.js).
     let countryNames;
     function countryName(code) {
         try { countryNames ||= new Intl.DisplayNames([scope.navigator?.language || 'fr', 'fr'], { type: 'region' }); return countryNames.of(code) || code; }
         catch { return code; }
     }
 
-    // The list of generated packs; an invalid row is skipped, never the whole list.
-    function parseGeneratedIndex(raw) {
-        if (!raw || raw.formatVersion !== 1 || !Array.isArray(raw.packs)) throw new Error('Liste des packs générés invalide');
-        const seen = new Set();
-        const packs = [];
-        for (const pack of raw.packs) {
-            const id = typeof pack?.id === 'string' && GENERATED_PACK.test(pack.id) && pack.id !== OFFICIAL[0].id ? pack.id : null;
-            const name = text(pack?.name, 100);
-            const box = Array.isArray(pack?.box) && pack.box.length === 4 && pack.box.every(Number.isFinite) ? pack.box : null;
-            const networks = Array.isArray(pack?.networks) ? pack.networks.filter(item => typeof item === 'string' && NETWORK_ID.test(item)).slice(0, P.MAX_PACK_NETWORKS) : [];
-            if (!id || seen.has(id) || !name || !COUNTRY.test(pack?.country) || !networks.length) continue;
-            seen.add(id);
-            packs.push({ id, name, country: pack.country, region: text(pack.region, 100) || null, box, networks });
-        }
-        return { generated: text(raw.generated, 10), packs };
+    function catalogEntry(entry) {
+        const { document } = entry;
+        const capabilities = document.catalog?.capabilities || {};
+        const network = document.network;
+        const area = network.area && !/,.*,/.test(network.area) ? network.area : '';
+        entry.color = network.defaultColor || null;
+        entry.hasPositions = !!P.feedFor(document, 'vehpos');
+        entry.region = [area || network.city, network.region, network.country === 'FR' ? '' : countryName(network.country)].filter(Boolean).join(' · ');
+        entry.catalog = {
+            level: capabilities.level || 'D', location: entry.hasPositions ? 'gps' : 'none', realtime: !!P.feedFor(document, 'tripupdate'),
+            operator: (document.catalog?.operators || []).slice(0, 3).join(', '), modes: document.catalog?.modes || [], country: network.country,
+            countryName: countryName(network.country), regionName: network.region || '', city: area || network.city || '',
+            town: network.city && network.city !== area ? network.city : ''
+        };
+        return entry;
     }
 
-    function generatedRegistry(item) {
-        return { id: item.id, base: GENERATED.base, manifest: 'packs/' + item.id + '.mbf', bundle: 'pack.php?pack=' + encodeURIComponent(item.id),
-            icon: OFFICIAL[0].icon, defaultNetwork: null, country: item.country, region: item.region, title: item.name };
-    }
-
-    // Loads the generated packs in the background, two at a time; `first` (a network id, e.g. the start network)
-    // puts its pack first. `onPack` receives each pack as soon as it is ready, so the map does not wait for all
-    // of them. A pack that cannot be read is reported and skipped.
-    async function loadGenerated({ signal, fetchImpl, first = null, onPack = null } = {}) {
-        const { generated, packs: list } = parseGeneratedIndex(JSON.parse(await readText(GENERATED.base + GENERATED.index,
-            { signal, fetchImpl, limit: MAX_GENERATED_INDEX, timeout: 15000, priority: 'low' })));
-        if (first) list.sort((a, b) => Number(b.networks.includes(first)) - Number(a.networks.includes(first)));
-        const packs = [], failures = [];
-        await pool(list, 2, async item => {
-            const registry = generatedRegistry(item);
-            try {
-                const pack = await loadOfficialPack(registry, { signal, fetchImpl, background: true, priority: 'low' });
-                Object.assign(pack, { generated: true, country: item.country, region: item.region, box: item.box });
-                packs.push(pack);
-                onPack?.(pack);
-            } catch (error) {
-                if (signal?.aborted) throw error;
-                failures.push({ id: item.id, message: error.message });
-            }
-        });
-        packs.sort((a, b) => list.findIndex(item => item.id === a.id) - list.findIndex(item => item.id === b.id));
-        return { generated, packs, failures };
-    }
-
-    // Entries of a generated pack: the official entries, plus what the network settings show (country, region,
-    // capabilities, operators) read from the document's optional `catalog` block.
-    function generatedEntries(pack) {
-        return officialEntries([pack]).map(entry => {
-            const { document } = entry;
-            const capabilities = document.catalog?.capabilities || {};
-            const network = document.network;
-            const area = network.area && !/,.*,/.test(network.area) ? network.area : '';
-            entry.color = network.defaultColor || null;
-            entry.hasPositions = !!P.feedFor(document, 'vehpos');
-            entry.region = [area || network.city, network.region, network.country === 'FR' ? '' : countryName(network.country)].filter(Boolean).join(' · ');
-            entry.pack = Object.freeze({ ...entry.pack, catalog: true, name: pack.manifest?.name || pack.id, country: pack.country, region: pack.region });
-            entry.catalog = {
-                level: capabilities.level || 'D', location: entry.hasPositions ? 'gps' : 'none', realtime: !!P.feedFor(document, 'tripupdate'),
-                operator: (document.catalog?.operators || []).slice(0, 3).join(', '), modes: document.catalog?.modes || [], country: network.country,
-                countryName: countryName(network.country), regionName: network.region || '', city: area || network.city || '',
-                town: network.city && network.city !== area ? network.city : '', attribution: document.metadata.attribution || ''
-            };
-            return entry;
-        });
-    }
-
-    const api = { OFFICIAL, GENERATED, SNAPSHOT_KEY, loadGenerated, parseGeneratedIndex, generatedEntries, MAX_ARCHIVE, MAX_BUNDLE, MAX_PACKS, isOfficialPack, loadOfficial, validateBundle, bundleNetworks,
+    const api = { OFFICIAL, SNAPSHOT_KEY, MAX_ARCHIVE, MAX_BUNDLE, MAX_PACKS, isOfficialPack, loadOfficial, validateBundle, bundleNetworks,
         analyze, findCycle, readArchive, writeArchive, exportArchive, readBundle, bundleFromTexts, serialize, createVehicleIndex,
         loadVehicleIndex, vehiclePathsFor, officialEntries, fingerprint, communityEntries, individualEntries, proxyFeeds, packInfo, crc32 };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

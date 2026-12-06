@@ -9,7 +9,8 @@ import { promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createClient } from './http.mjs';
 import { validateRealtime, USABLE } from './rt-validate.mjs';
-import { readJSON, writeJSON, atomicWrite, limiter, log } from './util.mjs';
+import { writeJSON, atomicWrite, limiter, log } from './util.mjs';
+import { readBasePack } from './base-pack.mjs';
 
 const require = createRequire(import.meta.url);
 export const STATUSES = {
@@ -42,8 +43,7 @@ async function checkGtfs(client, url) {
 
 export async function verify(config, { only = null } = {}) {
     const P = require(path.join(config.appDir, 'network-plugins.js'));
-    const list = await readJSON(path.join(config.appDir, 'networks', 'packs', 'index.json'), { packs: [] });
-    let ids = list.packs.flatMap(pack => pack.networks);
+    let ids = (await readBasePack(config.appDir)).generated;
     if (only) ids = ids.filter(id => only.includes(id));
     const client = createClient({ concurrency: 6, perHost: 2, hostDelay: 500, retries: 1, timeout: 20000 });
     const run = limiter(6);

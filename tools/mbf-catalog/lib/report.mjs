@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { readJSON, writeJSON, atomicWrite, log } from './util.mjs';
 import { COUNTRY_NAMES } from './countries.mjs';
+import { readBasePack } from './base-pack.mjs';
 
 const REJECTIONS = {
     excluded: 'exclusion manuelle', invalid: 'GTFS invalide', expired: 'GTFS expiré', 'no-service': 'aucun service à venir',
@@ -20,8 +21,8 @@ const countryName = code => COUNTRY_NAMES[code] || code;
 async function load(config) {
     const classification = await readJSON(path.join(config.cacheDir, 'classification.json'), null);
     if (!classification) throw new Error('Aucune classification : lancer « generate » d’abord');
-    const list = await readJSON(path.join(config.appDir, 'networks', 'packs', 'index.json'), { packs: [] });
-    const index = { packs: list.packs, networks: list.packs.flatMap(pack => pack.networks.map(id => ({ i: id, p: pack.id }))) };
+    const { generated, historical } = await readBasePack(config.appDir);
+    const index = { networks: generated.map(id => ({ i: id })), packNetworks: historical.length + generated.length };
     return { classification, index };
 }
 
@@ -62,7 +63,7 @@ function markdown({ generated, rows, entries, index }) {
     }, {});
     const lines = [
         '# Catalogue My Bus Finder : rapport de couverture', '',
-        `Généré le ${generated}. ${index.networks.length} réseaux dans le catalogue, ${index.packs.length} packs.`, '',
+        `Généré le ${generated}. ${index.networks.length} réseaux générés dans le pack officiel « My Bus Finder Base » (${index.packNetworks} réseaux au total).`, '',
         'Validé : GTFS téléchargé et fonctionnel (structure, calendrier actif, arrêts localisés). Intégré : validé, licence connue et compatible, ni agrégat ni doublon.',
         'GPS : positions de véhicules vérifiées et associées au GTFS. Temps réel : TripUpdates vérifiés. Horaires seuls : niveau D.', '',
         '| Pays | Découverts | Validés | Intégrés | GPS | Horaires temps réel | Horaires seuls | Déjà livrés | Rejetés |',
@@ -130,9 +131,8 @@ export async function stats(config) {
         licenses: count(integrated, entry => entry.license?.id || entry.license?.name),
         realtimeStatus: count(realtime, feed => feed.status),
         realtimeHosts: Object.entries(hosts).sort((a, b) => b[1] - a[1]).slice(0, 15),
-        catalogue: { networks: index.networks.length, packs: index.packs.length,
-            largestPack: Math.max(0, ...Object.values(count(index.networks, row => row.p))),
-            indexBytes: (await fs.stat(path.join(config.appDir, 'networks', 'packs', 'index.json')).catch(() => ({ size: 0 }))).size,
+        catalogue: { networks: index.networks.length, packNetworks: index.packNetworks,
+            packBytes: (await fs.stat(path.join(config.appDir, 'networks', 'pack.mbf')).catch(() => ({ size: 0 }))).size,
             largestDocuments: sizes.slice(0, 5) },
         failing: failing.slice(0, 40), failingTotal: failing.length
     };

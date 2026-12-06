@@ -1405,7 +1405,7 @@ function getSetvar() {
         const { network, links } = official;
         const position = network.map;
         globalSettings = {
-            // Networks of the generated packs have no short code: their name is shown.
+            // Networks generated from the open data catalogues have no short code: their name is shown.
             colorbkg: network.defaultColor, nomdureseau: network.code || (official.catalog ? official.metadata.name : official.id), boutique: links?.ticketShop || '',
             view: position ? '[' + position.latitude + ', ' + position.longitude + '], ' + position.zoom : ''
         };
@@ -1520,6 +1520,7 @@ async function initMap() {
     if (L) { 
         window.mapInstance = L.map('map', {
             zoomControl: false,
+            attributionControl: false,
             zoomSnap: 0,
             zoomDelta: 0.25,
             zoomAnimation: true,
@@ -1564,8 +1565,6 @@ async function initMap() {
     });
 
     applyMapView(window.mapInstance);
-
-    mapInstance.attributionControl.setPrefix('');
 
     mapInstance.on('locationfound', onLocationFound);
     mapInstance.on('locationerror', onLocationError);
@@ -11590,9 +11589,7 @@ window.logoutUser = logoutUser;
 // account) or is an individual network of the account; the engine treats them alike.
 function registerMapNetworks() {
     const { packs, entries } = window.PluginAccount.state;
-    const shipped = [...officialPacksState.entries, ...NetworkPacks.communityEntries(packs), ...NetworkPacks.individualEntries(entries)];
-    const taken = new Set(shipped.map(entry => entry.id));
-    networkManager.register([...shipped, ...catalogState.entries.filter(entry => !taken.has(entry.id))]);
+    networkManager.register([...officialPacksState.entries, ...NetworkPacks.communityEntries(packs), ...NetworkPacks.individualEntries(entries)]);
 }
 
 function updateMapNetworkContext() {
@@ -11647,17 +11644,10 @@ function updateNetworkContext(context) {
         if (reportNetworks.size) startReportsListener();
         else stopReportsListener();
     }
-    const attribution = context.networks.map(entry => entry.plugin?.metadata.attribution || entry.catalog?.attribution).filter(Boolean).join(' · ');
-    if (attribution !== mapNetworkAttribution) {
-        if (mapNetworkAttribution) map.attributionControl?.removeAttribution(escapeTransitHtml(mapNetworkAttribution));
-        if (attribution) map.attributionControl?.addAttribution(escapeTransitHtml(attribution));
-        mapNetworkAttribution = attribution;
-    }
 }
 
 let reportNetworkId;
 let reportNetworks = new Set();
-let mapNetworkAttribution;
 let networkMapTimer;
 let mapVisitNetwork;
 let lastSavedMapPosition;
@@ -11901,9 +11891,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 loadFavoriteLines();
             }
         }
-        if (!runningPlugin && !NetworkPlugins.customId(window.ACTIVE_NETWORK) && official.entries.length && !officialEntry(window.ACTIVE_NETWORK)) {
-            await Promise.race([catalogRequest, new Promise(resolve => setTimeout(resolve, 4000))]);
-        }
         if (!runningPlugin && (NetworkPlugins.customId(window.ACTIVE_NETWORK) ||
             (official.entries.length && !officialEntry(window.ACTIVE_NETWORK)))) {
             const fallback = official.defaultNetwork;
@@ -11972,9 +11959,18 @@ function applyOfficialPacks(packs) {
     officialPacksState = { packs, entries, defaultNetwork: preferred || entries[0]?.id || NetworkPlugins.DEFAULT_NETWORK };
     return officialPacksState;
 }
-const officialPacksRequest = NetworkPacks.loadOfficial({ preferSnapshot: true }).then(({ packs, fromSnapshot, refresh }) => {
+const officialPacksRequest = NetworkPacks.loadOfficial({ preferSnapshot: true }).then(async ({ packs, fromSnapshot, refresh }) => {
     if (fromSnapshot && !refresh) console.warn('Réseaux officiels lus depuis la dernière copie valide');
     applyOfficialPacks(packs);
+    // A copy older than the start network (written before it joined the pack): revalidated before the start, so the
+    // network is not replaced by the default one.
+    if (refresh && !officialNetworks.has(window.ACTIVE_NETWORK) && !NetworkPlugins.customId(window.ACTIVE_NETWORK)) {
+        try {
+            const { packs: fresh, changed } = await refresh();
+            if (changed) applyOfficialPacks(fresh);
+        } catch (error) { console.warn('Revalidation des réseaux officiels impossible', error); }
+        return officialPacksState;
+    }
     // The revalidation waits until the first vehicles had time to load: it never competes with them.
     if (refresh) setTimeout(() => requestIdleCallback(() => refresh().then(({ packs: fresh, changed }) => {
         if (!changed) return;
@@ -11991,38 +11987,8 @@ function loadOfficialPacks() {
     return officialPacksRequest;
 }
 
-// Generated packs (tools/mbf-catalog): official packs of the same kind as the base pack (one directory and the same
-// proxy-cors stubs per network), loaded in the background once the base pack is known. Their networks join the map
-// like the shipped ones and only load their data when they are on screen.
-const catalogNetworks = new Map();
-let catalogState = { packs: [], entries: [], generated: '' };
-const catalogRequest = officialPacksRequest.then(async () => {
-    // Started on a shipped network, the packs wait until the first vehicles had time to load.
-    const startedOnGenerated = !officialNetworks.has(window.ACTIVE_NETWORK) && !NetworkPlugins.customId(window.ACTIVE_NETWORK);
-    if (!startedOnGenerated) {
-        await new Promise(resolve => setTimeout(() => (window.requestIdleCallback || setTimeout)(resolve, { timeout: 3000 }), 1500));
-    }
-    let entries = [];
-    const packs = [];
-    // Each pack joins the map as soon as it is read (the pack of the start network first).
-    const { generated, failures } = await NetworkPacks.loadGenerated({ first: startedOnGenerated ? window.ACTIVE_NETWORK : null, onPack(pack) {
-        const added = NetworkPacks.generatedEntries(pack).filter(entry => !officialNetworks.has(entry.id));
-        for (const entry of added) catalogNetworks.set(entry.id, entry);
-        entries = entries.concat(added);
-        if (added.length) packs.push(added[0].pack);
-        catalogState = { packs, entries, generated: '' };
-        if (networkManager) registerMapNetworks();
-    } });
-    for (const failure of failures) console.warn('Pack de réseaux illisible : ' + failure.id, failure.message);
-    catalogState = { packs, entries, generated };
-    return catalogState;
-}).catch(error => {
-    console.warn('Catalogue des réseaux indisponible', error);
-    return catalogState;
-});
-
 function officialEntry(id) {
-    return officialNetworks.get(id) || catalogNetworks.get(id) || null;
+    return officialNetworks.get(id) || null;
 }
 
 function estimatedPositions(id) {
@@ -12480,10 +12446,8 @@ function openNetworkSwitcher() {
         info.hidden = true;
         info.id = list.id + '-info';
         const details = [
-            pack.catalog ? 'Réseaux découverts dans les catalogues de données ouvertes et vérifiés automatiquement.'
-                : pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
-            pack.description, pack.author && 'Auteur déclaré · ' + pack.author, pack.version && 'Version ' + pack.version,
-            pack.license && 'Licence · ' + pack.license, entries.length + ' réseau' + (entries.length > 1 ? 'x' : '')
+            pack.official ? 'Pack officiel fourni avec My Bus Finder.' : 'Pack communautaire installé sur cet appareil.',
+            pack.description, pack.author && 'Auteur déclaré · ' + pack.author, pack.version && 'Version ' + pack.version, entries.length + ' réseau' + (entries.length > 1 ? 'x' : '')
         ].filter(Boolean);
         for (const text of details) {
             const line = document.createElement('p');
@@ -12556,58 +12520,21 @@ function openNetworkSwitcher() {
         return out;
     }
 
-    let regionNames;
-    const countryLabel = code => {
-        try { regionNames ||= new Intl.DisplayNames([i18n.currentLang || 'fr', 'fr'], { type: 'region' }); return regionNames.of(code) || code; }
-        catch { return code; }
-    };
-    // Catalogue: one section per country (France first), its packs folded; rows exist only for what is displayed.
-    function catalogSections(entries) {
-        const countries = new Map();
-        for (const entry of entries) {
-            const code = entry.pack.country;
-            if (!countries.has(code)) countries.set(code, new Map());
-            const packs = countries.get(code);
-            if (!packs.has(entry.pack.key)) packs.set(entry.pack.key, { pack: entry.pack, entries: [] });
-            packs.get(entry.pack.key).entries.push(entry);
-        }
-        const names = new Map([...countries.keys()].map(code => [code, countryLabel(code)]));
-        const order = [...countries.keys()].sort((a, b) => (a !== 'FR') - (b !== 'FR') || names.get(a).localeCompare(names.get(b)));
-        return order.map(code => {
-            const section = document.createElement('section');
-            const title = document.createElement('h3');
-            title.textContent = networkText('catalogNetworks') + ' · ' + names.get(code);
-            section.append(title);
-            const packs = [...countries.get(code).values()].sort((a, b) => a.pack.name.localeCompare(b.pack.name)).map(({ pack, entries: members }) => {
-                members.sort((a, b) => a.name.localeCompare(b.name));
-                // Pack names repeat the country (« France · Bretagne »): the section already says it.
-                const prefix = names.get(code) + ' · ';
-                const item = createPack(pack, members, { lazy: true, label: pack.name.startsWith(prefix) ? pack.name.slice(prefix.length) : pack.name });
-                section.append(item.section);
-                return item;
-            });
-            return { section, packs, rows: [] };
-        });
-    }
-
     let catalogue;
     let sections = [];
     let quick = [];
     const catalogLimit = 60;
     networkSettingsView = () => {
-        const all = [...networkManager.entries.values()];
-        const entries = all.filter(entry => !entry.catalog);
-        const catalogued = all.filter(entry => entry.catalog);
-        const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin, pack }) =>
+        const entries = [...networkManager.entries.values()];
+        const signature = JSON.stringify(entries.map(({ id, name, region, logo, plugin, pack, catalog }) => catalog ? [id, name, region] :
             [id, name, region, logo, plugin?.network.logo, plugin?.network.shortName,
-                plugin?.network.defaultColor, plugin?.network.defaultTextColor, pack?.key, pack?.name, pack?.version, pack?.description])) +
-            '|' + catalogState.generated + ':' + catalogued.length;
+                plugin?.network.defaultColor, plugin?.network.defaultTextColor, pack?.key, pack?.name, pack?.version, pack?.description]));
         if (signature !== catalogue) {
             const focused = body.contains(document.activeElement) ? document.activeElement.dataset.network : null;
             catalogue = signature;
             sections = [];
             body.replaceChildren();
-            quick = quickSections(all);
+            quick = quickSections(entries);
             for (const { section } of quick) body.append(section);
             const groups = [
                 ['Packs officiels', entries.filter(entry => entry.pack?.official)],
@@ -12629,7 +12556,8 @@ function openNetworkSwitcher() {
                     byPack.get(entry.pack.key).entries.push(entry);
                 }
                 for (const { pack, entries: members } of byPack.values()) {
-                    const item = createPack(pack, members);
+                    // A large pack (the official one, with the generated networks) creates its rows only when shown.
+                    const item = createPack(pack, members, { lazy: members.length > catalogLimit });
                     section.append(item.section);
                     packs.push(item);
                 }
@@ -12637,10 +12565,6 @@ function openNetworkSwitcher() {
                 for (const { row } of rows) section.append(row);
                 body.append(section);
                 sections.push({ section, packs, rows });
-            }
-            for (const item of catalogSections(catalogued)) {
-                body.append(item.section);
-                sections.push(item);
             }
             body.append(empty, more);
             if (focused) body.querySelector(`[data-network="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
