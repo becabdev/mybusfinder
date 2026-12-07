@@ -1,3 +1,5 @@
+// code généré par ia, controle OK (07/12/2026)
+
 (function (scope) {
     'use strict';
 

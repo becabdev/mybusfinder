@@ -2,13 +2,13 @@
   "formatVersion": 2,
   "type": "network",
   "id": "fr-marseille",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "metadata": {
     "name": "Marseille",
     "description": "Réseaux urbains de la Métropole Aix-Marseille-Provence",
     "author": "My Bus Finder (catalogue automatique)",
     "license": "etalab-2.0",
-    "attribution": "Données : Métropole d'Aix-Marseille-Provence · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab)",
+    "attribution": "Données : Métropole d'Aix-Marseille-Provence · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab) · Positions des véhicules : RTM (carte interactive, avec son autorisation)",
     "website": "https://www.rtm.fr/",
     "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
   },
@@ -38,7 +38,16 @@
     "gtfs": {
       "url": "https://www.data.gouv.fr/api/1/datasets/r/7eef6ec9-9ebb-44f2-becb-2efc522522d6"
     },
-    "gtfsRealtime": {}
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://carte-interactive.rtm.fr/WS/siri/Vehicles",
+        "refreshInterval": 10,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
   },
   "options": {},
   "catalog": {
@@ -52,9 +61,9 @@
       "ferry"
     ],
     "capabilities": {
-      "level": "D",
-      "vehicleLocation": "none",
-      "tripUpdates": false,
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
       "serviceAlerts": false
     },
     "source": {
