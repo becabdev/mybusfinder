@@ -47,10 +47,11 @@ if (!function_exists('mbf_pb_varint')) {
     }
 
     // VehiclePosition entity. $vehicle: id, label, latitude, longitude, timestamp, trip (TripDescriptor fields),
-    // optional stopSequence, stopId and status (0 INCOMING_AT, 1 STOPPED_AT, 2 IN_TRANSIT_TO).
+    // optional bearing (degrees), stopSequence, stopId and status (0 INCOMING_AT, 1 STOPPED_AT, 2 IN_TRANSIT_TO).
     function mbf_rt_vehicle_entity(string $entityId, array $vehicle): string
     {
         $position = mbf_pb_float(1, (float)$vehicle['latitude']) . mbf_pb_float(2, (float)$vehicle['longitude']);
+        if (isset($vehicle['bearing'])) $position .= mbf_pb_float(3, (float)$vehicle['bearing']);
         $data = mbf_pb_bytes(1, mbf_rt_trip($vehicle['trip'] ?? [])) . mbf_pb_bytes(2, $position);
         if (isset($vehicle['stopSequence'])) $data .= mbf_pb_int(3, (int)$vehicle['stopSequence']);
         if (isset($vehicle['status'])) $data .= mbf_pb_int(4, (int)$vehicle['status']);

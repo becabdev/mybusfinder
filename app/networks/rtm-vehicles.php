@@ -114,7 +114,9 @@ return static function (string $url, string $proxyDir, ?string $previous): ?stri
         if ($match) {
             $counts['matched']++;
             if ($vehicle['direction'] !== null && $match['directionId'] !== null && $vehicle['direction'] !== $match['directionId']) $counts['opposite']++;
-            $position += ['stopSequence' => $match['stopSequence'], 'stopId' => $match['stopId'], 'status' => $match['phase'] === 'running' ? 2 : 1];
+            // The service gives no heading: the direction of the matched trip's shape at the vehicle (matcher).
+            $position += ['bearing' => $match['bearing'], 'stopSequence' => $match['stopSequence'], 'stopId' => $match['stopId'],
+                'status' => $match['phase'] === 'running' ? 2 : 1];
         }
         $entities[] = mbf_rt_vehicle_entity('vehicle:' . $id, $position);
         // A trip that is over has nothing left to predict.

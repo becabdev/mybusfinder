@@ -10,6 +10,8 @@
 // - Each trip goes to one vehicle at most and each vehicle to one trip, cheapest pairings first.
 // The result is a delay measured at the vehicle's position: the following stops inherit it (GTFS-RT propagation).
 // Nothing is invented: a vehicle that fits no trip stays without one.
+// The bearing of a matched vehicle is the direction of its trip's shape at its position (towards the next stop
+// along the line joining the stops without a shape): what GTFS-RT allows when the source gives no compass bearing.
 
 require_once __DIR__ . '/mbf-runtime.php';
 
@@ -25,7 +27,8 @@ const MBF_MATCH_MEMORY = 600;       // s: how long the previous pairing of a veh
 // $vehicles: [['id', 'route', 'direction' (int|null), 'latitude', 'longitude', 'time'], ...]; $memory: the 'state'
 // of the previous call. Returns ['matches' => [vehicle id => match], 'state' => …, 'routes' => known route ids or
 // null while the network's GTFS is not ready]. A match: tripId, routeId, directionId, startDate, delay (s), phase
-// (waiting, running, arrived), stopSequence, stopId, arrival and departure (POSIX s, predicted at that stop).
+// (waiting, running, arrived), stopSequence, stopId, arrival and departure (POSIX s, predicted at that stop), bearing
+// (degrees clockwise from north, or null).
 function mbfMatchVehicles(string $proxyDir, array $vehicles, array $memory, int $now): array
 {
     $gtfsLibrary = true;
@@ -102,7 +105,9 @@ function mbfMatchVehicles(string $proxyDir, array $vehicles, array $memory, int 
             $takenVehicles[$vehicleIndex] = $takenTrips[$tripIndex] = true;
             $vehicle = $vehicles[$vehicleIndex];
             $trip = $trips[$tripIndex];
-            $matches[$vehicle['id']] = mbfMatchResult($trip, $geometry['pattern']($trip)['distances'], $option, $vehicle['time']);
+            $pattern = $geometry['pattern']($trip);
+            $matches[$vehicle['id']] = mbfMatchResult($trip, $pattern['distances'], $option, $vehicle['time']) +
+                ['bearing' => mbfMatchBearing($geometry['lines'][$pattern['line']], $option['along'])];
             $state[$vehicle['id']] = ['trip' => $trip['id'], 'date' => $trip['date'], 'delay' => $option['delay'],
                 'along' => round($option['along']), 'phase' => $option['phase'], 'time' => $vehicle['time']];
         }
@@ -247,6 +252,45 @@ function mbfMatchOnSegment(array $line, int $i, float $x, float $y): array
     $length2 = $dx * $dx + $dy * $dy;
     $t = $length2 > 0 ? max(0.0, min(1.0, (($x - $x1) * $dx + ($y - $y1) * $dy) / $length2)) : 0.0;
     return [$line['d'][$i] + $t * sqrt($length2), hypot($x - $x1 - $t * $dx, $y - $y1 - $t * $dy)];
+}
+
+// Point of a line at a distance along it.
+function mbfMatchPointAt(array $line, float $along): array
+{
+    [$low, $high] = [0, count($line['d']) - 1];
+    while ($high - $low > 1) {
+        $middle = intdiv($low + $high, 2);
+        if ($line['d'][$middle] <= $along) $low = $middle;
+        else $high = $middle;
+    }
+    $span = $line['d'][$high] - $line['d'][$low];
+    $t = $span > 0 ? max(0.0, min(1.0, ($along - $line['d'][$low]) / $span)) : 0.0;
+    return [$line['x'][$low] + $t * ($line['x'][$high] - $line['x'][$low]), $line['y'][$low] + $t * ($line['y'][$high] - $line['y'][$low])];
+}
+
+// Direction of travel at a distance along a line, in degrees clockwise from north: from the point 15 m before to the
+// point 15 m after (less at the ends), so that the small zigzags of a drawn shape do not swing it. Where the line
+// folds back within that span (a shape that runs out to a stop and back along itself), a wider one is tried, up to
+// 100 m on each side, so that the direction is the road's; failing that, the 15 m one stays. Null when the line
+// gives no direction there.
+function mbfMatchBearing(array $line, float $along): ?float
+{
+    $total = end($line['d']);
+    $along = max(0.0, min($along, $total));
+    $direction = null;
+    foreach ([15, 40, 100] as $half) {
+        $from = max(0.0, $along - $half);
+        $to = min($total, $along + $half);
+        [$x1, $y1] = mbfMatchPointAt($line, $from);
+        [$x2, $y2] = mbfMatchPointAt($line, $to);
+        $chord = hypot($x2 - $x1, $y2 - $y1);
+        $straight = $chord >= 1 && $chord >= ($to - $from) / 2;
+        if ($chord >= 1 && ($direction === null || $straight)) $direction = [$x2 - $x1, $y2 - $y1];
+        if ($straight) break;
+    }
+    if ($direction === null) return null;
+    $bearing = round(fmod(rad2deg(atan2($direction[0], $direction[1])) + 360, 360), 1);
+    return $bearing >= 360 ? 0.0 : $bearing;
 }
 
 // Stops along a line, in their order: each one after the previous, preferring the nearest passage and, among
