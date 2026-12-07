@@ -75,6 +75,19 @@ export function overlap(a, b) {
     return shared / Math.min(left.length, right.size);
 }
 
+// Share of the smaller line-name fingerprint found in the other one; null when a side has none (results validated
+// before it existed) or too few lines to tell.
+export function lineOverlap(a, b) {
+    if (!a?.routeFingerprint || !b?.routeFingerprint) return null;
+    const step = Math.max(a.routeFingerprintStep || 1, b.routeFingerprintStep || 1);
+    const left = a.routeFingerprint.filter(hash => hash % step === 0);
+    const right = new Set(b.routeFingerprint.filter(hash => hash % step === 0));
+    if (left.length < 3 || right.size < 3) return null;
+    let shared = 0;
+    for (const hash of left) if (right.has(hash)) shared++;
+    return shared / Math.min(left.length, right.size);
+}
+
 const boxesTouch = (a, b) => a && b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
 
 // Normalized URL keys: data.gouv.fr resource UUIDs and transport.data.gouv.fr resource ids identify a resource
@@ -240,7 +253,12 @@ export function classify({ candidates, existing = [], results, now = Date.now() 
                 // One network included in a larger one: keep the larger only when it offers at least the same
                 // real-time capability, so the same vehicles are never displayed twice.
                 const [small, large] = sizeA <= sizeB ? [a, b] : [b, a];
-                if ((large.level || 'D') <= (small.level || 'D') || small.decision === 'existing') {
+                // Its stops served by other lines (Sillages: urban lines A to G inside the school network's 1S to 33S):
+                // another network of the same territory. Not applied to the same network published twice above, whose
+                // line names may follow two conventions (Vitré: « 3510 » and « 10 »).
+                const lines = lineOverlap(a.result.gtfs, b.result.gtfs);
+                if (lines !== null && lines < 0.5) large.overlaps = [...(large.overlaps || []), small.decision === 'existing' ? small.candidate.id : small.key];
+                else if ((large.level || 'D') <= (small.level || 'D') || small.decision === 'existing') {
                     if (small.decision !== 'existing') mark(small, large, 'inclus à ' + Math.round(shared * 100) + ' %');
                     else large.overlaps = [...(large.overlaps || []), small.candidate.id];
                 } else large.overlaps = [...(large.overlaps || []), small.key];

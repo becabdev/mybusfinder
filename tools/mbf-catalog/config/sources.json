@@ -1,0 +1,32 @@
+{
+  "_comment": "Jeux de données déclarés à la main : absents des catalogues ouverts (transport.data.gouv.fr, Mobility Database), publiés ou autorisés par leur producteur. Ils passent par la même validation, la même classification et la même génération que les autres (clé de source : manual:<id>). La licence, ou l'autorisation du producteur, est lue et datée à la main ; sans « policy » ok/conditional, le jeu n'est jamais intégré. Aucune URL avec identifiants.",
+  "datasets": [
+    {
+      "id": "envibus-scolaires",
+      "name": "Envibus scolaire",
+      "publisher": "Envibus (CA de Sophia Antipolis)",
+      "sourceName": "Pysae",
+      "area": "CA de Sophia Antipolis",
+      "country": "FR",
+      "pageUrl": "https://www.envibus.fr/le-reseau/temps-reel-lignes-scolaires",
+      "gtfs": "https://api.pysae.com/api/v4/groups/envibus-scolaires/gtfs/pub",
+      "realtime": [
+        {
+          "url": "https://api.pysae.com/api/v4/groups/envibus-scolaires/gtfs-rt",
+          "title": "GTFS-RT Pysae (positions, horaires temps réel, perturbations)",
+          "declared": ["vehiclePositions", "tripUpdates", "serviceAlerts"]
+        }
+      ],
+      "license": {
+        "id": null,
+        "name": "Autorisation d’Envibus",
+        "policy": "conditional",
+        "obligations": "Aucune licence ouverte publiée : réutilisation fondée sur l’autorisation donnée par Envibus le 2026-12-07. À remplacer par la licence du jeu s’il est publié en données ouvertes."
+      },
+      "found": {
+        "on": "2026-12-07",
+        "how": "Page « Temps réel lignes scolaires » d'envibus.fr : écran Pysae intégré (pysae.com/screen/#/envibus-scolaires/all), qui lit l'API publique du groupe envibus-scolaires. GTFS et GTFS-RT sans clé ; les trajets du GTFS-RT sont ceux de ce GTFS (le GTFS de la CASA ne contient que les lignes urbaines)."
+      }
+    }
+  ]
+}

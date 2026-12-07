@@ -17,8 +17,8 @@ $entryScript = (string)(get_included_files()[0] ?? '');
 $network = mbf_network_id(dirname($entryScript));
 $feedName = preg_replace('/^proxy_|\.php$/', '', basename($entryScript));
 // Sources that publish vehicles in their own format are converted to GTFS-RT here, by an adapter chosen from the
-// host of the URL in network.mbf (never from the request). Their positions change once a minute: 10 s of cache.
-$adapters = ['carte-interactive.rtm.fr' => 'rtm-vehicles.php'];
+// host of the URL in network.mbf (never from the request). Their positions change every minute or so: 10 s of cache.
+$adapters = ['carte-interactive.rtm.fr' => 'rtm-vehicles.php', '47.prod-sim.instant-system.com' => 'instant-system-vehicles.php'];
 $adapter = $adapters[mbf_host($url)] ?? null;
 $ttl = $feedName === 'servicealerts' ? 30 : ($adapter ? 10 : 3);
 $staleLimit = 90;

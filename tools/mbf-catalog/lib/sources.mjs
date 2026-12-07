@@ -147,3 +147,32 @@ export function mdbCandidates(rows, { countries = EUROPE.filter(code => code !==
     }
     return candidates;
 }
+
+// Datasets declared by hand (config/sources.json): feeds that no open data catalogue lists, published or authorised
+// by their producer. They go through the same validation, classification and generation as the catalogue
+// candidates. Their licence (or the producer's authorisation) is read and dated by hand in that file: without a
+// policy, a declaration stays « unknown » and is never integrated.
+export function manualCandidates(declared) {
+    const RT_TYPES = ['vehiclePositions', 'tripUpdates', 'serviceAlerts'];
+    return (declared?.datasets || []).map(item => {
+        const where = 'config/sources.json « ' + (item?.id || '?') + ' »';
+        if (!/^[a-z0-9][a-z0-9-]{1,60}$/.test(item?.id || '')) throw new Error(where + ' : id invalide (minuscules, chiffres, tirets)');
+        if (!item.name) throw new Error(where + ' : nom manquant');
+        if (!/^https:\/\//.test(item.gtfs || '')) throw new Error(where + ' : URL GTFS HTTPS manquante');
+        for (const feed of item.realtime || []) {
+            if (!/^https:\/\//.test(feed?.url || '') || !(feed.declared || []).every(type => RT_TYPES.includes(type))) throw new Error(where + ' : flux temps réel invalide');
+        }
+        const license = item.license || {};
+        return {
+            source: 'manual', key: 'manual:' + item.id, datasetId: item.id, country: item.country || 'FR', pageUrl: item.pageUrl || null,
+            title: item.name, name: item.name, sourceName: item.sourceName || null, publisher: item.publisher || null, owners: [],
+            area: item.area || '', areaCodes: [], offers: [], subTypes: [],
+            license: { id: license.id ?? null, raw: 'config/sources.json', name: license.name || 'Licence non précisée', url: license.url || undefined,
+                policy: ['ok', 'conditional'].includes(license.policy) ? license.policy : 'unknown', obligations: license.obligations || undefined },
+            gtfs: { resourceId: item.id, url: item.gtfs, available: true },
+            realtime: (item.realtime || []).map((feed, index) => ({ resourceId: item.id + ':rt' + index, url: feed.url, title: feed.title || null,
+                declared: feed.declared || [], available: true })),
+            alternatives: []
+        };
+    });
+}

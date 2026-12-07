@@ -1,0 +1,85 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-envibus-scolaire",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Envibus scolaire",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "Autorisation d’Envibus",
+    "attribution": "Données : Envibus (CA de Sophia Antipolis) · via Pysae · Autorisation d’Envibus",
+    "website": "https://www.envibus.fr/"
+  },
+  "network": {
+    "city": "Roquefort-les-Pins",
+    "area": "CA de Sophia Antipolis",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Monaco",
+    "defaultColor": "#901913",
+    "map": {
+      "latitude": 43.66766,
+      "longitude": 7.04736,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.5781,
+        6.9541,
+        43.8426,
+        7.1352
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://api.pysae.com/api/v4/groups/envibus-scolaires/gtfs/pub"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://api.pysae.com/api/v4/groups/envibus-scolaires/gtfs-rt",
+        "refreshInterval": 8,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates",
+          "serviceAlerts"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "ENVIBUS SCOLAIRES"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "A",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": true
+    },
+    "source": {
+      "name": "Pysae",
+      "url": "https://www.envibus.fr/le-reseau/temps-reel-lignes-scolaires",
+      "id": "envibus-scolaires"
+    },
+    "license": {
+      "id": null,
+      "policy": "conditional",
+      "obligations": "Aucune licence ouverte publiée : réutilisation fondée sur l’autorisation donnée par Envibus le 2026-12-07. À remplacer par la licence du jeu s’il est publié en données ouvertes."
+    },
+    "validatedAt": "2026-12-07",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20500714",
+      "realtime": {
+        "vehiclePositions": "ok",
+        "tripUpdates": "ok",
+        "serviceAlerts": "ok"
+      }
+    }
+  }
+}

@@ -76,6 +76,18 @@ function positionHash(lat, lon) {
     return hash >>> 0;
 }
 
+// 32-bit hashes of line names (short name, else long name), case, accents, punctuation and a « Ligne » prefix
+// ignored: two feeds sharing their stops but not their lines (urban and school networks of one territory) are two
+// networks, not two copies of one.
+export function routeNameHash(short, long) {
+    const text = String(short || long || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/^(?:ligne|line|linie|linea|lijn)\b\s*/, '').replace(/[^a-z0-9]+/g, '');
+    if (!text) return null;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    return hash >>> 0;
+}
+
 function quantile(sorted, q) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))]; }
 
 export async function validateGtfs(file, { today, country = null, encoding = 'utf-8', keepSets = true } = {}) {
@@ -179,9 +191,12 @@ export async function validateGtfs(file, { today, country = null, encoding = 'ut
         const colors = new Map();
         let badTypes = 0, unknownAgency = 0;
         const agencyRoutes = new Map();
+        const lineHashes = new Set();
         await each(zip, 'routes.txt', ['route_id', 'route_type', 'agency_id', 'route_color', 'route_short_name', 'route_long_name'], ([id, type, agency, color, short, long]) => {
             if (!id) return;
             routes.add(id);
+            const line = routeNameHash(short, long);
+            if (line !== null) lineHashes.add(line);
             if (!validRouteType(type)) badTypes++;
             else {
                 result.routeTypes[type] = (result.routeTypes[type] || 0) + 1;
@@ -200,6 +215,11 @@ export async function validateGtfs(file, { today, country = null, encoding = 'ut
         if (badTypes) (badTypes > routes.size * 0.05 ? errors : warnings).push(badTypes + ' route_type invalides');
         if (unknownAgency) warnings.push(unknownAgency + ' lignes rattachées à une agence inconnue');
         result.dominantColor = [...colors].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+        // Bounded like the stop fingerprint (same power-of-two sampling, see overlap() in classify.mjs).
+        let lineStep = 1;
+        while (lineHashes.size / lineStep > 2000) lineStep *= 2;
+        result.routeFingerprint = [...lineHashes].filter(hash => hash % lineStep === 0).sort((a, b) => a - b);
+        result.routeFingerprintStep = lineStep;
 
         // calendar.txt / calendar_dates.txt
         const services = new Map();

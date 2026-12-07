@@ -124,6 +124,34 @@ function mbfMatchForget(array $memory, int $now): array
     return array_filter($memory, fn($entry) => is_array($entry) && $now - (int)($entry['time'] ?? 0) <= MBF_MATCH_MEMORY);
 }
 
+// Lines of the trips that can be matched now (same window as mbfMatchVehicles), with their directions: a source
+// asked line by line is only asked for those. [route id => [direction id, or '' without one => true]]; null while
+// the network's GTFS is not ready.
+function mbfMatchRunningRoutes(string $proxyDir, int $now): ?array
+{
+    $gtfsLibrary = true;
+    $networkProxyDir = $proxyDir;
+    require_once __DIR__ . '/gtfs-proxy.php';
+    $cache = mbf_cache_dir($proxyDir, 'gtfs');
+    $feed = $cache . '/feed';
+    $lock = @fopen($cache . '/gtfs.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_SH)) throw new RuntimeException('Verrou GTFS indisponible');
+    try {
+        if (!is_file($feed . '/core.json')) return null;
+        $days = mbfMatchServiceDays(gtfsRead($feed . '/core.json'), $now);
+        $active = json_decode(gtfsActiveTrips($feed, $days, MBF_MATCH_LATE + MBF_MATCH_ARRIVED, MBF_MATCH_WAIT, 50000), true, 512, JSON_THROW_ON_ERROR);
+        $routes = [];
+        foreach ($active['trips'] as $item) {
+            [, $route, $direction] = $item['t'];
+            $routes[(string)$route][$direction === null || $direction === '' ? '' : (string)(int)$direction] = true;
+        }
+        return $routes;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
 // Service days that can still run trips now: today and the days before it (trips past midnight), each with its
 // active services and the start of its service time (noon minus 12 h, as GTFS counts it, right on DST days).
 function mbfMatchServiceDays(array $core, int $now): array

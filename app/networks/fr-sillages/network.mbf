@@ -1,0 +1,83 @@
+{
+  "formatVersion": 2,
+  "type": "network",
+  "id": "fr-sillages",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Sillages",
+    "description": "Réseau urbain et scolaire Sillages",
+    "author": "My Bus Finder (catalogue automatique)",
+    "license": "etalab-2.0",
+    "attribution": "Données : Communauté d'agglomération du Pays de Grasse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab) · Positions des véhicules : portail CapAzur d'Instant System (avec l'accord de l'agglomération du Pays de Grasse)",
+    "website": "https://sillages.paysdegrasse.fr/",
+    "dataLicense": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+  },
+  "network": {
+    "city": "Grasse",
+    "area": "CA du Pays de Grasse",
+    "region": "Provence-Alpes-Côte d'Azur",
+    "country": "FR",
+    "timezone": "Europe/Paris",
+    "language": "fr",
+    "defaultColor": "#00A3C9",
+    "map": {
+      "latitude": 43.64552,
+      "longitude": 6.91883,
+      "zoom": 11
+    },
+    "coverage": [
+      [
+        43.5749,
+        6.6479,
+        43.8447,
+        6.9766
+      ]
+    ]
+  },
+  "feeds": {
+    "gtfs": {
+      "url": "https://www.data.gouv.fr/api/1/datasets/r/851decd7-714f-45ad-9579-d60c06fad9dd"
+    },
+    "gtfsRealtime": {
+      "combined": {
+        "url": "https://47.prod-sim.instant-system.com/fr/map/vehicle?operatorId=SILLAGES",
+        "refreshInterval": 10,
+        "entities": [
+          "vehiclePositions",
+          "tripUpdates"
+        ]
+      }
+    }
+  },
+  "options": {},
+  "catalog": {
+    "operators": [
+      "Réseau urbain 2023"
+    ],
+    "modes": [
+      "bus"
+    ],
+    "capabilities": {
+      "level": "B",
+      "vehicleLocation": "gps",
+      "tripUpdates": true,
+      "serviceAlerts": false
+    },
+    "source": {
+      "name": "transport.data.gouv.fr",
+      "url": "https://transport.data.gouv.fr/datasets/lignes-regulieres-de-transports-sillages-en-pays-de-grasse-urbain-et-scolaire",
+      "id": "5bc59247634f417c808580b3"
+    },
+    "license": {
+      "id": "etalab-2.0",
+      "url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "policy": "ok"
+    },
+    "validatedAt": "2026-12-07",
+    "validation": {
+      "static": "functional",
+      "staticEnd": "20270831",
+      "realtime": {}
+    }
+  }
+}
