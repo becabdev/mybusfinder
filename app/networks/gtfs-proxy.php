@@ -1,5 +1,6 @@
 <?php
-if (!isset($networkProxyDir, $url)) { http_response_code(404); exit; }
+// $gtfsLibrary: included for its functions only (vehicle-trip-matcher.php reads the cache built here), no request.
+if (empty($gtfsLibrary) && !isset($networkProxyDir, $url)) { http_response_code(404); exit; }
 require_once __DIR__ . '/mbf-http.php';
 require_once __DIR__ . '/mbf-runtime.php';
 if (!defined('MBF_GTFS_MAX_ARCHIVE')) define('MBF_GTFS_MAX_ARCHIVE', 300 * 1024 * 1024);
@@ -7,10 +8,12 @@ if (!defined('MBF_GTFS_MAX_EXPANDED')) define('MBF_GTFS_MAX_EXPANDED', 4 * 1024 
 @ini_set('memory_limit', '1024M');
 set_time_limit(180);
 
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, X-Content-Only-Header');
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') exit;
+if (empty($gtfsLibrary)) {
+    header('Access-Control-Allow-Origin: *');
+    header('Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, X-Content-Only-Header');
+    if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') exit;
+}
 
 function gtfsRows($path) {
     if (!is_file($path)) return;
@@ -775,6 +778,8 @@ function gtfsRefresh($cache, $feed, $url) {
         if (is_file($temporary)) unlink($temporary);
     }
 }
+
+if (!empty($gtfsLibrary)) return;
 
 if (!isset($_GET['action'])) {
     // Raw archive pass-through (historical clients). Disabled for the catalogue networks, whose archives are only

@@ -165,6 +165,10 @@ test('Classification: states, aggregates, levels and duplicate sources', async (
     // A German Verkehrsverbund is one network; the publishing authority of a Mobility Database title is not its name.
     assert.equal(aggregateReason({ name: 'naldo Verkehrsverbund', source: 'mdb' }, { gtfs: { agencies: Array(68).fill('a'), spanKm: 250 } }), null);
     assert.equal(aggregateReason({ name: 'Dublin Bus', title: 'Dublin Bus – National Transport Authority', source: 'mdb' }, { gtfs: { agencies: ['a'] } }), null);
+    // Several agencies declared, one running every line: operators of one network, not an aggregate.
+    const operators = { name: 'Envibus', source: 'tdg', gtfs: { networks: ['TUA TRANSDEV', 'ENVIBUS', 'KEOLIS SOPHIA ANTIPOLIS', 'STCAR'] } };
+    assert.equal(aggregateReason(operators, { gtfs: { agencies: Array(4).fill('a'), stats: { agenciesWithRoutes: 1 } } }), null);
+    assert.match(aggregateReason(operators, { gtfs: { agencies: Array(4).fill('a'), stats: { agenciesWithRoutes: 4 } } }), /4 réseaux/);
 
     assert.equal(level({ vehiclePositions: {}, tripUpdates: {}, serviceAlerts: {} }), 'A');
     assert.equal(level({ vehiclePositions: {} }), 'B');
@@ -181,6 +185,41 @@ test('Classification: states, aggregates, levels and duplicate sources', async (
     assert.deepEqual(entries.map(entry => entry.decision).sort(), ['duplicate', 'integrate']);
 });
 
+test('Duplicates: a network whose stops lie inside a larger one but whose lines differ is another network', async () => {
+    const { routeNameHash, validateGtfs } = await tool('mbf-catalog/lib/gtfs-validate.mjs');
+    const { classify, lineOverlap } = await tool('mbf-catalog/lib/classify.mjs');
+    assert.equal(routeNameHash('Ligne A', ''), routeNameHash('a', 'Gare - Port'));
+    assert.equal(routeNameHash('', 'Ligne Él'), routeNameHash('EL', ''));
+    assert.notEqual(routeNameHash('A', ''), routeNameHash('1S', ''));
+    assert.equal(routeNameHash('', ' - '), null);
+    const valid = await validateGtfs(gtfs(), { today: '20261205', country: 'FR' });
+    assert.deepEqual(valid.routeFingerprint, [routeNameHash('1', '')]);
+    assert.equal(valid.routeFingerprintStep, 1);
+
+    const lines = names => ({ routeFingerprint: names.map(name => routeNameHash(name, '')).sort((x, y) => x - y), routeFingerprintStep: 1 });
+    const urban = lines(['A', 'B', 'C', 'D', 'E', 'F', 'G']), school = lines(['1S', '2S', '3S', '4S', 'A', '33S']);
+    assert.equal(lineOverlap(urban, school), 1 / 6);
+    assert.equal(lineOverlap(urban, lines(['Ligne A', 'b', 'C'])), 1);
+    assert.equal(lineOverlap(urban, lines(['A', 'B'])), null, 'too few lines to tell');
+    assert.equal(lineOverlap(urban, {}), null, 'result validated before line fingerprints existed');
+
+    // Urban network: 10 stops, all served by the school network's 30.
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const result = (stops, fingerprint) => ({ outcome: 'checked', realtime: [], download: { sha256: 'sha' + stops },
+        gtfs: { status: 'valid', center: [43.66, 6.92], bbox: [43.6, 6.9, 43.7, 7.0], agencies: ['Sillages'], modes: { 3: 1 }, stats: { stops },
+            stopFingerprint: Array.from({ length: stops }, (_, i) => i + 1), fingerprintSampling: 'modulo', fingerprintStep: 1, spanKm: 20, ...fingerprint } });
+    const candidate = (key, name) => ({ key, source: 'tdg', country: 'FR', name, gtfs: { url: 'https://example.org/' + key.slice(4) + '.zip' },
+        realtime: [], license: { policy: 'ok' }, alternatives: [] });
+    const run = (small, large) => classify({ candidates: [candidate('tdg:u', 'Réseau urbain'), candidate('tdg:s', 'Réseau scolaire')],
+        results: new Map([['tdg:u', small], ['tdg:s', large]]), now }).map(entry => entry.key + ' ' + entry.decision).sort();
+    assert.deepEqual(run(result(10, urban), result(30, school)), ['tdg:s integrate', 'tdg:u integrate']);
+    // Same lines: the smaller feed is a subset of the larger one, as before; and without line fingerprints, unchanged.
+    assert.deepEqual(run(result(10, urban), result(30, lines(['A', 'B', 'C', 'D', 'E', 'F', 'G', '1S']))), ['tdg:s integrate', 'tdg:u duplicate']);
+    assert.deepEqual(run(result(10), result(30)), ['tdg:s integrate', 'tdg:u duplicate']);
+    // One network published twice under two line-naming conventions (Vitré: « 3510 » and « 10 ») stays a duplicate.
+    assert.equal(run(result(28, urban), result(30, school)).filter(item => item.endsWith('duplicate')).length, 1);
+});
+
 test('Mobility Database naming: authority names and "Powered by" credits are not network names', async () => {
     const { mdbCandidates } = await tool('mbf-catalog/lib/sources.mjs');
     const row = (id, provider, name) => ({ id, data_type: 'gtfs', status: 'active', provider, name, 'location.country_code': 'IE',
@@ -189,6 +228,29 @@ test('Mobility Database naming: authority names and "Powered by" credits are not
     const names = mdbCandidates([row('1', 'Dublin Bus', authority), row('2', 'Luas', authority), row('3', 'Irish Rail', authority),
         row('4', 'VBB', 'Powered by VBB: http://www.vbb.de/'), row('5', 'Metro', 'Metro Ligero Oeste')], { countries: ['IE'] }).map(item => item.name);
     assert.deepEqual(names, ['Dublin Bus', 'Luas', 'Irish Rail', 'VBB', 'Metro Ligero Oeste']);
+});
+
+test('Hand-declared sources: same candidate shape, integrable only with a dated licence or authorisation', async () => {
+    const { manualCandidates } = await tool('mbf-catalog/lib/sources.mjs');
+    const { integrable } = await tool('mbf-catalog/lib/licenses.mjs');
+    const declared = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools/mbf-catalog/config/sources.json'), 'utf8'));
+    for (const candidate of manualCandidates(declared)) {
+        assert.match(candidate.key, /^manual:[a-z0-9-]+$/);
+        assert.equal(candidate.source, 'manual');
+        assert.ok(integrable(candidate.license), candidate.key + ' : licence ou autorisation renseignée');
+        assert.ok(candidate.license.obligations, candidate.key + ' : conditions écrites');
+        const item = declared.datasets.find(entry => 'manual:' + entry.id === candidate.key);
+        assert.match(item.found?.on || '', /^\d{4}-\d{2}-\d{2}$/, candidate.key + ' : date de la vérification');
+    }
+    const base = { id: 'test', name: 'Test', gtfs: 'https://example.org/gtfs.zip' };
+    const [unknown] = manualCandidates({ datasets: [base] });
+    assert.equal(integrable(unknown.license), false, 'no policy: never integrated');
+    assert.deepEqual(unknown.realtime, []);
+    const [withFeed] = manualCandidates({ datasets: [{ ...base, realtime: [{ url: 'https://example.org/rt', declared: ['vehiclePositions'] }] }] });
+    assert.deepEqual(withFeed.realtime.map(feed => [feed.url, feed.declared]), [['https://example.org/rt', ['vehiclePositions']]]);
+    assert.throws(() => manualCandidates({ datasets: [{ ...base, gtfs: 'http://example.org/gtfs.zip' }] }), /HTTPS/);
+    assert.throws(() => manualCandidates({ datasets: [{ ...base, id: 'Bad Id' }] }), /id invalide/);
+    assert.throws(() => manualCandidates({ datasets: [{ ...base, realtime: [{ url: 'https://example.org/rt', declared: ['vehicles'] }] }] }), /temps réel/);
 });
 
 test('Public URLs: a URL with credentials is replaced by its keyless stable URL, never published', async () => {

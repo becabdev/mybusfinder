@@ -603,7 +603,7 @@
         }, 1000);
     });
 
-    VERSION_NAME = '4.1';
+    VERSION_NAME = '4.1.1';
 
     document.addEventListener('gesturestart', function (e) {
     e.preventDefault();
@@ -1944,12 +1944,21 @@ const VEHICLE_WRITE_INTERVAL = 100;
 // Write frame mode: true flushes every pending drift, 'urgent' writes only vehicles past the visible step.
 let vehicleWriteFrame = true;
 
+// Whether a vehicle icon displayed at `last` must be written at `point` in the current write frame.
+function vehicleIconWriteDue(last, point, force) {
+    if (force || !last) return true;
+    const step = vehicleWriteFrame === true ? VEHICLE_ICON_PIXEL_STEP : vehicleWriteFrame ? VEHICLE_ICON_URGENT_PX : Infinity;
+    return Math.abs(last.x - point.x) >= step || Math.abs(last.y - point.y) >= step;
+}
+
+function placeVehicleCanvasPoint(marker, point, force) {
+    if (!vehicleIconWriteDue(marker._canvasPoint, point, force)) return false;
+    marker._canvasPoint = point;
+    return true;
+}
+
 function placeVehicleIcon(icon, point, force) {
-    const last = icon._leaflet_pos;
-    if (!force && last) {
-        const step = vehicleWriteFrame === true ? VEHICLE_ICON_PIXEL_STEP : vehicleWriteFrame ? VEHICLE_ICON_URGENT_PX : Infinity;
-        if (Math.abs(last.x - point.x) < step && Math.abs(last.y - point.y) < step) return false;
-    }
+    if (!vehicleIconWriteDue(icon._leaflet_pos, point, force)) return false;
     if (!vehicleTranslateMode) {
         L.DomUtil.setPosition(icon, point);
         return true;
@@ -1968,6 +1977,14 @@ function dropDetachedVehicleIcon(marker) {
     detachedVehicleIcons.delete(marker);
 }
 
+function keepDetachedVehicleIcon(marker, icon) {
+    marker._detachedIcon = icon;
+    detachedVehicleIcons.add(marker);
+    if (detachedVehicleIcons.size > MAX_DETACHED_VEHICLE_ICONS) {
+        dropDetachedVehicleIcon(detachedVehicleIcons.values().next().value);
+    }
+}
+
 // Each pulsing icon is a compositing layer of its own (and forces the icons it overlaps into layers too). With
 // hundreds of vehicles on screen that layer explosion exhausts the memory iOS grants to WebKit and the page is
 // killed, so dense views keep the icons static. The gap between the two limits avoids toggling back and forth.
@@ -1981,6 +1998,447 @@ function updateDenseVehicleIcons() {
     if (dense === denseVehicleIcons || !map) return;
     denseVehicleIcons = dense;
     map.getContainer().classList.toggle('mbf-dense-vehicles', dense);
+    vehicleCanvas.setActive(dense);
+}
+
+// Dense views draw their static vehicle icons on one canvas instead of one DOM element each. As elements, every
+// batch of moved icons made Chromium layerize and raster the whole marker pane again (WebKit: composite it), a cost
+// that grows with the number of icons displayed whatever the number that moved: 0.9 s of CPU per second for 1 000
+// vehicles and 14 frames per second while panning 500 in tests/map-perf-bench.cjs. The canvas is redrawn in one
+// pass per batch of writes from sprites of the same shapes. The vehicle under the pointer and the one whose popup is
+// open keep their DOM element, so hover effects and the code reading the open vehicle's icon see the same markup.
+// Positions, write thresholds and drawing order are those of the DOM icons (see VehicleMapMarker).
+const VEHICLE_CANVAS_PADDING = 48;
+// Sprite boxes in CSS pixels around the circle centre, which is also the arrow's pivot (2 px right of and below the
+// marker's anchor in vehicleIcon). The arrow sprite points right, as the SVG arrow before its rotation.
+const VEHICLE_SPRITE_CIRCLE = { x: -9, y: -9, width: 18, height: 18 };
+const VEHICLE_SPRITE_ARROW = { x: 0, y: -9, width: 12.5, height: 18 };
+const VEHICLE_SPRITE_OVERSAMPLE = 2;
+
+const vehicleCanvas = {
+    active: false,
+    map: null,
+    markers: new Set(),
+    drawn: [],
+    element: null,
+    context: null,
+    origin: null,
+    width: 0,
+    height: 0,
+    ratio: 0,
+    dirty: false,
+    queued: false,
+    animation: null,
+    sprites: new Map(),
+    hovered: null,
+    listeners: null,
+    claimed: new WeakSet(),
+    paneOrder: new WeakMap(),
+
+    setActive(active) {
+        if (active === this.active) return;
+        this.active = active;
+        if (active) this.attach();
+        for (const marker of active ? [...markerPool.mounted] : [...this.markers]) syncVehicleRenderer(marker);
+        if (!active) {
+            this.setHovered(null);
+            this.detach();
+            this.release();
+        }
+    },
+
+    attach() {
+        if (this.map === map) return;
+        this.detach();
+        const activeMap = this.map = map;
+        const container = activeMap.getContainer();
+        // Native events given to a canvas icon stop there for Leaflet (its container and canvas renderers dispatch
+        // through _fireDOMEvent), as events of a DOM icon stop at its marker; the page's own listeners still get them.
+        const fire = activeMap._fireDOMEvent;
+        const listeners = this.listeners = {
+            container,
+            fire,
+            dispatch(event, type, targets) {
+                if (!vehicleCanvas.claimed.has(event)) fire.call(this, event, type, targets);
+            },
+            pointer: event => this.onPointer(event),
+            move: event => this.onMouseMove(event),
+            leave: () => this.setHovered(null),
+            view: () => this.invalidate(),
+            // Markers redraw the canvas themselves when they move (zoom included); the map only matters when the
+            // view leaves the area drawn.
+            pan: () => { if (!this.covers()) this.invalidate(); }
+        };
+        activeMap._fireDOMEvent = listeners.dispatch;
+        container.addEventListener('click', listeners.pointer, true);
+        container.addEventListener('mousemove', listeners.move, { capture: true, passive: true });
+        container.addEventListener('mouseleave', listeners.leave);
+        activeMap.on('viewreset resize', listeners.view);
+        activeMap.on('move moveend zoomend', listeners.pan);
+    },
+
+    detach() {
+        const listeners = this.listeners;
+        if (!listeners) return;
+        if (this.map._fireDOMEvent === listeners.dispatch) delete this.map._fireDOMEvent;
+        listeners.container.removeEventListener('click', listeners.pointer, true);
+        listeners.container.removeEventListener('mousemove', listeners.move, true);
+        listeners.container.removeEventListener('mouseleave', listeners.leave);
+        this.map.off('viewreset resize', listeners.view);
+        this.map.off('move moveend zoomend', listeners.pan);
+        this.listeners = this.map = null;
+    },
+
+    add(marker) {
+        this.markers.add(marker);
+        this.invalidate();
+    },
+
+    remove(marker) {
+        if (this.markers.delete(marker)) this.invalidate();
+    },
+
+    // Writes of one task (a prediction frame, a zoom, a feed) end in a single redraw before the next paint.
+    invalidate() {
+        this.dirty = true;
+        if (this.queued) return;
+        this.queued = true;
+        queueMicrotask(() => this.flush());
+    },
+
+    flush() {
+        this.queued = false;
+        if (this.dirty) this.draw();
+    },
+
+    // Whether the canvas still covers the view and the icons reaching into it (up to 15 px from their anchor).
+    covers() {
+        if (!this.origin || !map) return false;
+        const topLeft = map.containerPointToLayerPoint([0, 0]);
+        const size = map.getSize();
+        return topLeft.x - 16 >= this.origin.x && topLeft.y - 16 >= this.origin.y &&
+            topLeft.x + size.x + 16 <= this.origin.x + this.width && topLeft.y + size.y + 16 <= this.origin.y + this.height;
+    },
+
+    release() {
+        if (!this.element) return;
+        // A zero-sized canvas gives its backing store back at once instead of at the next collection.
+        this.element.width = this.element.height = 0;
+        this.element.remove();
+        this.element = this.context = this.origin = null;
+        this.width = this.height = this.ratio = 0;
+        this.drawn.length = 0;
+    },
+
+    draw() {
+        this.dirty = false;
+        const activeMap = map;
+        if (!activeMap || !this.markers.size) {
+            this.release();
+            return;
+        }
+        const pane = activeMap.getPane('markerPane');
+        if (!this.element || this.element.parentNode !== pane) {
+            this.release();
+            const element = this.element = L.DomUtil.create('canvas', 'mbf-vehicle-canvas', pane);
+            // Under every DOM marker of the pane (Leaflet gives its canvases z-index 100) and transparent to the
+            // pointer: hit testing follows the icons' shapes (onPointer, onMouseMove).
+            element.style.zIndex = '-2147483647';
+            element.style.pointerEvents = 'none';
+            this.context = element.getContext('2d');
+        }
+        const size = activeMap.getSize();
+        const ratio = window.devicePixelRatio || 1;
+        const width = size.x + 2 * VEHICLE_CANVAS_PADDING, height = size.y + 2 * VEHICLE_CANVAS_PADDING;
+        if (width !== this.width || height !== this.height || ratio !== this.ratio) {
+            if (ratio !== this.ratio) this.sprites.clear();
+            this.width = width;
+            this.height = height;
+            this.ratio = ratio;
+            this.element.width = Math.round(width * ratio);
+            this.element.height = Math.round(height * ratio);
+            this.element.style.width = width + 'px';
+            this.element.style.height = height + 'px';
+        }
+        const origin = activeMap.containerPointToLayerPoint([-VEHICLE_CANVAS_PADDING, -VEHICLE_CANVAS_PADDING]).round();
+        if (!this.origin || !origin.equals(this.origin)) {
+            this.origin = origin;
+            L.DomUtil.setPosition(this.element, origin);
+        }
+        const context = this.context;
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, this.element.width, this.element.height);
+        const drawn = this.drawn;
+        drawn.length = 0;
+        const left = origin.x - 16, top = origin.y - 16, right = origin.x + width + 16, bottom = origin.y + height + 16;
+        for (const marker of this.markers) {
+            const point = marker._canvasPoint;
+            if (!point || marker._predictionOffscreen || point.x < left || point.x > right || point.y < top || point.y > bottom) continue;
+            // The DOM icons' order: z-index from the rounded layer y (lower on screen in front), then insertion order.
+            marker._canvasZ = Math.round(point.y) + marker.options.zIndexOffset;
+            drawn.push(marker);
+        }
+        drawn.sort((a, b) => a._canvasZ - b._canvasZ);
+        const now = performance.now();
+        let animating = false;
+        for (const marker of drawn) {
+            const sprite = vehicleSprite(marker._lineColor, ratio);
+            const unit = 1 / sprite.scale;
+            const x = (marker._canvasPoint.x + 2 - origin.x) * ratio, y = (marker._canvasPoint.y + 2 - origin.y) * ratio;
+            context.setTransform(ratio, 0, 0, ratio, x, y);
+            context.drawImage(sprite.circle, VEHICLE_SPRITE_CIRCLE.x, VEHICLE_SPRITE_CIRCLE.y, sprite.circle.width * unit, sprite.circle.height * unit);
+            const arrow = marker._canvasArrow;
+            if (!arrow) continue;
+            let angle = arrow.to, visible = arrow.visible;
+            const progress = (now - arrow.start) / VEHICLE_ARROW_TRANSITION_MS;
+            if (progress < 1) {
+                angle = arrow.from + (arrow.to - arrow.from) * standardEase(progress);
+                visible ||= arrow.fromVisible;
+                animating = true;
+            }
+            if (!visible) continue;
+            const radians = (angle - 90) * Math.PI / 180;
+            const cos = Math.cos(radians) * ratio, sin = Math.sin(radians) * ratio;
+            context.setTransform(cos, sin, -sin, cos, x, y);
+            context.drawImage(sprite.arrow, VEHICLE_SPRITE_ARROW.x, VEHICLE_SPRITE_ARROW.y, sprite.arrow.width * unit, sprite.arrow.height * unit);
+        }
+        if (animating && this.animation == null) {
+            this.animation = requestAnimationFrame(() => {
+                this.animation = null;
+                this.invalidate();
+            });
+        }
+    },
+
+    // Topmost canvas icon at a layer point.
+    pick(point) {
+        for (let index = this.drawn.length - 1; index >= 0; index--) {
+            const marker = this.drawn[index];
+            if (marker._canvasDrawn && marker._map && vehicleIconHit(marker, point, 1, 0)) return marker;
+        }
+        return null;
+    },
+
+    // Whether the canvas lies over an event target: the map itself or a pane under the marker pane.
+    isBelow(target) {
+        const activeMap = map;
+        if (!activeMap || !(target instanceof Element)) return false;
+        const container = activeMap.getContainer(), mapPane = activeMap.getPane('mapPane'), markerPane = activeMap.getPane('markerPane');
+        if (target === container || target === mapPane) return true;
+        let element = target;
+        while (element && element.parentElement !== mapPane) {
+            if (element === container) return false;
+            element = element.parentElement;
+        }
+        return Boolean(element) && element !== markerPane && this.paneZ(element) < this.paneZ(markerPane);
+    },
+
+    paneZ(pane) {
+        let z = this.paneOrder.get(pane);
+        if (z === undefined) this.paneOrder.set(pane, z = parseInt(getComputedStyle(pane).zIndex, 10) || 0);
+        return z;
+    },
+
+    // Clicks on a canvas icon go to its marker as they would from its DOM element: layers under it never see them, and
+    // a click ending a drag of the map does nothing (Map._findEventTargets). The marker listens to no other mouse
+    // event, which reaches the map from the element as from the canvas.
+    onPointer(event) {
+        if (!this.active || !map || !this.drawn.length || !this.isBelow(event.target)) return;
+        const marker = this.pick(map.mouseEventToLayerPoint(event));
+        if (!marker?.listens(event.type, true)) return;
+        this.claimed.add(event);
+        if (!map._draggableMoved(marker)) this.listeners.fire.call(map, event, event.type, [marker]);
+    },
+
+    // The icon under the pointer gets its DOM element back for the CSS :hover effects (also left by a tap, as on
+    // the DOM icons). It keeps it while the pointer stays within 1 px of its shapes, scaled by :hover.
+    onMouseMove(event) {
+        if (!this.active || !map) return;
+        const point = map.mouseEventToLayerPoint(event);
+        const hovered = this.hovered;
+        if (hovered?._map && vehicleIconHit(hovered, point, hovered._canvasDrawn ? 1 : 1.2, 1)) return;
+        this.setHovered(this.drawn.length && this.isBelow(event.target) ? this.pick(point) : null);
+    },
+
+    setHovered(marker) {
+        const previous = this.hovered;
+        if (previous === marker) return;
+        this.hovered = marker;
+        if (marker) {
+            clearTimeout(marker._hoverRelease);
+            marker._hoverRelease = null;
+            pinVehicleDom(marker, 'hover', true);
+        }
+        if (previous) {
+            // The element first eases back from its :hover state (0.3 s transition), as it would have.
+            clearTimeout(previous._hoverRelease);
+            previous._hoverRelease = setTimeout(() => {
+                previous._hoverRelease = null;
+                if (this.hovered !== previous) pinVehicleDom(previous, 'hover', false);
+            }, 350);
+        }
+    }
+};
+
+// Sprites of vehicleIcon's static markup for one colour, drawn at twice the device resolution.
+function vehicleSprite(color, ratio) {
+    let sprite = vehicleCanvas.sprites.get(color);
+    if (sprite) return sprite;
+    if (vehicleCanvas.sprites.size >= 256) vehicleCanvas.sprites.clear();
+    const scale = ratio * VEHICLE_SPRITE_OVERSAMPLE;
+    const lighter = adjustBrightness(color, 30), darker = adjustBrightness(color, -20);
+    const layer = box => {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(box.width * scale);
+        canvas.height = Math.ceil(box.height * scale);
+        const context = canvas.getContext('2d');
+        context.setTransform(scale, 0, 0, scale, -box.x * scale, -box.y * scale);
+        return [canvas, context];
+    };
+    // The span: 12 px circle with a 2 px white border, its 135° gradient across the padding box.
+    const [circle, disc] = layer(VEHICLE_SPRITE_CIRCLE);
+    const fill = disc.createLinearGradient(-6, -6, 6, 6);
+    fill.addColorStop(0, lighter);
+    fill.addColorStop(0.5, color);
+    fill.addColorStop(1, darker);
+    disc.beginPath();
+    disc.arc(0, 0, 8, 0, 2 * Math.PI);
+    disc.fillStyle = fill;
+    disc.fill();
+    disc.beginPath();
+    disc.arc(0, 0, 7, 0, 2 * Math.PI);
+    disc.lineWidth = 2;
+    disc.strokeStyle = '#fff';
+    disc.stroke();
+    // The SVG arrow: a 16 px box at (-2, -8) from the pivot with a 24-unit viewBox.
+    const [arrow, chevron] = layer(VEHICLE_SPRITE_ARROW);
+    chevron.transform(2 / 3, 0, 0, 2 / 3, -2, -8);
+    chevron.lineCap = chevron.lineJoin = 'round';
+    const path = offset => {
+        chevron.beginPath();
+        chevron.moveTo(8 + offset, 4 + offset);
+        chevron.lineTo(16 + offset, 12 + offset);
+        chevron.lineTo(8 + offset, 20 + offset);
+    };
+    path(1);
+    chevron.lineWidth = 5;
+    chevron.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+    chevron.stroke();
+    path(0);
+    chevron.lineWidth = 6;
+    chevron.strokeStyle = '#fff';
+    chevron.stroke();
+    // objectBoundingBox gradient from the path's box corner (8, 4) to (16, 20): its isolines follow that diagonal,
+    // which a user-space gradient along (12.8, 6.4) reproduces.
+    const stroke = chevron.createLinearGradient(8, 4, 20.8, 10.4);
+    stroke.addColorStop(0, lighter);
+    stroke.addColorStop(1, darker);
+    chevron.lineWidth = 3;
+    chevron.strokeStyle = stroke;
+    chevron.stroke();
+    sprite = { circle, arrow, scale };
+    vehicleCanvas.sprites.set(color, sprite);
+    return sprite;
+}
+
+// The DOM arrow rotates with a CSS transition when positions are not predicted (--mbf-arrow-transition).
+const VEHICLE_ARROW_TRANSITION_MS = 400;
+
+// CSS cubic-bezier(0.4, 0, 0.2, 1) at a time fraction.
+function standardEase(fraction) {
+    let t = fraction;
+    for (let step = 0; step < 8; step++) {
+        const error = ((1.6 * t - 1.8) * t + 1.2) * t - fraction;
+        if (Math.abs(error) < 1e-6) break;
+        t -= error / ((4.8 * t - 3.6) * t + 1.2);
+    }
+    t = Math.min(1, Math.max(0, t));
+    return (3 - 2 * t) * t * t;
+}
+
+// The canvas counterpart of the arrow writes in updateVehicleBearing: same thresholds, the transform's angle
+// ((bearing ?? 0) - 90°) and its visibility, both animated as by the CSS transition when it applies.
+function setVehicleCanvasBearing(marker, bearing) {
+    const visible = Number.isFinite(bearing);
+    if (marker._paintedBearingPointer === vehicleCanvas && Number.isFinite(marker._displayBearing) && visible &&
+        !(vehicleWriteFrame === true && Math.abs(bearing - marker._displayBearing) >= VEHICLE_ARROW_DEGREE_STEP)) return;
+    const angle = visible ? bearing : 0;
+    const now = performance.now();
+    const previous = marker._paintedBearingPointer === vehicleCanvas ? marker._canvasArrow : null;
+    let from = angle, fromVisible = visible, start = -Infinity;
+    if (previous && !vehiclePrediction) {
+        const progress = (now - previous.start) / VEHICLE_ARROW_TRANSITION_MS;
+        from = progress < 1 ? previous.from + (previous.to - previous.from) * standardEase(progress) : previous.to;
+        fromVisible = previous.visible || (progress < 1 && previous.fromVisible);
+        if (from !== angle || fromVisible !== visible) start = now;
+    }
+    marker._canvasArrow = { from, to: angle, fromVisible, visible, start };
+    marker._paintedBearingPointer = vehicleCanvas;
+    marker._displayBearing = bearing;
+    vehicleCanvas.invalidate();
+}
+
+// Whether a layer point falls on a vehicle icon: its circle (8 px radius around the pivot) or the white stroke of
+// its arrow (2 px around the chevron (3.33, ±5.33) → (8.67, 0) before rotation). The hovered DOM icon is scaled.
+function vehicleIconHit(marker, point, scale, margin) {
+    const anchor = marker._icon?._leaflet_pos ?? marker._canvasPoint;
+    if (!anchor) return false;
+    const dx = (point.x - anchor.x - 2) / scale, dy = (point.y - anchor.y - 2) / scale;
+    const reach = margin / scale;
+    if (dx * dx + dy * dy <= (8 + reach) * (8 + reach)) return true;
+    const bearing = marker._canvasDrawn ? (marker._canvasArrow?.visible ? marker._canvasArrow.to : null) : marker._displayBearing;
+    if (!Number.isFinite(bearing)) return false;
+    const radians = (bearing - 90) * Math.PI / 180, cos = Math.cos(radians), sin = Math.sin(radians);
+    const x = dx * cos + dy * sin, y = Math.abs(dy * cos - dx * sin);
+    const ax = 10 / 3, ay = 16 / 3, vx = 26 / 3 - ax, vy = -ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)));
+    return Math.hypot(x - ax - t * vx, y - ay - t * vy) <= 2 + reach;
+}
+
+// A mounted vehicle drawn on the canvas or by its own element (dense view or not, pointer, open popup).
+function pinVehicleDom(marker, reason, pinned) {
+    const pins = marker._domPins ??= new Set();
+    if (pinned) pins.add(reason);
+    else pins.delete(reason);
+    syncVehicleRenderer(marker);
+}
+
+// Moves a mounted vehicle between the canvas and its DOM element in place: a remount would close its popup and
+// replay the add/remove bookkeeping.
+function syncVehicleRenderer(marker) {
+    if (!marker._map) return;
+    const canvas = vehicleCanvas.active && !marker._domPins?.size;
+    if (canvas === Boolean(marker._canvasDrawn)) return;
+    const bearing = marker._displayBearing;
+    if (canvas) {
+        const icon = marker._icon;
+        const point = icon?._leaflet_pos ?? null;
+        L.Marker.prototype._removeIcon.call(marker);
+        if (icon) keepDetachedVehicleIcon(marker, icon);
+        marker._bearingIcon = marker._bearingPointer = marker._paintedBearingPointer = marker._canvasArrow = null;
+        marker._canvasDrawn = true;
+        marker._canvasPoint = point;
+        vehicleCanvas.add(marker);
+        if (!point) marker.update();
+        setVehicleCanvasBearing(marker, bearing);
+        return;
+    }
+    vehicleCanvas.remove(marker);
+    marker._canvasDrawn = false;
+    marker._canvasPoint = marker._canvasArrow = marker._paintedBearingPointer = null;
+    const pooled = marker._detachedIcon;
+    if (pooled) {
+        dropDetachedVehicleIcon(marker);
+        marker._icon = pooled;
+    }
+    marker._initIcon();
+    // Positioned before a pooled element is attached again, so the write is not skipped as a sub-pixel drift.
+    marker.update();
+    const icon = marker._icon;
+    if (!icon) return;
+    if (!icon.isConnected) marker.getPane().appendChild(icon);
+    icon.classList.toggle('vehicle-prediction-offscreen', Boolean(marker._predictionOffscreen));
+    updateVehicleBearing(marker, bearing);
 }
 
 function createVehicleMapMarker(latitude, longitude) {
@@ -1988,7 +2446,10 @@ function createVehicleMapMarker(latitude, longitude) {
         VehicleMapMarker = L.Marker.extend({
             onAdd(activeMap) {
                 this.options.icon = vehicleIcon(this._lineColor);
-                const pooled = this._detachedIcon;
+                // A canvas icon is visible at once, as a new DOM element without the offscreen class.
+                const canvas = vehicleCanvas.active && !this._domPins?.size;
+                if (canvas) this._predictionOffscreen = false;
+                const pooled = !canvas && this._detachedIcon;
                 if (pooled) {
                     dropDetachedVehicleIcon(this);
                     pooled.classList.remove('vehicle-prediction-offscreen');
@@ -2003,12 +2464,19 @@ function createVehicleMapMarker(latitude, longitude) {
             onRemove(activeMap) {
                 const icon = this._icon;
                 L.Marker.prototype.onRemove.call(this, activeMap);
-                if (!icon) return;
-                this._detachedIcon = icon;
-                detachedVehicleIcons.add(this);
-                if (detachedVehicleIcons.size > MAX_DETACHED_VEHICLE_ICONS) {
-                    dropDetachedVehicleIcon(detachedVehicleIcons.values().next().value);
-                }
+                if (icon) keepDetachedVehicleIcon(this, icon);
+            },
+            // Dense views: no element, the marker is drawn on vehicleCanvas (see syncVehicleRenderer).
+            _initIcon() {
+                if (!vehicleCanvas.active || this._domPins?.size) return L.Marker.prototype._initIcon.call(this);
+                this._canvasDrawn = true;
+                vehicleCanvas.add(this);
+            },
+            _removeIcon() {
+                if (!this._canvasDrawn) return L.Marker.prototype._removeIcon.call(this);
+                this._canvasDrawn = false;
+                this._canvasPoint = null;
+                vehicleCanvas.remove(this);
             },
             openPopup(latlng) {
                 if (this._map && !this.getPopup()) this.bindPopup(L.popup());
@@ -2029,6 +2497,13 @@ function createVehicleMapMarker(latitude, longitude) {
                 return this;
             },
             update() {
+                if (this._canvasDrawn && this._map) {
+                    // The points Leaflet and the branch below give the DOM icon.
+                    this._setPos(vehiclePrediction && !this._map._animatingZoom
+                        ? this._map.project(this._latlng).subtract(this._map.getPixelOrigin())
+                        : this._map.latLngToLayerPoint(this._latlng).round());
+                    return this;
+                }
                 if (!vehiclePrediction || !this._icon || !this._map || this._map._animatingZoom) {
                     return L.Marker.prototype.update.call(this);
                 }
@@ -2040,12 +2515,16 @@ function createVehicleMapMarker(latitude, longitude) {
             _paintPose(latlng, point) {
                 const previous = this._latlng;
                 this._latlng = latlng;
-                if (this._icon && this._map && !this._map._animatingZoom) this._setPos(point);
+                if ((this._icon || this._canvasDrawn) && this._map && !this._map._animatingZoom) this._setPos(point);
                 else this.update();
                 if (this.minimalPopup) this.minimalPopup.setLatLng(latlng);
                 if (this.listens('move')) this.fire('move', { oldLatLng: previous, latlng });
             },
             _setPos(point) {
+                if (this._canvasDrawn) {
+                    if (placeVehicleCanvasPoint(this, point, !this._map || this._map._animatingZoom)) vehicleCanvas.invalidate();
+                    return;
+                }
                 const icon = this._icon;
                 // Zoom animations and view resets move every icon; sub-pixel drifts of a moving vehicle can wait.
                 if (icon && !placeVehicleIcon(icon, point, !this._map || this._map._animatingZoom || !icon.isConnected)) return;
@@ -3581,6 +4060,10 @@ function vehicleIcon(color) {
 }
 
 function updateVehicleBearing(marker, bearing = vehiclePrediction ? marker._displayBearing ?? marker._bearing : marker._bearing) {
+    if (marker._canvasDrawn) {
+        setVehicleCanvasBearing(marker, bearing);
+        return;
+    }
     const icon = marker.getElement();
     if (!icon) return;
     if (marker._bearingIcon !== icon || (marker._bearingPointer && !marker._bearingPointer.isConnected)) {
@@ -3621,10 +4104,14 @@ const vehicleMarkerEvents = {
     },
     remove() {
         markerPool.mounted.delete(this);
+        if (vehicleCanvas.hovered === this) vehicleCanvas.hovered = null;
+        clearTimeout(this._hoverRelease);
+        this._hoverRelease = null;
+        this._domPins?.delete('hover');
         updateDenseVehicleIcons();
         recordVehiclePositionTrace(this, 'retrait de la carte');
         this.options.icon = L.Marker.prototype.options.icon;
-        this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = null;
+        this._bearingIcon = this._bearingPointer = this._paintedBearingPointer = this._canvasArrow = null;
         vehiclePrediction?.rendering.delete(this);
         vehiclePrediction?.parked.delete(this);
         removeMinimalTooltip(this);
@@ -3632,6 +4119,8 @@ const vehicleMarkerEvents = {
     click: openVehiclePopupFromEvent,
     keypress: openVehiclePopupFromEvent,
     popupopen(event) {
+        // The open vehicle keeps its DOM element in dense views (code below and elsewhere reads its icon).
+        pinVehicleDom(this, 'popup', true);
         openVehicleMarker = this;
         queueMicrotask(() => {
             if (openVehicleMarker === this) networkManager?.pin('vehicle', this._network);
@@ -3649,6 +4138,7 @@ const vehicleMarkerEvents = {
         saveAndFilterSingleLine(this.line);
     },
     popupclose(event) {
+        pinVehicleDom(this, 'popup', false);
         if (openVehicleMarker === this) {
             if (vehiclePrediction && !vehiclePrediction.metrics?.traceId) clearPredictionDiagnosticMarkers(vehiclePrediction);
             openVehicleMarker = null;
@@ -8496,6 +8986,8 @@ function applyVehiclePredictionPreference() {
             marker.getElement()?.classList.remove('vehicle-prediction-offscreen');
             marker.setLatLng([record.latitude, record.longitude]);
         }
+        // A canvas icon hidden as offscreen shows again, even if this write does not move it.
+        if (marker._predictionOffscreen && marker._canvasDrawn) vehicleCanvas.invalidate();
         delete marker._predictionOffscreen;
         delete marker._predictionBearingAt;
         delete marker._heading;
@@ -8777,7 +9269,7 @@ function renderPredictionFrame(prediction, time) {
             const point = map.project(L.latLng(pose.latitude, pose.longitude)).subtract(map.getPixelOrigin());
             pose.point = point;
             pose.heading = predictedHeading(marker, pose, time);
-            const last = marker._icon?._leaflet_pos;
+            const last = marker._icon?._leaflet_pos ?? marker._canvasPoint;
             const shift = last ? Math.max(Math.abs(last.x - point.x), Math.abs(last.y - point.y)) : Infinity;
             const turn = pose.heading === marker._displayBearing ? 0
                 : pose.heading == null || marker._displayBearing == null ? Infinity : Math.abs(pose.heading - marker._displayBearing);
@@ -8815,7 +9307,8 @@ function renderPredictionFrame(prediction, time) {
                 const outside = marker !== openVehicleMarker && !bounds.contains(marker.getLatLng());
                 // The pane can move an old offscreen DOM element before this frame runs.
                 if (outside || marker._predictionOffscreen) {
-                    marker.getElement()?.classList.toggle('vehicle-prediction-offscreen', outside);
+                    if (!marker._canvasDrawn) marker.getElement()?.classList.toggle('vehicle-prediction-offscreen', outside);
+                    else if (marker._predictionOffscreen !== outside) vehicleCanvas.invalidate();
                     marker._predictionOffscreen = outside;
                 }
                 if (outside) {
@@ -8826,6 +9319,8 @@ function renderPredictionFrame(prediction, time) {
         } finally {
             vehicleWriteFrame = true;
         }
+        // Drawn now so the frame cost below includes it.
+        vehicleCanvas.flush();
         updatePredictionDiagnosticMarkers(prediction, time, now);
         const cost = performance.now() - started;
         prediction.frameCost = prediction.frameCost == null ? cost : prediction.frameCost * 0.7 + cost * 0.3;
@@ -9004,17 +9499,7 @@ function paintPredictionDebug(marker) {
 
 }
 
-function showTimeFeelsInfo() {
-    showFluentPopup({
-        title: t('vehicle_position_setting'),
-        message: t('vehicle_position_description'),
-        buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
-    });
-}
-
 function updateVehiclePopupPrediction(marker) {
-    const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
-    if (badge) badge.hidden = !vehiclePrediction || networkManager.entries.get(marker._network)?.plugin?.options.positionPrediction === false;
     paintPredictionDebug(marker);
 }
 
@@ -9918,7 +10403,6 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                                     </svg>
                                 </button>
                             </div>
-                            <button type="button" class="timefeels-badge" onclick="showTimeFeelsInfo()"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></button>
                         </div>
                     </div>
                     <div>
@@ -10126,6 +10610,9 @@ function renderVehiclePositions(entry, deadline = Infinity) {
         if (iconChanged && marker.getElement()) {
             marker.setIcon(vehicleIcon(backgroundColor));
             recordVehiclePositionTrace(marker, 'setIcon');
+        } else if (iconChanged && marker._canvasDrawn) {
+            marker.options.icon = vehicleIcon(backgroundColor);
+            vehicleCanvas.invalidate();
         }
         if (!prediction || iconChanged) updateVehicleBearing(marker);
         if (!prediction && moved) {

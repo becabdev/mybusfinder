@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promises as fs } from 'node:fs';
 import { createClient } from './lib/http.mjs';
-import { tdgCandidates, mdbCandidates, parseCsv, SOURCES } from './lib/sources.mjs';
+import { tdgCandidates, mdbCandidates, manualCandidates, parseCsv, SOURCES } from './lib/sources.mjs';
 import { validateCandidates } from './lib/validate.mjs';
 import { readJSON, writeJSON, log } from './lib/util.mjs';
 import { existingCandidates } from './lib/existing.mjs';
@@ -46,8 +46,9 @@ export function settings(options) {
         feedTypes: list(options.feed),
         licenses: list(options.license),
         statuses: list(options.status),
-        sources: list(options.source)?.filter(source => source !== 'existing') || ['tdg', 'mdb'],
-        // Validation filter by origin (tdg, mdb, existing = networks of the base pack); none = everything.
+        sources: list(options.source)?.filter(source => source !== 'existing') || ['tdg', 'mdb', 'manual'],
+        // Validation filter by origin (tdg, mdb, manual = config/sources.json, existing = networks of the base pack);
+        // none = everything.
         sourceFilter: list(options.source),
         limit: options.limit ? Number(options.limit) : null,
         onlyFailed: !!options.onlyFailed,
@@ -75,6 +76,11 @@ async function discover(config, client) {
         const candidates = mdbCandidates(rows, { licenseOverrides });
         all.push(...candidates);
         catalogs.mdb = { rows: rows.length, candidates: candidates.length };
+    }
+    if (config.sources.includes('manual')) {
+        const candidates = manualCandidates(await readJSON(path.join(config.configDir, 'sources.json'), { datasets: [] }));
+        all.push(...candidates);
+        catalogs.manual = { candidates: candidates.length };
     }
     const existing = await existingCandidates(config.appDir);
     const exclusions = await readJSON(path.join(config.configDir, 'exclusions.json'), { keys: {}, urls: {} });
@@ -156,7 +162,7 @@ async function main() {
             break;
         default:
             console.log(`Commandes : discover | validate | generate | verify [--network id1,id2] | report | stats | check | run
-Options : --country FR,CH  --region occitanie  --source tdg,mdb  --license CC-BY-4.0|ok  --realtime yes|no
+Options : --country FR,CH  --region occitanie  --source tdg,mdb,manual  --license CC-BY-4.0|ok  --realtime yes|no
           --feed vehiclePositions  --status valid  --mode bus  --limit N  --concurrency 6  --timeout 20 (s)
           --retries 3  --max-gtfs-mb 150  --max-age 20 (h)  --only-failed  --no-resume  --dry-run
           --cache DIR  --config DIR  --app DIR`);

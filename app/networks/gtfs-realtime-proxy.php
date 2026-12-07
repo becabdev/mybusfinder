@@ -16,7 +16,11 @@ require_once __DIR__ . '/mbf-runtime.php';
 $entryScript = (string)(get_included_files()[0] ?? '');
 $network = mbf_network_id(dirname($entryScript));
 $feedName = preg_replace('/^proxy_|\.php$/', '', basename($entryScript));
-$ttl = $feedName === 'servicealerts' ? 30 : 3;
+// Sources that publish vehicles in their own format are converted to GTFS-RT here, by an adapter chosen from the
+// host of the URL in network.mbf (never from the request). Their positions change every minute or so: 10 s of cache.
+$adapters = ['carte-interactive.rtm.fr' => 'rtm-vehicles.php', '47.prod-sim.instant-system.com' => 'instant-system-vehicles.php'];
+$adapter = $adapters[mbf_host($url)] ?? null;
+$ttl = $feedName === 'servicealerts' ? 30 : ($adapter ? 10 : 3);
 $staleLimit = 90;
 
 $fail = static function (string $reason, ?int $status = null) use ($network, $feedName, $url): void {
@@ -75,7 +79,16 @@ if ($hasCopy && !empty($meta['lastModified'])) $headers[] = 'If-Modified-Since: 
 // Hardened fetch (public HTTPS only, checked redirects, pinned DNS, 16 Mio and 8 s at most); see mbf-http.php.
 $cause = null;
 try {
-    $response = mbf_http_fetch($url, ['timeout' => 8, 'maxBytes' => 16 * 1024 * 1024, 'headers' => $headers]);
+    if ($adapter) {
+        // The conversion finishes even if the client gives up: the next request finds its result.
+        ignore_user_abort(true);
+        $convert = require __DIR__ . '/' . $adapter;
+        $data = $convert($url, dirname($entryScript), $hasCopy ? (string)@file_get_contents($body) : null);
+        // null: the source has not changed, as a 304 would say.
+        $response = $data === null ? ['status' => 304] : ['status' => 200, 'body' => $data, 'headers' => []];
+    } else {
+        $response = mbf_http_fetch($url, ['timeout' => 8, 'maxBytes' => 16 * 1024 * 1024, 'headers' => $headers]);
+    }
 } catch (Throwable $error) {
     $response = null;
     $cause = $error->getMessage();

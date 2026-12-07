@@ -24,6 +24,14 @@ export const STATUSES = {
     untested: 'Non testé'
 };
 const STUBS = { gtfs: 'proxy_gtfs.php', vehiclePositions: 'proxy_vehpos.php', tripUpdates: 'proxy_tripupdate.php', serviceAlerts: 'proxy_servicealerts.php' };
+
+// Hosts whose source is converted to GTFS-RT by the server (gtfs-realtime-proxy.php, $adapters): their URL does not
+// serve GTFS-RT itself, so it is not decoded here. Read from the proxy so the list stays in one place.
+async function convertedHosts(appDir) {
+    const text = await fs.readFile(path.join(appDir, 'networks', 'gtfs-realtime-proxy.php'), 'utf8').catch(() => '');
+    const list = /\$adapters = \[([^\]]*)\]/.exec(text)?.[1] || '';
+    return new Set([...list.matchAll(/'([a-z0-9.-]+)'\s*=>/g)].map(match => match[1]));
+}
 const KIND = { vehiclePositions: 'vehicles', tripUpdates: 'tripUpdates', serviceAlerts: 'alerts' };
 
 async function checkGtfs(client, url) {
@@ -46,6 +54,7 @@ export async function verify(config, { only = null } = {}) {
     let ids = (await readBasePack(config.appDir)).generated;
     if (only) ids = ids.filter(id => only.includes(id));
     const client = createClient({ concurrency: 6, perHost: 2, hostDelay: 500, retries: 1, timeout: 20000 });
+    const converted = await convertedHosts(config.appDir);
     const run = limiter(6);
     const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     let done = 0;
@@ -71,6 +80,10 @@ export async function verify(config, { only = null } = {}) {
         const byUrl = new Map();
         for (const type of realtime) {
             const url = document.feeds.gtfsRealtime[type]?.url || document.feeds.gtfsRealtime.combined.url;
+            if (converted.has(new URL(url).hostname)) {
+                result.feeds[type] = { status: 'converted', usable: true, data: null, entities: null, age: null, http: null };
+                continue;
+            }
             if (!byUrl.has(url)) byUrl.set(url, validateRealtime(client, url));
             const check = await byUrl.get(url);
             // A feed that answers correctly is usable even without data of this type right now (no vehicle at

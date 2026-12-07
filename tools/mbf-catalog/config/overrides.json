@@ -1,6 +1,55 @@
 {
   "_comment": "Corrections manuelles par identifiant de réseau, fusionnées dans le document généré (ex. { \"fr-exemple\": { \"metadata\": { \"name\": \"Nom correct\" }, \"network\": { \"defaultColor\": \"#123456\" } } }). Les champs listés dans catalog.preserve d'un document publié sont aussi conservés. « names » : noms fixés à la main par clé de source (tdg:…, mdb:…), appliqués avant le calcul des identifiants.",
   "names": {
-    "mdb:mdb-3676": "TEC"
+    "mdb:mdb-3676": "TEC",
+    "tdg:851decd7-714f-45ad-9579-d60c06fad9dd": "Sillages"
+  },
+  "fr-marseille": {
+    "metadata": {
+      "attribution": "Données : Métropole d'Aix-Marseille-Provence · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab) · Positions des véhicules : RTM (carte interactive, avec son autorisation)"
+    },
+    "feeds": {
+      "gtfsRealtime": {
+        "combined": {
+          "url": "https://carte-interactive.rtm.fr/WS/siri/Vehicles",
+          "refreshInterval": 10,
+          "entities": [
+            "vehiclePositions",
+            "tripUpdates"
+          ]
+        }
+      }
+    },
+    "catalog": {
+      "capabilities": {
+        "level": "B",
+        "vehicleLocation": "gps",
+        "tripUpdates": true
+      }
+    }
+  },
+  "fr-sillages": {
+    "metadata": {
+      "attribution": "Données : Communauté d'agglomération du Pays de Grasse · via transport.data.gouv.fr · Licence Ouverte 2.0 (Etalab) · Positions des véhicules : portail CapAzur d'Instant System (avec l'accord de l'agglomération du Pays de Grasse)"
+    },
+    "feeds": {
+      "gtfsRealtime": {
+        "combined": {
+          "url": "https://47.prod-sim.instant-system.com/fr/map/vehicle?operatorId=SILLAGES",
+          "refreshInterval": 10,
+          "entities": [
+            "vehiclePositions",
+            "tripUpdates"
+          ]
+        }
+      }
+    },
+    "catalog": {
+      "capabilities": {
+        "level": "B",
+        "vehicleLocation": "gps",
+        "tripUpdates": true
+      }
+    }
   }
 }

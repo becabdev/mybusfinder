@@ -78,7 +78,7 @@ function bumpPatch(version) {
 
 function attribution(candidate, license) {
     const producer = candidate.publisher || candidate.owners?.[0] || null;
-    const via = SOURCES[candidate.source]?.name;
+    const via = candidate.sourceName || SOURCES[candidate.source]?.name;
     // Wording imposed by the licence (config/licenses.json), e.g. « Powered by MITRAMS ».
     if (license.credit) return clip([license.credit, producer && 'Données : ' + producer, via && 'via ' + via, license.name].filter(Boolean).join(' · '), 300);
     return clip(['Données' + (producer ? ' : ' + producer : ''), via && 'via ' + via, license.name].filter(Boolean).join(' · '), 300);
@@ -234,7 +234,7 @@ function networkDocument(entry, id, name, place, today) {
             modes,
             capabilities: { level: entry.level, vehicleLocation: chosen.vehiclePositions ? 'gps' : 'none',
                 tripUpdates: !!chosen.tripUpdates, serviceAlerts: !!chosen.serviceAlerts },
-            source: { name: SOURCES[candidate.source]?.name || candidate.source, url: httpsUrl(candidate.pageUrl) || undefined, id: String(candidate.datasetId) },
+            source: { name: candidate.sourceName || SOURCES[candidate.source]?.name || candidate.source, url: httpsUrl(candidate.pageUrl) || undefined, id: String(candidate.datasetId) },
             license: { id: license.id, url: httpsUrl(license.url) || undefined, policy: license.policy, obligations: license.obligations || undefined },
             validatedAt: today,
             validation: {

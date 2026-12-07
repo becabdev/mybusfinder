@@ -1,6 +1,7 @@
 {
   "note": "Identifiants stables générés par tools/mbf-catalog (clé de la source → identifiant) : ne pas modifier à la main.",
   "ids": {
+    "manual:envibus-scolaires": "fr-envibus-scolaire",
     "mdb:mdb-1082": "de-hofmann-omnibusverkehr-gmbh",
     "mdb:mdb-1085": "de-verkehrsverbund-pforzheim-enzkreis-vpe",
     "mdb:mdb-1098": "fi-waltti-hameenlinna",
@@ -156,6 +157,7 @@
     "tdg:3074dfb5-2209-44b4-891a-a86694ecaeec": "fr-lib-bus",
     "tdg:317b003c-dca6-4908-8829-6d2842a5f47c": "fr-tam-cc-de-la-plaine-de-l-ain",
     "tdg:32f30b64-33f7-43bb-9b6f-34c21c2f83a3": "fr-irigo",
+    "tdg:344e5a88-e993-4952-a8bf-503048020116": "fr-envibus",
     "tdg:34972a83-5b0f-4f99-b9b7-19593a4c6e1d": "fr-gillo-bus",
     "tdg:3556663d-8bec-4adb-83e4-bd6bbe5d6e0b": "fr-2-alpes",
     "tdg:373e19e2-af0a-4939-9f33-3f1268d1e0bb": "fr-tac-mobilite",
@@ -288,6 +290,7 @@
     "tdg:83a2f241-a0a4-4901-b77b-8a71572a9f6a": "fr-chamonix-mobilite",
     "tdg:84a0902b-ed56-4a09-8eb7-bb58601ba084": "fr-transp-or",
     "tdg:84f7501c-de7b-46d9-8e0c-14c30d9fa58b": "fr-tlp-mobilites",
+    "tdg:851decd7-714f-45ad-9579-d60c06fad9dd": "fr-sillages",
     "tdg:87091347-c7fa-4e63-8fb5-005891ece43b": "fr-le-vib",
     "tdg:87a0b98b-8a5a-4ba7-ad93-5a1fb9924844": "fr-libeo",
     "tdg:88be32ef-3b1a-493f-b73f-660a1f1b24f7": "fr-alego",

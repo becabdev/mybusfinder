@@ -1,4 +1,5 @@
 'use strict';
+// code généré par ia, controle OK (07/12/2026)
 
 // Keep the worker and the page on the same revision of the GTFS runtime.
 const version = self.location.search;
