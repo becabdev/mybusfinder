@@ -165,6 +165,10 @@ test('Classification: states, aggregates, levels and duplicate sources', async (
     // A German Verkehrsverbund is one network; the publishing authority of a Mobility Database title is not its name.
     assert.equal(aggregateReason({ name: 'naldo Verkehrsverbund', source: 'mdb' }, { gtfs: { agencies: Array(68).fill('a'), spanKm: 250 } }), null);
     assert.equal(aggregateReason({ name: 'Dublin Bus', title: 'Dublin Bus – National Transport Authority', source: 'mdb' }, { gtfs: { agencies: ['a'] } }), null);
+    // Several agencies declared, one running every line: operators of one network, not an aggregate.
+    const operators = { name: 'Envibus', source: 'tdg', gtfs: { networks: ['TUA TRANSDEV', 'ENVIBUS', 'KEOLIS SOPHIA ANTIPOLIS', 'STCAR'] } };
+    assert.equal(aggregateReason(operators, { gtfs: { agencies: Array(4).fill('a'), stats: { agenciesWithRoutes: 1 } } }), null);
+    assert.match(aggregateReason(operators, { gtfs: { agencies: Array(4).fill('a'), stats: { agenciesWithRoutes: 4 } } }), /4 réseaux/);
 
     assert.equal(level({ vehiclePositions: {}, tripUpdates: {}, serviceAlerts: {} }), 'A');
     assert.equal(level({ vehiclePositions: {} }), 'B');

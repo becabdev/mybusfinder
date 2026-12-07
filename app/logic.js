@@ -9004,17 +9004,7 @@ function paintPredictionDebug(marker) {
 
 }
 
-function showTimeFeelsInfo() {
-    showFluentPopup({
-        title: t('vehicle_position_setting'),
-        message: t('vehicle_position_description'),
-        buttons: { primary: t('understood'), primaryAction: () => fluentPopupManager.close() }
-    });
-}
-
 function updateVehiclePopupPrediction(marker) {
-    const badge = marker.getPopup()?._contentNode?.querySelector('.timefeels-badge');
-    if (badge) badge.hidden = !vehiclePrediction || networkManager.entries.get(marker._network)?.plugin?.options.positionPrediction === false;
     paintPredictionDebug(marker);
 }
 
@@ -9918,7 +9908,6 @@ function generatePopupContent(line, lastStopName, nextStopsHTML, vehicleOptionsB
                                     </svg>
                                 </button>
                             </div>
-                            <button type="button" class="timefeels-badge" onclick="showTimeFeelsInfo()"${vehiclePrediction ? '' : ' hidden'}><span>TimeFeels</span></button>
                         </div>
                     </div>
                     <div>

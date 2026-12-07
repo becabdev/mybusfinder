@@ -50,7 +50,9 @@ export function aggregateReason(candidate, result) {
     const names = candidate.source === 'mdb' ? [candidate.name] : [candidate.name, candidate.title, candidate.gtfs?.title];
     if (AGGREGATE_NAME.test(names.join(' '))) return 'nom de jeu agrégé';
     if ((candidate.areaTypes || []).includes('pays')) return 'couverture nationale';
-    if ((candidate.gtfs?.networks || []).length >= 4) return (candidate.gtfs.networks.length) + ' réseaux dans le même GTFS';
+    // The networks transport.data.gouv.fr lists are the agencies of the GTFS: when all its lines belong to one of them,
+    // the others are operators of that one network (Envibus: four operators, every line under « ENVIBUS »).
+    if ((candidate.gtfs?.networks || []).length >= 4 && gtfs.stats?.agenciesWithRoutes !== 1) return (candidate.gtfs.networks.length) + ' réseaux dans le même GTFS';
     if ((candidate.offers || []).length >= 4 && (candidate.siblings || 1) === 1) return candidate.offers.length + ' offres commerciales dans le même jeu';
     // A German Verkehrsverbund is one fare network run by many operators: its agency count alone does not make it an aggregate.
     const verbund = /verkehrsverbund|tarifverbund|\bverbund\b/i.test([candidate.name, candidate.title].join(' '));

@@ -5,7 +5,7 @@
   "name": "My Bus Finder Base",
   "description": "Pack de réseaux officiels de My Bus Finder",
   "author": "Becab Development",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "networks": [
     "zou-express/network.mbf",
     "zou-proximite/network.mbf",
@@ -146,6 +146,7 @@
     "fr-eberenbus/network.mbf",
     "fr-elios-bus/network.mbf",
     "fr-en-bus-neva/network.mbf",
+    "fr-envibus/network.mbf",
     "fr-est-etang/network.mbf",
     "fr-estival/network.mbf",
     "fr-evalys/network.mbf",
