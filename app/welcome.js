@@ -1246,14 +1246,14 @@ var stepTerms = `
 
   var WELCOME_TEXTS = {
     new: {
-      header: "My Bus Finder 4.1",
+      header: "My Bus Finder 4.1.1",
       title: "Le bus arrive à quelle heure ?",
       text: "Cette question, vous ne la poserez même plus. My Bus Finder redéfinit la façon dont vous naviguez avec les transports en commun. Plus simple, plus rapide, plus efficace."
     },
     updated: {
-      header: "My Bus Finder 4.1",
-      title: "Bienvenue sur My Bus Finder 4.1 !",
-      text: "Cette nouvelle version majeure de My Bus Finder s'axe sur l'optimisation et la correction de bugs majeurs ainsi que de nouvelles fonctionnalités. Nous espérons que vous apprécierez cette mise à jour !"
+      header: "My Bus Finder 4.1.1",
+      title: "Bienvenue sur My Bus Finder 4.1.1 !",
+      text: "Nous avons implémenté de nouveaux réseaux comprenants Marseille entre-autres, et optimisé les performances. Nous espérons que vous apprécierez cette mise à jour !"
     }
   };
 

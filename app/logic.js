@@ -603,7 +603,7 @@
         }, 1000);
     });
 
-    VERSION_NAME = '4.1';
+    VERSION_NAME = '4.1.1';
 
     document.addEventListener('gesturestart', function (e) {
     e.preventDefault();
